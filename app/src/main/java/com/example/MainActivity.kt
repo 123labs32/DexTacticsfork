@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.ComponentCallbacks2
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,15 +57,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.domain.BattleSideId
 import com.example.ui.DexTacticsViewModel
 import com.example.ui.MainTab
 import com.example.ui.SubScreen
+import com.example.ui.ToolsTab
+import com.example.ui.map.ChunkedAtlasRenderer
+import com.example.ui.map.RegionBitmapRenderer
 import com.example.ui.screens.AtlasScreen
 import com.example.ui.screens.BattleScreen
 import com.example.ui.screens.PokedexScreen
@@ -122,6 +127,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            RegionBitmapRenderer.trimMemory()
+            ChunkedAtlasRenderer.trimMemory()
+        }
+    }
 }
 
 private data class NavDestination(
@@ -140,53 +153,17 @@ private val navDestinations = listOf(
     NavDestination(MainTab.TYPES, Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_types")
 )
 
+/**
+ * Ultra-fast scoped root shell:
+ * Only subscribes to navigation + snackbar flows here so inactive tabs stay lazy
+ * and updates inside Battle, Atlas, Teams, or Dex never recompose the Scaffold or sibling tabs.
+ */
 @Composable
 fun DexTacticsApp(
     viewModel: DexTacticsViewModel = viewModel()
 ) {
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
-    val toolsTab by viewModel.toolsTab.collectAsStateWithLifecycle()
     val subScreen by viewModel.subScreen.collectAsStateWithLifecycle()
-    val filteredPokemon by viewModel.filteredPokemon.collectAsStateWithLifecycle()
-    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
-    val cachedCount by viewModel.cachedCount.collectAsStateWithLifecycle()
-    val isIndexLoading by viewModel.isIndexLoading.collectAsStateWithLifecycle()
-    val indexError by viewModel.indexError.collectAsStateWithLifecycle()
-    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
-    val fullSyncState by viewModel.fullSyncState.collectAsStateWithLifecycle()
-    val detailState by viewModel.detailState.collectAsStateWithLifecycle()
-    val evolutionChain by viewModel.evolutionChain.collectAsStateWithLifecycle()
-    val evoLoading by viewModel.evoLoading.collectAsStateWithLifecycle()
-    val inspectedMove by viewModel.inspectedMove.collectAsStateWithLifecycle()
-    val moveLoading by viewModel.moveLoading.collectAsStateWithLifecycle()
-    val abilityIndex by viewModel.abilityIndex.collectAsStateWithLifecycle()
-    val moveIndex by viewModel.moveIndex.collectAsStateWithLifecycle()
-    val wikiLoading by viewModel.wikiLoading.collectAsStateWithLifecycle()
-    val inspectedAbility by viewModel.inspectedAbility.collectAsStateWithLifecycle()
-    val abilityLoading by viewModel.abilityLoading.collectAsStateWithLifecycle()
-    val teams by viewModel.teams.collectAsStateWithLifecycle()
-    val arenaState by viewModel.arenaState.collectAsStateWithLifecycle()
-    val arenaLoadingNote by viewModel.arenaLoadingNote.collectAsStateWithLifecycle()
-    val compareA by viewModel.compareA.collectAsStateWithLifecycle()
-    val compareB by viewModel.compareB.collectAsStateWithLifecycle()
-    val speedEntries by viewModel.speedEntries.collectAsStateWithLifecycle()
-    val speedTrickRoom by viewModel.speedTrickRoom.collectAsStateWithLifecycle()
-    val selectedAttackType by viewModel.selectedAttackType.collectAsStateWithLifecycle()
-    val defenderType1 by viewModel.defenderType1.collectAsStateWithLifecycle()
-    val defenderType2 by viewModel.defenderType2.collectAsStateWithLifecycle()
-    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
-    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
-    val largeText by viewModel.largeText.collectAsStateWithLifecycle()
-    val colorBlindTypes by viewModel.colorBlindTypes.collectAsStateWithLifecycle()
-    val recentPokemon by viewModel.recentPokemon.collectAsStateWithLifecycle()
-    val userMetaMap by viewModel.userMetaMap.collectAsStateWithLifecycle()
-    val battleReplays by viewModel.battleReplays.collectAsStateWithLifecycle()
-    val allCachedMoves by viewModel.allCachedMoves.collectAsStateWithLifecycle()
-    val pendingArenaEditor by viewModel.pendingArenaEditor.collectAsStateWithLifecycle()
-    val ttrpgWorlds by viewModel.ttrpgWorlds.collectAsStateWithLifecycle()
-    val activeWorldId by viewModel.activeWorldId.collectAsStateWithLifecycle()
-    val activeRegionId by viewModel.activeRegionId.collectAsStateWithLifecycle()
-    val isGeneratingWorld by viewModel.isGeneratingWorld.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -261,250 +238,347 @@ fun DexTacticsApp(
                         label = "main_nav_transition"
                     ) { (tab, sub) ->
                         tabStateHolder.SaveableStateProvider(key = if (sub == SubScreen.None) "tab_${tab.name}" else "sub_${sub.hashCode()}") {
-                        when (sub) {
-                            is SubScreen.PokemonDossier -> {
-                                PokemonDossierScreen(
-                                    pokemonId = sub.pokemonId,
-                                    detailState = detailState,
-                                    evolutionChain = evolutionChain,
-                                    evoLoading = evoLoading,
-                                    userMeta = userMetaMap[sub.pokemonId],
-                                    shinyMode = shinyMode,
-                                    teams = teams,
-                                    inspectedMove = inspectedMove,
-                                    moveLoading = moveLoading,
-                                    onBack = { viewModel.navigateBack() },
-                                    onRetry = { viewModel.loadPokemonDetail(sub.pokemonId, force = true) },
-                                    onToggleShiny = viewModel::toggleShinyMode,
-                                    onToggleFavorite = viewModel::toggleFavorite,
-                                    onSaveNote = viewModel::savePersonalNote,
-                                    onSwitchForm = viewModel::switchDossierForm,
-                                    onSelectEvolution = viewModel::openPokemonDossier,
-                                    onInspectMove = viewModel::inspectMove,
-                                    onClearInspectedMove = viewModel::clearInspectedMove,
-                                    onSendToCalc = viewModel::sendAttackerToCalc,
-                                    onAddToTeam = viewModel::addPokemonToTeam,
-                                    onCreateTeamAndAdd = viewModel::createTeamWithPokemon,
-                                    onSendToArena = viewModel::sendDossierToArena
-                                )
-                            }
-
-                            is SubScreen.TeamDetail -> {
-                                val team = teams.firstOrNull { it.id == sub.teamId }
-                                if (team != null) {
-                                    TeamDetailScreen(
-                                        team = team,
-                                        allPokemon = allPokemon,
-                                        onBack = { viewModel.navigateBack() },
-                                        onRenameTeam = { name, notes -> viewModel.renameTeam(team, name, notes) },
-                                        onHealTeam = { viewModel.healTeam(team) },
-                                        onAddPokemonById = { id -> viewModel.addPokemonByIdToTeam(team.id, id) },
-                                        onEditMember = { memberId -> viewModel.openMemberEditor(team.id, memberId) },
-                                        onAdjustHp = viewModel::adjustMemberHp,
-                                        onRemoveMember = viewModel::removeMember,
-                                        onLoadTeamToArena = { side -> viewModel.loadTeamIntoArena(side, team) },
-                                        onLoadTeamToSpeed = {
-                                            viewModel.loadTeamIntoSpeedTracker(team, "A")
-                                            viewModel.selectTab(MainTab.TOOLS)
-                                            viewModel.selectToolsTab(com.example.ui.ToolsTab.SPEED)
-                                        },
-                                        onDuplicateMember = viewModel::duplicateMember,
-                                        onMoveMember = { from, to -> viewModel.moveMember(team, from, to) },
-                                        onUpdateTeamMeta = { fld, tags, fav -> viewModel.updateTeamMeta(team, fld, tags, fav) },
-                                        onUndoTeamChange = viewModel::undoLastTeamChange
-                                    )
-                                } else {
-                                    LaunchedEffect(Unit) { viewModel.navigateBack() }
+                            when (sub) {
+                                is SubScreen.PokemonDossier -> DossierSubHost(sub, viewModel)
+                                is SubScreen.TeamDetail -> TeamDetailSubHost(sub, viewModel)
+                                is SubScreen.MemberEditor -> MemberEditorSubHost(sub, viewModel)
+                                SubScreen.None -> when (tab) {
+                                    MainTab.POKEDEX -> PokedexTabHost(viewModel)
+                                    MainTab.TEAMS -> TeamsTabHost(viewModel)
+                                    MainTab.BATTLE -> BattleTabHost(viewModel)
+                                    MainTab.ATLAS -> AtlasTabHost(viewModel)
+                                    MainTab.TOOLS -> ToolsTabHost(viewModel)
+                                    MainTab.TYPES -> TypesTabHost(viewModel)
                                 }
                             }
-
-                            is SubScreen.MemberEditor -> {
-                                val member = teams.firstOrNull { it.id == sub.teamId }
-                                    ?.members?.firstOrNull { it.id == sub.memberId }
-                                if (member != null) {
-                                    TeamMemberEditorScreen(
-                                        member = member,
-                                        detailState = detailState,
-                                        onBack = { viewModel.navigateBack() },
-                                        onSave = { updated -> viewModel.updateMember(updated, returnToTeam = true) }
-                                    )
-                                } else {
-                                    LaunchedEffect(Unit) { viewModel.navigateBack() }
-                                }
-                            }
-
-                            SubScreen.None -> when (tab) {
-                                MainTab.POKEDEX -> PokedexScreen(
-                                    pokemonList = filteredPokemon,
-                                    recentPokemon = recentPokemon,
-                                    totalIndexedCount = allPokemon.size,
-                                    cachedCount = cachedCount,
-                                    isLoading = isIndexLoading,
-                                    errorMessage = indexError,
-                                    filterState = filterState,
-                                    fullSyncState = fullSyncState,
-                                    shinyMode = shinyMode,
-                                    darkTheme = darkTheme,
-                                    onToggleDarkTheme = viewModel::toggleDarkTheme,
-                                    onToggleShiny = viewModel::toggleShinyMode,
-                                    onToggleFavorite = viewModel::toggleFavorite,
-                                    onPauseFullSync = viewModel::pauseFullSync,
-                                    onResumeFullSync = viewModel::startOrResumeFullSync,
-                                    onDismissSyncBanner = viewModel::dismissSyncBanner,
-                                    onQueryChange = viewModel::updateSearchQuery,
-                                    onGenSelect = viewModel::updateGenFilter,
-                                    onTypeToggle = viewModel::toggleFilterType,
-                                    onSortSelect = viewModel::updateSortMode,
-                                    onToggleFavoritesOnly = viewModel::toggleFavoritesOnly,
-                                    onToggleCachedOnly = viewModel::toggleCachedOnly,
-                                    onStatThresholdsChange = viewModel::updateStatThresholds,
-                                    onResetAdvanced = viewModel::resetAdvancedFilters,
-                                    onRefresh = { viewModel.refreshIndex(force = true) },
-                                    onPokemonClick = viewModel::openPokemonDossier
-                                )
-
-                                MainTab.TEAMS -> TeamsListScreen(
-                                    teams = teams,
-                                    onCreateTeam = { name, notes -> viewModel.createTeam(name, notes, openAfter = true) },
-                                    onOpenTeam = viewModel::openTeamDetail,
-                                    onDeleteTeam = viewModel::deleteTeam,
-                                    onDuplicateTeam = viewModel::duplicateTeam,
-                                    onToggleFavorite = viewModel::toggleTeamFavorite,
-                                    onImportShowdown = viewModel::importShowdownTeam
-                                )
-
-                                MainTab.BATTLE -> BattleScreen(
-                                    arenaState = arenaState,
-                                    loadingNote = arenaLoadingNote,
-                                    shinyMode = shinyMode,
-                                    teams = teams,
-                                    allPokemon = allPokemon,
-                                    onToggleShiny = viewModel::toggleShinyMode,
-                                    onSetFormat = viewModel::setBattleFormat,
-                                    onAddUnitByDexId = viewModel::addUnitToArenaByDexId,
-                                    onLoadTeam = viewModel::loadTeamIntoArena,
-                                    onRemoveUnit = viewModel::removeArenaUnit,
-                                    onUpdateUnitItem = viewModel::updateArenaUnitItem,
-                                    onUpdateUnitTera = viewModel::updateArenaUnitTera,
-                                    onUpdateTwoVsOneBalance = viewModel::updateTwoVsOneBalance,
-                                    onUpdateRuleset = viewModel::updateBattleRuleset,
-                                    onSetAiDifficulty = viewModel::setAiDifficulty,
-                                    onTogglePassAndPlay = viewModel::togglePassAndPlay,
-                                    onSetAnimationSpeed = viewModel::setAnimationSpeed,
-                                    onSetRngSeed = viewModel::setArenaRngSeed,
-                                    onApplyGameMaster = viewModel::applyGameMasterState,
-                                    onStartBattle = viewModel::startBattle,
-                                    onExitToSetup = viewModel::exitBattleToSetup,
-                                    onSelectAction = viewModel::selectBattleAction,
-                                    onSetSelectingSlot = viewModel::setSelectingSlot,
-                                    onExecuteTurn = viewModel::executeArenaTurn,
-                                    onUndoTurn = viewModel::undoLastTurn,
-                                    onSaveReplay = viewModel::saveCurrentReplay,
-                                    onForcedSwitch = viewModel::applyForcedSwitch,
-                                    onSetWeather = viewModel::setArenaFieldWeather,
-                                    onSetTerrain = viewModel::setArenaFieldTerrain,
-                                    onToggleTrickRoom = viewModel::toggleArenaTrickRoom,
-                                    onToggleHazard = viewModel::toggleHazard,
-                                    onTogglePreview = viewModel::toggleDamagePreview,
-                                    onInflictStatus = viewModel::inflictStatusOnSlot,
-                                    pendingArenaEditor = pendingArenaEditor,
-                                    onEditLobbyUnit = viewModel::openArenaEditUnit,
-                                    onSwitchEditorForm = viewModel::switchArenaEditorForm,
-                                    onDismissEditor = viewModel::dismissArenaEditor,
-                                    onQuickAddEditor = viewModel::quickAddArenaUnit,
-                                    onConfirmEditor = viewModel::confirmArenaUnitSetup,
-                                    onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam
-                                )
-
-                                MainTab.ATLAS -> AtlasScreen(
-                                    worlds = ttrpgWorlds,
-                                    activeWorldId = activeWorldId,
-                                    activeRegionId = activeRegionId,
-                                    isGenerating = isGeneratingWorld,
-                                    allPokemon = allPokemon,
-                                    darkTheme = darkTheme,
-                                    shinyMode = shinyMode,
-                                    onSelectWorld = viewModel::selectAtlasWorld,
-                                    onSelectRegion = viewModel::selectAtlasRegion,
-                                    onGenerateWorld = viewModel::generateTtrpgWorld,
-                                    onDeleteWorld = viewModel::deleteTtrpgWorld,
-                                    onImportWorldJson = viewModel::importTtrpgWorldJson,
-                                    onUpsertPin = viewModel::upsertTtrpgPin,
-                                    onDeletePin = viewModel::deleteTtrpgPin,
-                                    onOpenPokemonDossier = viewModel::openPokemonDossier,
-                                    onSendEncounterToArena = viewModel::sendEncounterToArena,
-                                    onUpdateExploration = viewModel::updateRegionExploration,
-                                    onChallengeLeader = viewModel::challengeLeaderInArena,
-                                    onShowMessage = viewModel::showToastMessage
-                                )
-
-                                MainTab.TOOLS -> ToolsScreen(
-                                    activeTab = toolsTab,
-                                    onSelectTab = viewModel::selectToolsTab,
-                                    allPokemon = allPokemon,
-                                    teams = teams,
-                                    shinyMode = shinyMode,
-                                    compareA = compareA,
-                                    compareB = compareB,
-                                    onPickCompare = viewModel::pickCompareUnit,
-                                    onUpdateCompare = viewModel::updateCompareUnit,
-                                    onOpenInCalc = viewModel::sendToDamageCalc,
-                                    speedEntries = speedEntries,
-                                    speedTrickRoom = speedTrickRoom,
-                                    onAddSpeedByDex = viewModel::addSpeedEntryByDexId,
-                                    onLoadTeamToSpeed = viewModel::loadTeamIntoSpeedTracker,
-                                    onUpdateSpeedEntry = viewModel::updateSpeedEntry,
-                                    onRemoveSpeedEntry = viewModel::removeSpeedEntry,
-                                    onToggleSpeedTrickRoom = viewModel::toggleSpeedTrickRoom,
-                                    onClearSpeed = viewModel::clearSpeedTracker,
-                                    replays = battleReplays,
-                                    onDeleteReplay = viewModel::deleteReplay,
-                                    abilityIndex = abilityIndex,
-                                    moveIndex = moveIndex,
-                                    cachedMoves = allCachedMoves,
-                                    wikiLoading = wikiLoading,
-                                    inspectedAbility = inspectedAbility,
-                                    abilityLoading = abilityLoading,
-                                    inspectedMove = inspectedMove,
-                                    moveLoading = moveLoading,
-                                    onInspectAbility = viewModel::inspectAbility,
-                                    onClearAbility = viewModel::clearInspectedAbility,
-                                    onInspectMove = viewModel::inspectMove,
-                                    onClearMove = viewModel::clearInspectedMove,
-                                    hasActiveBattle = arenaState.isBattleActive,
-                                    onLoadFromBattle = viewModel::loadBattleIntoDamageCalc,
-                                    onImportReplayJson = viewModel::importSingleReplayJson,
-                                    darkTheme = darkTheme,
-                                    largeText = largeText,
-                                    colorBlindTypes = colorBlindTypes,
-                                    onToggleDarkTheme = viewModel::toggleDarkTheme,
-                                    onToggleLargeText = viewModel::toggleLargeText,
-                                    onToggleColorBlindTypes = viewModel::toggleColorBlindTypes,
-                                    onPlayPuzzle = viewModel::loadPuzzleIntoArena,
-                                    onAddDraftToBattle = { id ->
-                                        viewModel.addUnitToArenaByDexId(com.example.domain.BattleSideId.SIDE_A, id, 0)
-                                        viewModel.selectTab(MainTab.BATTLE)
-                                    },
-                                    onExportBackupJson = viewModel::exportBackupJson,
-                                    onImportBackupJson = viewModel::importBackupJson
-                                )
-
-                                MainTab.TYPES -> TypesScreen(
-                                    selectedAttackType = selectedAttackType,
-                                    defenderType1 = defenderType1,
-                                    defenderType2 = defenderType2,
-                                    onSelectAttackType = viewModel::selectAttackType,
-                                    onToggleDefenderType = viewModel::toggleDefenderType,
-                                    onClearDefenderTypes = viewModel::clearDefenderTypes
-                                )
-                            }
-                        }
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DossierSubHost(sub: SubScreen.PokemonDossier, viewModel: DexTacticsViewModel) {
+    val detailState by viewModel.detailState.collectAsStateWithLifecycle()
+    val evolutionChain by viewModel.evolutionChain.collectAsStateWithLifecycle()
+    val evoLoading by viewModel.evoLoading.collectAsStateWithLifecycle()
+    val userMetaMap by viewModel.userMetaMap.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val inspectedMove by viewModel.inspectedMove.collectAsStateWithLifecycle()
+    val moveLoading by viewModel.moveLoading.collectAsStateWithLifecycle()
+
+    PokemonDossierScreen(
+        pokemonId = sub.pokemonId,
+        detailState = detailState,
+        evolutionChain = evolutionChain,
+        evoLoading = evoLoading,
+        userMeta = userMetaMap[sub.pokemonId],
+        shinyMode = shinyMode,
+        teams = teams,
+        inspectedMove = inspectedMove,
+        moveLoading = moveLoading,
+        onBack = { viewModel.navigateBack() },
+        onRetry = { viewModel.loadPokemonDetail(sub.pokemonId, force = true) },
+        onToggleShiny = viewModel::toggleShinyMode,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onSaveNote = viewModel::savePersonalNote,
+        onSwitchForm = viewModel::switchDossierForm,
+        onSelectEvolution = viewModel::openPokemonDossier,
+        onInspectMove = viewModel::inspectMove,
+        onClearInspectedMove = viewModel::clearInspectedMove,
+        onSendToCalc = viewModel::sendAttackerToCalc,
+        onAddToTeam = viewModel::addPokemonToTeam,
+        onCreateTeamAndAdd = viewModel::createTeamWithPokemon,
+        onSendToArena = viewModel::sendDossierToArena
+    )
+}
+
+@Composable
+private fun TeamDetailSubHost(sub: SubScreen.TeamDetail, viewModel: DexTacticsViewModel) {
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
+    val team = teams.firstOrNull { it.id == sub.teamId }
+    if (team != null) {
+        TeamDetailScreen(
+            team = team,
+            allPokemon = allPokemon,
+            onBack = { viewModel.navigateBack() },
+            onRenameTeam = { name, notes -> viewModel.renameTeam(team, name, notes) },
+            onHealTeam = { viewModel.healTeam(team) },
+            onAddPokemonById = { id -> viewModel.addPokemonByIdToTeam(team.id, id) },
+            onEditMember = { memberId -> viewModel.openMemberEditor(team.id, memberId) },
+            onAdjustHp = viewModel::adjustMemberHp,
+            onRemoveMember = viewModel::removeMember,
+            onLoadTeamToArena = { side -> viewModel.loadTeamIntoArena(side, team) },
+            onLoadTeamToSpeed = {
+                viewModel.loadTeamIntoSpeedTracker(team, "A")
+                viewModel.selectTab(MainTab.TOOLS)
+                viewModel.selectToolsTab(ToolsTab.SPEED)
+            },
+            onDuplicateMember = viewModel::duplicateMember,
+            onMoveMember = { from, to -> viewModel.moveMember(team, from, to) },
+            onUpdateTeamMeta = { fld, tags, fav -> viewModel.updateTeamMeta(team, fld, tags, fav) },
+            onUndoTeamChange = viewModel::undoLastTeamChange
+        )
+    } else {
+        LaunchedEffect(Unit) { viewModel.navigateBack() }
+    }
+}
+
+@Composable
+private fun MemberEditorSubHost(sub: SubScreen.MemberEditor, viewModel: DexTacticsViewModel) {
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val detailState by viewModel.detailState.collectAsStateWithLifecycle()
+    val member = teams.firstOrNull { it.id == sub.teamId }?.members?.firstOrNull { it.id == sub.memberId }
+    if (member != null) {
+        TeamMemberEditorScreen(
+            member = member,
+            detailState = detailState,
+            onBack = { viewModel.navigateBack() },
+            onSave = { updated -> viewModel.updateMember(updated, returnToTeam = true) }
+        )
+    } else {
+        LaunchedEffect(Unit) { viewModel.navigateBack() }
+    }
+}
+
+@Composable
+private fun PokedexTabHost(viewModel: DexTacticsViewModel) {
+    val filteredPokemon by viewModel.filteredPokemon.collectAsStateWithLifecycle()
+    val recentPokemon by viewModel.recentPokemon.collectAsStateWithLifecycle()
+    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
+    val cachedCount by viewModel.cachedCount.collectAsStateWithLifecycle()
+    val isIndexLoading by viewModel.isIndexLoading.collectAsStateWithLifecycle()
+    val indexError by viewModel.indexError.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val fullSyncState by viewModel.fullSyncState.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+
+    PokedexScreen(
+        pokemonList = filteredPokemon,
+        recentPokemon = recentPokemon,
+        totalIndexedCount = allPokemon.size,
+        cachedCount = cachedCount,
+        isLoading = isIndexLoading,
+        errorMessage = indexError,
+        filterState = filterState,
+        fullSyncState = fullSyncState,
+        shinyMode = shinyMode,
+        darkTheme = darkTheme,
+        onToggleDarkTheme = viewModel::toggleDarkTheme,
+        onToggleShiny = viewModel::toggleShinyMode,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onPauseFullSync = viewModel::pauseFullSync,
+        onResumeFullSync = viewModel::startOrResumeFullSync,
+        onDismissSyncBanner = viewModel::dismissSyncBanner,
+        onQueryChange = viewModel::updateSearchQuery,
+        onGenSelect = viewModel::updateGenFilter,
+        onTypeToggle = viewModel::toggleFilterType,
+        onSortSelect = viewModel::updateSortMode,
+        onToggleFavoritesOnly = viewModel::toggleFavoritesOnly,
+        onToggleCachedOnly = viewModel::toggleCachedOnly,
+        onStatThresholdsChange = viewModel::updateStatThresholds,
+        onResetAdvanced = viewModel::resetAdvancedFilters,
+        onRefresh = { viewModel.refreshIndex(force = true) },
+        onPokemonClick = viewModel::openPokemonDossier
+    )
+}
+
+@Composable
+private fun TeamsTabHost(viewModel: DexTacticsViewModel) {
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    TeamsListScreen(
+        teams = teams,
+        onCreateTeam = { name, notes -> viewModel.createTeam(name, notes, openAfter = true) },
+        onOpenTeam = viewModel::openTeamDetail,
+        onDeleteTeam = viewModel::deleteTeam,
+        onDuplicateTeam = viewModel::duplicateTeam,
+        onToggleFavorite = viewModel::toggleTeamFavorite,
+        onImportShowdown = viewModel::importShowdownTeam
+    )
+}
+
+@Composable
+private fun BattleTabHost(viewModel: DexTacticsViewModel) {
+    val arenaState by viewModel.arenaState.collectAsStateWithLifecycle()
+    val arenaLoadingNote by viewModel.arenaLoadingNote.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
+    val pendingArenaEditor by viewModel.pendingArenaEditor.collectAsStateWithLifecycle()
+
+    BattleScreen(
+        arenaState = arenaState,
+        loadingNote = arenaLoadingNote,
+        shinyMode = shinyMode,
+        teams = teams,
+        allPokemon = allPokemon,
+        onToggleShiny = viewModel::toggleShinyMode,
+        onSetFormat = viewModel::setBattleFormat,
+        onAddUnitByDexId = viewModel::addUnitToArenaByDexId,
+        onLoadTeam = viewModel::loadTeamIntoArena,
+        onRemoveUnit = viewModel::removeArenaUnit,
+        onUpdateUnitItem = viewModel::updateArenaUnitItem,
+        onUpdateUnitTera = viewModel::updateArenaUnitTera,
+        onUpdateTwoVsOneBalance = viewModel::updateTwoVsOneBalance,
+        onUpdateRuleset = viewModel::updateBattleRuleset,
+        onSetAiDifficulty = viewModel::setAiDifficulty,
+        onTogglePassAndPlay = viewModel::togglePassAndPlay,
+        onSetAnimationSpeed = viewModel::setAnimationSpeed,
+        onSetRngSeed = viewModel::setArenaRngSeed,
+        onApplyGameMaster = viewModel::applyGameMasterState,
+        onStartBattle = viewModel::startBattle,
+        onExitToSetup = viewModel::exitBattleToSetup,
+        onSelectAction = viewModel::selectBattleAction,
+        onSetSelectingSlot = viewModel::setSelectingSlot,
+        onExecuteTurn = viewModel::executeArenaTurn,
+        onUndoTurn = viewModel::undoLastTurn,
+        onSaveReplay = viewModel::saveCurrentReplay,
+        onForcedSwitch = viewModel::applyForcedSwitch,
+        onSetWeather = viewModel::setArenaFieldWeather,
+        onSetTerrain = viewModel::setArenaFieldTerrain,
+        onToggleTrickRoom = viewModel::toggleArenaTrickRoom,
+        onToggleHazard = viewModel::toggleHazard,
+        onTogglePreview = viewModel::toggleDamagePreview,
+        onInflictStatus = viewModel::inflictStatusOnSlot,
+        pendingArenaEditor = pendingArenaEditor,
+        onEditLobbyUnit = viewModel::openArenaEditUnit,
+        onSwitchEditorForm = viewModel::switchArenaEditorForm,
+        onDismissEditor = viewModel::dismissArenaEditor,
+        onQuickAddEditor = viewModel::quickAddArenaUnit,
+        onConfirmEditor = viewModel::confirmArenaUnitSetup,
+        onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam
+    )
+}
+
+@Composable
+private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
+    val ttrpgWorlds by viewModel.ttrpgWorlds.collectAsStateWithLifecycle()
+    val activeWorldId by viewModel.activeWorldId.collectAsStateWithLifecycle()
+    val activeRegionId by viewModel.activeRegionId.collectAsStateWithLifecycle()
+    val isGeneratingWorld by viewModel.isGeneratingWorld.collectAsStateWithLifecycle()
+    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+
+    AtlasScreen(
+        worlds = ttrpgWorlds,
+        activeWorldId = activeWorldId,
+        activeRegionId = activeRegionId,
+        isGenerating = isGeneratingWorld,
+        allPokemon = allPokemon,
+        darkTheme = darkTheme,
+        shinyMode = shinyMode,
+        onSelectWorld = viewModel::selectAtlasWorld,
+        onSelectRegion = viewModel::selectAtlasRegion,
+        onGenerateWorld = viewModel::generateTtrpgWorld,
+        onDeleteWorld = viewModel::deleteTtrpgWorld,
+        onImportWorldJson = viewModel::importTtrpgWorldJson,
+        onUpsertPin = viewModel::upsertTtrpgPin,
+        onDeletePin = viewModel::deleteTtrpgPin,
+        onOpenPokemonDossier = viewModel::openPokemonDossier,
+        onSendEncounterToArena = viewModel::sendEncounterToArena,
+        onUpdateExploration = viewModel::updateRegionExploration,
+        onUpdateWorldNotes = viewModel::updateTtrpgWorldNotes,
+        onChallengeLeader = viewModel::challengeLeaderInArena,
+        onSyncWeatherToArena = { rw -> viewModel.setArenaFieldWeather(rw.arenaWeather) },
+        onShowMessage = viewModel::showToastMessage
+    )
+}
+
+@Composable
+private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
+    val toolsTab by viewModel.toolsTab.collectAsStateWithLifecycle()
+    val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val compareA by viewModel.compareA.collectAsStateWithLifecycle()
+    val compareB by viewModel.compareB.collectAsStateWithLifecycle()
+    val speedEntries by viewModel.speedEntries.collectAsStateWithLifecycle()
+    val speedTrickRoom by viewModel.speedTrickRoom.collectAsStateWithLifecycle()
+    val battleReplays by viewModel.battleReplays.collectAsStateWithLifecycle()
+    val abilityIndex by viewModel.abilityIndex.collectAsStateWithLifecycle()
+    val moveIndex by viewModel.moveIndex.collectAsStateWithLifecycle()
+    val allCachedMoves by viewModel.allCachedMoves.collectAsStateWithLifecycle()
+    val wikiLoading by viewModel.wikiLoading.collectAsStateWithLifecycle()
+    val inspectedAbility by viewModel.inspectedAbility.collectAsStateWithLifecycle()
+    val abilityLoading by viewModel.abilityLoading.collectAsStateWithLifecycle()
+    val inspectedMove by viewModel.inspectedMove.collectAsStateWithLifecycle()
+    val moveLoading by viewModel.moveLoading.collectAsStateWithLifecycle()
+    val arenaState by viewModel.arenaState.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val largeText by viewModel.largeText.collectAsStateWithLifecycle()
+    val colorBlindTypes by viewModel.colorBlindTypes.collectAsStateWithLifecycle()
+
+    ToolsScreen(
+        activeTab = toolsTab,
+        onSelectTab = viewModel::selectToolsTab,
+        allPokemon = allPokemon,
+        teams = teams,
+        shinyMode = shinyMode,
+        compareA = compareA,
+        compareB = compareB,
+        onPickCompare = viewModel::pickCompareUnit,
+        onUpdateCompare = viewModel::updateCompareUnit,
+        onOpenInCalc = viewModel::sendToDamageCalc,
+        speedEntries = speedEntries,
+        speedTrickRoom = speedTrickRoom,
+        onAddSpeedByDex = viewModel::addSpeedEntryByDexId,
+        onLoadTeamToSpeed = viewModel::loadTeamIntoSpeedTracker,
+        onUpdateSpeedEntry = viewModel::updateSpeedEntry,
+        onRemoveSpeedEntry = viewModel::removeSpeedEntry,
+        onToggleSpeedTrickRoom = viewModel::toggleSpeedTrickRoom,
+        onClearSpeed = viewModel::clearSpeedTracker,
+        replays = battleReplays,
+        onDeleteReplay = viewModel::deleteReplay,
+        abilityIndex = abilityIndex,
+        moveIndex = moveIndex,
+        cachedMoves = allCachedMoves,
+        wikiLoading = wikiLoading,
+        inspectedAbility = inspectedAbility,
+        abilityLoading = abilityLoading,
+        inspectedMove = inspectedMove,
+        moveLoading = moveLoading,
+        onInspectAbility = viewModel::inspectAbility,
+        onClearAbility = viewModel::clearInspectedAbility,
+        onInspectMove = viewModel::inspectMove,
+        onClearMove = viewModel::clearInspectedMove,
+        hasActiveBattle = arenaState.isBattleActive,
+        onLoadFromBattle = viewModel::loadBattleIntoDamageCalc,
+        onImportReplayJson = viewModel::importSingleReplayJson,
+        darkTheme = darkTheme,
+        largeText = largeText,
+        colorBlindTypes = colorBlindTypes,
+        onToggleDarkTheme = viewModel::toggleDarkTheme,
+        onToggleLargeText = viewModel::toggleLargeText,
+        onToggleColorBlindTypes = viewModel::toggleColorBlindTypes,
+        onPlayPuzzle = viewModel::loadPuzzleIntoArena,
+        onAddDraftToBattle = { id ->
+            viewModel.addUnitToArenaByDexId(BattleSideId.SIDE_A, id, 0)
+            viewModel.selectTab(MainTab.BATTLE)
+        },
+        onExportBackupJson = viewModel::exportBackupJson,
+        onImportBackupJson = viewModel::importBackupJson
+    )
+}
+
+@Composable
+private fun TypesTabHost(viewModel: DexTacticsViewModel) {
+    val selectedAttackType by viewModel.selectedAttackType.collectAsStateWithLifecycle()
+    val defenderType1 by viewModel.defenderType1.collectAsStateWithLifecycle()
+    val defenderType2 by viewModel.defenderType2.collectAsStateWithLifecycle()
+    TypesScreen(
+        selectedAttackType = selectedAttackType,
+        defenderType1 = defenderType1,
+        defenderType2 = defenderType2,
+        onSelectAttackType = viewModel::selectAttackType,
+        onToggleDefenderType = viewModel::toggleDefenderType,
+        onClearDefenderTypes = viewModel::clearDefenderTypes
+    )
 }
 
 @Composable

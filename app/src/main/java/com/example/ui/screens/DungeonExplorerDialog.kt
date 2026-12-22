@@ -1,0 +1,393 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.domain.DungeonGenerator
+import com.example.domain.DungeonTile
+import com.example.domain.GeneratedDungeon
+import com.example.domain.LeaderPokemonSlot
+import com.example.ui.theme.DarkInk
+import com.example.ui.theme.IceWhite
+import com.example.ui.theme.ScannerCyan
+import com.example.ui.theme.SensorCrimson
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalBorder
+import com.example.ui.theme.TacticalEmerald
+import com.example.ui.theme.TacticalPanel
+import com.example.ui.theme.TacticalSurface
+import kotlin.math.min
+
+/**
+ * Interactive procedural multi-floor Dungeon / Cave / Shrine explorer dialog.
+ * Supports floor switching (B1F–B3F), circular fog-of-war exploration, chest looting,
+ * healing springs, floor hazards, and 1-tap Boss encounter launch into Battle Arena.
+ */
+@Composable
+fun DungeonExplorerDialog(
+    dungeon: GeneratedDungeon,
+    gmView: Boolean,
+    onChallengeBoss: (String, List<LeaderPokemonSlot>) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var floorIdx by remember(dungeon.pinId) { mutableIntStateOf(0) }
+    val floor = dungeon.floors[floorIdx.coerceIn(0, dungeon.floors.lastIndex)]
+
+    // Per-floor player coordinates & fog state
+    val fogByFloor = remember(dungeon.pinId) { mutableStateMapOf<Int, BooleanArray>() }
+    val openedChests = remember(dungeon.pinId) { mutableStateMapOf<String, Boolean>() }
+    var playerX by remember(floorIdx) { mutableIntStateOf(floor.entranceX) }
+    var playerY by remember(floorIdx) { mutableIntStateOf(floor.entranceY) }
+    var revealAll by remember { mutableStateOf(gmView) }
+    var statusText by remember(floorIdx) {
+        mutableStateOf("Tap any lit room tile to move & explore ${floor.label}.")
+    }
+
+    val currentFog = fogByFloor.getOrPut(floorIdx) {
+        DungeonGenerator.revealFloorFog(
+            BooleanArray(floor.width * floor.height),
+            floor.width,
+            floor.height,
+            floor.entranceX,
+            floor.entranceY,
+            radius = 4
+        )
+    }
+    var fogRevision by remember { mutableIntStateOf(0) }
+    val exploredPct = remember(floorIdx, fogRevision) {
+        val walkable = floor.tiles.count { it.walkable }.coerceAtLeast(1)
+        val seen = floor.tiles.indices.count { floor.tiles[it].walkable && currentFog[it] }
+        ((seen * 100) / walkable).coerceIn(0, 100)
+    }
+
+    val bossVisible = revealAll || currentFog[floor.index(floor.exitX, floor.exitY)]
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(22.dp)),
+            color = TacticalSurface,
+            tonalElevation = 8.dp
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(TacticalPanel).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(dungeon.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = IceWhite)
+                        Text(
+                            "${dungeon.theme.label} · ${floor.label} · $exploredPct% mapped",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(dungeon.theme.accentColor),
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    IconButton(onClick = { revealAll = !revealAll }) {
+                        Icon(
+                            Icons.Rounded.Visibility,
+                            contentDescription = "Toggle full map reveal",
+                            tint = if (revealAll) TacticalAmber else SlateMuted
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("dungeon_close_btn")) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close dungeon map", tint = IceWhite)
+                    }
+                }
+
+                // Floor Tabs
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    dungeon.floors.forEachIndexed { idx, fl ->
+                        FilterChip(
+                            selected = floorIdx == idx,
+                            onClick = { floorIdx = idx },
+                            label = { Text(fl.label, fontWeight = FontWeight.Bold) }
+                        )
+                    }
+                }
+
+                // Procedural Floor Canvas
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(floor.theme.voidColor))
+                        .border(1.dp, TacticalBorder, RoundedCornerShape(16.dp))
+                ) {
+                    val viewW = constraints.maxWidth.toFloat()
+                    val viewH = constraints.maxHeight.toFloat()
+                    val cell = min(viewW / floor.width, viewH / floor.height)
+                    val offsetX = (viewW - cell * floor.width) / 2f
+                    val offsetY = (viewH - cell * floor.height) / 2f
+
+                    val entryCol = TacticalEmerald
+                    val stairsUpCol = ScannerCyan
+                    val stairsDownCol = TacticalAmber
+                    val mutedCol = SlateMuted
+                    val dangerCol = SensorCrimson
+
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(floorIdx, fogRevision, revealAll) {
+                                detectTapGestures { tap ->
+                                    val tx = ((tap.x - offsetX) / cell).toInt()
+                                    val ty = ((tap.y - offsetY) / cell).toInt()
+                                    if (!floor.inBounds(tx, ty)) return@detectTapGestures
+                                    val tile = floor.tileAt(tx, ty)
+                                    if (!tile.walkable) return@detectTapGestures
+
+                                    playerX = tx
+                                    playerY = ty
+                                    val nextFog = DungeonGenerator.revealFloorFog(currentFog, floor.width, floor.height, tx, ty, radius = 4)
+                                    fogByFloor[floorIdx] = nextFog
+                                    fogRevision++
+
+                                    when (tile) {
+                                        DungeonTile.CHEST -> {
+                                            val chestKey = "${floorIdx}_${tx}_${ty}"
+                                            if (openedChests[chestKey] != true) {
+                                                openedChests[chestKey] = true
+                                                val loot = floor.lootTable[floor.index(tx, ty)] ?: "Rare Item"
+                                                statusText = "Opened Supply Chest: Found $loot!"
+                                                onShowMessage("Looted $loot!")
+                                            } else {
+                                                statusText = "Empty chest (already looted)."
+                                            }
+                                        }
+                                        DungeonTile.TRAP -> {
+                                            statusText = "Floor Hazard triggered! Roll DC 13 Acrobatics or take minor hazard damage."
+                                        }
+                                        DungeonTile.SPRING -> {
+                                            statusText = "Crystal Rest Spring: Party recovers HP & status conditions."
+                                        }
+                                        DungeonTile.SHRINE -> {
+                                            statusText = "Ancient Relic Altar hums with legendary energy."
+                                        }
+                                        DungeonTile.STAIRS_DOWN -> {
+                                            if (floorIdx < dungeon.floors.lastIndex) {
+                                                floorIdx++
+                                                statusText = "Descended to ${dungeon.floors[floorIdx].label}."
+                                            }
+                                        }
+                                        DungeonTile.STAIRS_UP -> {
+                                            if (floorIdx > 0) {
+                                                floorIdx--
+                                                statusText = "Ascended to ${dungeon.floors[floorIdx].label}."
+                                            }
+                                        }
+                                        DungeonTile.BOSS -> {
+                                            statusText = "Guardian Chamber: ${floor.bossName} (Lv.${floor.bossLevel}) awaits!"
+                                        }
+                                        else -> {
+                                            statusText = "${tile.label} at ($tx, $ty) · Room cleared."
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        val wallColor = Color(floor.theme.wallColor)
+                        val floorColor = Color(floor.theme.floorColor)
+                        val accentColor = Color(floor.theme.accentColor)
+                        val voidColor = Color(floor.theme.voidColor)
+                        val pad = (cell * 0.05f).coerceAtLeast(0.5f)
+
+                        for (y in 0 until floor.height) {
+                            for (x in 0 until floor.width) {
+                                val idx = floor.index(x, y)
+                                val visible = revealAll || currentFog[idx]
+                                val left = offsetX + x * cell
+                                val top = offsetY + y * cell
+                                if (!visible) {
+                                    drawRect(voidColor.copy(alpha = 0.94f), Offset(left, top), Size(cell, cell))
+                                    continue
+                                }
+                                val tile = floor.tiles[idx]
+                                val bg = when (tile) {
+                                    DungeonTile.VOID -> voidColor
+                                    DungeonTile.WALL -> wallColor
+                                    DungeonTile.CORRIDOR -> floorColor.copy(alpha = 0.85f)
+                                    else -> floorColor
+                                }
+                                drawRect(bg, Offset(left, top), Size(cell + 0.5f, cell + 0.5f))
+
+                                val cx = left + cell / 2f
+                                val cy = top + cell / 2f
+                                when (tile) {
+                                    DungeonTile.WALL -> {
+                                        drawRect(Color.White.copy(alpha = 0.08f), Offset(left + pad, top + pad), Size(cell - pad * 2, cell * 0.25f))
+                                    }
+                                    DungeonTile.ENTRANCE -> {
+                                        drawCircle(entryCol, cell * 0.34f, Offset(cx, cy))
+                                    }
+                                    DungeonTile.STAIRS_UP -> {
+                                        drawRoundRect(stairsUpCol, Offset(left + cell * 0.2f, top + cell * 0.2f), Size(cell * 0.6f, cell * 0.6f), CornerRadius(4f, 4f))
+                                    }
+                                    DungeonTile.STAIRS_DOWN -> {
+                                        drawRoundRect(stairsDownCol, Offset(left + cell * 0.2f, top + cell * 0.2f), Size(cell * 0.6f, cell * 0.6f), CornerRadius(4f, 4f))
+                                    }
+                                    DungeonTile.CHEST -> {
+                                        val opened = openedChests["${floorIdx}_${x}_${y}"] == true
+                                        drawRoundRect(
+                                            if (opened) mutedCol else Color(0xFFF59E0B),
+                                            Offset(left + cell * 0.22f, top + cell * 0.28f),
+                                            Size(cell * 0.56f, cell * 0.44f),
+                                            CornerRadius(3f, 3f)
+                                        )
+                                    }
+                                    DungeonTile.TRAP -> {
+                                        drawCircle(dangerCol.copy(alpha = 0.85f), cell * 0.22f, Offset(cx, cy), style = Stroke(2.2f))
+                                    }
+                                    DungeonTile.SPRING -> {
+                                        drawCircle(Color(0xFF38BDF8), cell * 0.30f, Offset(cx, cy))
+                                        drawCircle(Color.White.copy(alpha = 0.65f), cell * 0.14f, Offset(cx - cell * 0.06f, cy - cell * 0.06f))
+                                    }
+                                    DungeonTile.SHRINE -> {
+                                        drawCircle(accentColor, cell * 0.32f, Offset(cx, cy), style = Stroke(2.6f))
+                                        drawCircle(Color.White, cell * 0.12f, Offset(cx, cy))
+                                    }
+                                    DungeonTile.BOSS -> {
+                                        drawCircle(dangerCol, cell * 0.38f, Offset(cx, cy))
+                                        drawCircle(stairsDownCol, cell * 0.18f, Offset(cx, cy))
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+
+                        // Party marker
+                        val px = offsetX + (playerX + 0.5f) * cell
+                        val py = offsetY + (playerY + 0.5f) * cell
+                        drawCircle(Color.White, cell * 0.38f, Offset(px, py))
+                        drawCircle(stairsUpCol, cell * 0.26f, Offset(px, py))
+                    }
+                }
+
+                // Status + Floor Actions + Boss Battle Button
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(statusText, style = MaterialTheme.typography.bodySmall, color = IceWhite)
+                            Text(
+                                "Legend: Green Entry · Gold Stairs/Chest · Red Ring Hazard · Blue Spring · Crimson Boss",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (floorIdx > 0) {
+                            OutlinedButton(
+                                onClick = { floorIdx-- },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Up")
+                            }
+                        }
+                        if (floorIdx < dungeon.floors.lastIndex) {
+                            OutlinedButton(
+                                onClick = { floorIdx++ },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Descend")
+                            }
+                        }
+                        if (floorIdx == dungeon.floors.lastIndex && bossVisible) {
+                            Button(
+                                onClick = {
+                                    onChallengeBoss(
+                                        "${floor.bossName} (Boss)",
+                                        listOf(LeaderPokemonSlot(floor.bossSpeciesId, floor.bossName, floor.bossLevel, role = "Ace"))
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("dungeon_boss_battle_btn"),
+                                colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Fight ${floor.bossName}", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    fogByFloor[floorIdx] = BooleanArray(floor.width * floor.height) { true }
+                                    fogRevision++
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk)
+                            ) {
+                                Text("Reveal Floor", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

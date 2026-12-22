@@ -93,6 +93,7 @@ fun LocationDossierDialog(
     shinyMode: Boolean,
     onMovePartyHere: () -> Unit,
     onChallengeLeader: (String, List<LeaderPokemonSlot>) -> Unit,
+    onExploreDungeon: (() -> Unit)? = null,
     onOpenPokemonDossier: (Int) -> Unit,
     onEditPin: () -> Unit,
     onDismiss: () -> Unit
@@ -256,6 +257,19 @@ fun LocationDossierDialog(
                             Text("Campaign Notes", style = MaterialTheme.typography.labelSmall, color = SlateMuted, fontWeight = FontWeight.Bold)
                             Text(pin.note, style = MaterialTheme.typography.bodySmall, color = SlateLight)
                         }
+                    }
+                }
+
+                if (onExploreDungeon != null) {
+                    Button(
+                        onClick = onExploreDungeon,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("atlas_explore_dungeon_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = DarkInk),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Explore Floor Map (B1F–B3F)", fontWeight = FontWeight.Bold)
                     }
                 }
 

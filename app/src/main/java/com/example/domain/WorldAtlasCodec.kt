@@ -2,14 +2,36 @@ package com.example.domain
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /**
- * Portable JSON export/import codec for saved TTRPG World Atlases (`dextactics-atlas-v1`).
- * Uses [GridLayerCodec] so full multi-region maps, Fog of War masks, and dossiers remain
- * compact, fast to share, and 100% backward compatible with earlier exports.
+ * Portable JSON export/import codec for saved TTRPG World Atlases.
+ * Supports:
+ * - `dextactics-atlas-v2`: DEFLATE + Base64 compressed payload (2-4x smaller than raw JSON, API 1+ safe).
+ * - `dextactics-atlas-v1`: Legacy uncompressed RLE-grid JSON (100% backward compatible on import).
  */
 object WorldAtlasCodec {
-    private const val FORMAT_VERSION = "dextactics-atlas-v1"
+    private const val FORMAT_VERSION_V1 = "dextactics-atlas-v1"
+    private const val FORMAT_VERSION_V2 = "dextactics-atlas-v2"
+    private const val B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    /** Exports world in compact DEFLATE-compressed `dextactics-atlas-v2` envelope by default. */
+    fun exportWorld(world: TtrpgWorld, compressed: Boolean = true): String {
+        val rawJson = buildWorldJson(world, compact = compressed)
+        if (!compressed) return rawJson
+        val deflated = deflate(rawJson.toByteArray(Charsets.UTF_8))
+        val envelope = JSONObject()
+        envelope.put("format", FORMAT_VERSION_V2)
+        envelope.put("encoding", "deflate-b64")
+        envelope.put("rawBytes", rawJson.length)
+        envelope.put("data", base64Encode(deflated))
+        return envelope.toString()
+    }
+
+    /** Exports uncompressed `dextactics-atlas-v1` JSON for debugging or legacy tools. */
+    fun exportWorldLegacyJson(world: TtrpgWorld): String = buildWorldJson(world, compact = false)
 
     fun encodeDossier(dossier: LocationDossier?): String {
         if (dossier == null) return ""
@@ -73,9 +95,9 @@ object WorldAtlasCodec {
         }.getOrNull()
     }
 
-    fun exportWorld(world: TtrpgWorld): String {
+    private fun buildWorldJson(world: TtrpgWorld, compact: Boolean): String {
         val root = JSONObject()
-        root.put("format", FORMAT_VERSION)
+        root.put("format", FORMAT_VERSION_V1)
         root.put("id", world.id)
         root.put("name", world.name)
         root.put("seed", world.seed)
@@ -152,13 +174,21 @@ object WorldAtlasCodec {
             })
         }
         root.put("pins", pinsArr)
-        return root.toString(2)
+        return if (compact) root.toString() else root.toString(2)
     }
 
     fun importWorld(jsonText: String): Result<TtrpgWorld> = runCatching {
-        val root = JSONObject(jsonText)
-        val format = root.optString("format")
-        require(format == FORMAT_VERSION) { "Unsupported atlas format: $format" }
+        val outer = JSONObject(jsonText)
+        val outerFormat = outer.optString("format")
+        val root = when (outerFormat) {
+            FORMAT_VERSION_V2 -> {
+                val encoded = outer.getString("data")
+                val inflated = inflate(base64Decode(encoded))
+                JSONObject(String(inflated, Charsets.UTF_8))
+            }
+            FORMAT_VERSION_V1 -> outer
+            else -> throw IllegalArgumentException("Unsupported atlas format: $outerFormat")
+        }
 
         val worldId = root.getString("id")
         val preset = runCatching { RegionSizePreset.valueOf(root.optString("sizePreset", "STANDARD")) }
@@ -285,5 +315,78 @@ object WorldAtlasCodec {
             links = links,
             pins = pins
         )
+    }
+
+    private fun deflate(input: ByteArray): ByteArray {
+        val deflater = Deflater(Deflater.BEST_COMPRESSION)
+        return try {
+            deflater.setInput(input)
+            deflater.finish()
+            val out = ByteArrayOutputStream(input.size / 2 + 32)
+            val buf = ByteArray(4096)
+            while (!deflater.finished()) {
+                val count = deflater.deflate(buf)
+                if (count <= 0) break
+                out.write(buf, 0, count)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+    }
+
+    private fun inflate(input: ByteArray): ByteArray {
+        val inflater = Inflater()
+        return try {
+            inflater.setInput(input)
+            val out = ByteArrayOutputStream(input.size * 3 + 64)
+            val buf = ByteArray(4096)
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buf)
+                if (count <= 0) break
+                out.write(buf, 0, count)
+            }
+            out.toByteArray()
+        } finally {
+            inflater.end()
+        }
+    }
+
+    private fun base64Encode(bytes: ByteArray): String {
+        val sb = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xFF else 0
+            sb.append(B64[b0 ushr 2])
+            sb.append(B64[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            sb.append(if (i + 1 < bytes.size) B64[((b1 and 0x0F) shl 2) or (b2 ushr 6)] else '=')
+            sb.append(if (i + 2 < bytes.size) B64[b2 and 0x3F] else '=')
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    private fun base64Decode(str: String): ByteArray {
+        if (str.isEmpty()) return ByteArray(0)
+        val clean = str.filter { it != '\n' && it != '\r' && it != ' ' }
+        val table = IntArray(128) { -1 }
+        B64.forEachIndexed { idx, ch -> table[ch.code] = idx }
+        val out = ByteArrayOutputStream((clean.length * 3) / 4)
+        var i = 0
+        while (i + 3 < clean.length) {
+            val c0 = table.getOrElse(clean[i].code) { 0 }.coerceAtLeast(0)
+            val c1 = table.getOrElse(clean[i + 1].code) { 0 }.coerceAtLeast(0)
+            val p2 = clean[i + 2] == '='
+            val p3 = clean[i + 3] == '='
+            val c2 = if (p2) 0 else table.getOrElse(clean[i + 2].code) { 0 }.coerceAtLeast(0)
+            val c3 = if (p3) 0 else table.getOrElse(clean[i + 3].code) { 0 }.coerceAtLeast(0)
+            out.write((c0 shl 2) or (c1 ushr 4))
+            if (!p2) out.write(((c1 and 0x0F) shl 4) or (c2 ushr 2))
+            if (!p3) out.write(((c2 and 0x03) shl 6) or c3)
+            i += 4
+        }
+        return out.toByteArray()
     }
 }

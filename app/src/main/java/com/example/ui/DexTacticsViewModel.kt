@@ -258,40 +258,30 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     val cachedCount: StateFlow<Int> = repository.cachedDetailCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    // Debounced off-main-thread filtering for blazing-fast 1,025-species scrolling
+    // Pre-indexed Pokédex search cache for sub-millisecond filtering & sorting over 1,025+ species
+    private val pokemonSearchIndex: StateFlow<com.example.domain.PokemonSearchIndex> = repository.pokemonIndex
+        .map { com.example.domain.PokemonSearchIndex.build(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.domain.PokemonSearchIndex.EMPTY)
+
+    // Debounced off-main-thread filtering powered by pre-lowercased tokens, type bitmasks & pre-sorted arrays
     val filteredPokemon: StateFlow<List<PokemonSummary>> = combine(
-        repository.pokemonIndex,
-        _filterState.debounce(80)
-    ) { list, filter ->
-        val q = filter.query.trim().lowercase()
-        val matched = list.filter { item ->
-            val inGen = item.id in filter.genFilter.range
-            val matchesQuery = q.isEmpty() ||
-                item.displayName.lowercase().contains(q) ||
-                item.apiName.contains(q) ||
-                item.id.toString() == q.removePrefix("#") ||
-                item.formattedId.contains(q)
-            val matchesType1 = filter.typeFilter == null || filter.typeFilter in item.types
-            val matchesType2 = filter.typeFilter2 == null || filter.typeFilter2 in item.types
-            val matchesFav = !filter.favoritesOnly || item.isFavorite
-            val matchesCached = !filter.cachedOnly || item.isCached
-            val matchesBst = filter.minBst <= 0 || item.bst >= filter.minBst
-            val matchesSpe = filter.minSpe <= 0 || item.baseStats.spe >= filter.minSpe
-            val matchesAtk = filter.minAtk <= 0 || item.baseStats.atk >= filter.minAtk
-            val matchesSpa = filter.minSpa <= 0 || item.baseStats.spa >= filter.minSpa
-            inGen && matchesQuery && matchesType1 && matchesType2 &&
-                matchesFav && matchesCached && matchesBst && matchesSpe && matchesAtk && matchesSpa
-        }
-        when (filter.sortMode) {
-            DexSortMode.ID -> matched.sortedBy { it.id }
-            DexSortMode.NAME -> matched.sortedBy { it.displayName }
-            DexSortMode.CACHED -> matched.sortedWith(compareByDescending<PokemonSummary> { it.isCached }.thenBy { it.id })
-            DexSortMode.BST -> matched.sortedWith(compareByDescending<PokemonSummary> { it.bst }.thenBy { it.id })
-            DexSortMode.SPEED -> matched.sortedWith(compareByDescending<PokemonSummary> { it.baseStats.spe }.thenBy { it.id })
-            DexSortMode.ATK -> matched.sortedWith(compareByDescending<PokemonSummary> { it.baseStats.atk }.thenBy { it.id })
-            DexSortMode.SPA -> matched.sortedWith(compareByDescending<PokemonSummary> { it.baseStats.spa }.thenBy { it.id })
-            DexSortMode.HP -> matched.sortedWith(compareByDescending<PokemonSummary> { it.baseStats.hp }.thenBy { it.id })
-        }
+        pokemonSearchIndex,
+        _filterState.debounce(45)
+    ) { index, filter ->
+        index.query(
+            queryText = filter.query,
+            genRange = filter.genFilter.range,
+            type1 = filter.typeFilter,
+            type2 = filter.typeFilter2,
+            favoritesOnly = filter.favoritesOnly,
+            cachedOnly = filter.cachedOnly,
+            minBst = filter.minBst,
+            minSpe = filter.minSpe,
+            minAtk = filter.minAtk,
+            minSpa = filter.minSpa,
+            sortOrdinal = filter.sortMode.ordinal
+        )
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1832,6 +1822,12 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         viewModelScope.launch {
             repository.updateRegionExploration(worldId, regionId, fogOfWar, partyX, partyY)
+        }
+    }
+
+    fun updateTtrpgWorldNotes(worldId: String, notes: String) {
+        viewModelScope.launch {
+            repository.updateTtrpgWorldNotes(worldId, notes)
         }
     }
 

@@ -434,6 +434,7 @@ fun PinEditorDialog(
     onDelete: (() -> Unit)? = null,
     onOpenPokemon: (Int) -> Unit,
     onBattlePokemon: (Int, Int) -> Unit,
+    onExploreDungeon: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var title by remember(initialPin.id) { mutableStateOf(initialPin.title) }
@@ -484,6 +485,16 @@ fun PinEditorDialog(
                             TextButton(onClick = { onOpenPokemon(linkedId) }) { Text("Dex") }
                             TextButton(onClick = { onBattlePokemon(linkedId, level) }) { Text("Fight", color = SensorCrimson) }
                         }
+                    }
+                }
+
+                if (onExploreDungeon != null && !isNew) {
+                    Button(
+                        onClick = onExploreDungeon,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("atlas_pin_explore_dungeon_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = DarkInk)
+                    ) {
+                        Text("Explore Floor Map (B1F–B3F)", fontWeight = FontWeight.Bold)
                     }
                 }
 

@@ -6,46 +6,170 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.domain.TtrpgBiome
+import com.example.domain.TtrpgPin
+import com.example.domain.TtrpgPinCategory
 import com.example.domain.TtrpgRegion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
- * High-craft offscreen cartography renderer in a crisp modern Pokémon World Map style.
+ * 3-Tier LOD Mipmap Cartography Renderer with Reusable Bitmap Pooling & Illustrated Tabletop Tile Art.
  *
- * Features:
- * - Multi-band ocean bathymetry contours (deep navy → cerulean → turquoise shallows)
- * - Smooth corner-rounded coastlines & bays using neighbor water/land bitmasks
- * - Crisp white shoreline foam & soft coastal elevation drop-shadow
- * - Illustrated miniature props (clustered forests, wildflowers, dunes, peaks,
- *   volcanoes, ruins, Poké Center roofs, inland lakes, Victory Road arches, harbor piers)
- * - Continuous river ribbons, road/bridge overlays, and cached Fog of War mist overlay
+ * Performance engineering:
+ * - Three mipmap resolutions (LOW 10px, MID 20px, HIGH 36px) so overview/mini-map stay sharp & memory-lean
+ *   while close-up zoom reveals crisp tabletop buildings, Poké Centers, Gyms, League citadels & mountain ridges.
+ * - Reusable scratch Paint/Path/RectF/FloatArray buffers per render pass (zero inner-loop allocations).
+ * - Mutable Fog-of-War bitmap cache supporting dirty-tile rectangle repaints (sub-ms brush response).
+ * - Transparent island preview cache for the World Overview ocean canvas.
  */
+enum class MapLod(val tilePx: Int, val drawProps: Boolean, val drawBuildings: Boolean) {
+    LOW(10, drawProps = false, drawBuildings = false),
+    MID(20, drawProps = true, drawBuildings = false),
+    HIGH(36, drawProps = true, drawBuildings = true);
+
+    companion object {
+        fun forScale(scale: Float): MapLod = when {
+            scale < 1.35f -> LOW
+            scale < 2.35f -> MID
+            else -> HIGH
+        }
+    }
+}
+
+/** Mutable pooled Fog-of-War bitmap supporting instant dirty-rect updates without full reallocations. */
+class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: Int = 10) {
+    val bitmap: Bitmap = Bitmap.createBitmap(
+        (widthTiles * cellPx).coerceAtLeast(1),
+        (heightTiles * cellPx).coerceAtLeast(1),
+        Bitmap.Config.ARGB_8888
+    )
+    val imageBitmap: ImageBitmap = bitmap.asImageBitmap()
+    private val canvas = Canvas(bitmap)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private var lastGm = false
+    private var lastDark = false
+
+    fun syncFull(region: TtrpgRegion, gmView: Boolean, darkTheme: Boolean) {
+        lastGm = gmView
+        lastDark = darkTheme
+        bitmap.eraseColor(Color.TRANSPARENT)
+        repaintRegion(region, 0, 0, widthTiles - 1, heightTiles - 1)
+    }
+
+    fun needsFullSync(gmView: Boolean, darkTheme: Boolean): Boolean =
+        gmView != lastGm || darkTheme != lastDark
+
+    fun repaintDirty(region: TtrpgRegion, minX: Int, minY: Int, maxX: Int, maxY: Int) {
+        val x0 = (minX - 1).coerceIn(0, widthTiles - 1)
+        val y0 = (minY - 1).coerceIn(0, heightTiles - 1)
+        val x1 = (maxX + 1).coerceIn(0, widthTiles - 1)
+        val y1 = (maxY + 1).coerceIn(0, heightTiles - 1)
+        val c = cellPx.toFloat()
+        // Clear dirty rect before repainting fog cells
+        val save = canvas.save()
+        canvas.clipRect(x0 * c, y0 * c, (x1 + 1) * c, (y1 + 1) * c)
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        repaintRegion(region, x0, y0, x1, y1)
+        canvas.restoreToCount(save)
+    }
+
+    private fun repaintRegion(region: TtrpgRegion, x0: Int, y0: Int, x1: Int, y1: Int) {
+        val cloudColor = when {
+            lastGm && lastDark -> Color.argb(96, 2, 6, 23)
+            lastGm -> Color.argb(80, 15, 23, 42)
+            lastDark -> Color.argb(236, 10, 19, 36)
+            else -> Color.argb(230, 224, 238, 250)
+        }
+        val puffHighlight = when {
+            lastGm -> Color.TRANSPARENT
+            lastDark -> Color.argb(42, 148, 163, 184)
+            else -> Color.argb(122, 255, 255, 255)
+        }
+        val c = cellPx.toFloat()
+        for (y in y0..y1) {
+            for (x in x0..x1) {
+                if (region.isExplored(x, y)) continue
+                val left = x * c
+                val top = y * c
+                val touchesExplored = region.isExplored(x - 1, y) || region.isExplored(x + 1, y) ||
+                    region.isExplored(x, y - 1) || region.isExplored(x, y + 1)
+                paint.color = cloudColor
+                if (touchesExplored) {
+                    rect.set(left - 1.5f, top - 1.5f, left + c + 1.5f, top + c + 1.5f)
+                    canvas.drawRoundRect(rect, 4.5f, 4.5f, paint)
+                } else {
+                    canvas.drawRect(left - 0.5f, top - 0.5f, left + c + 0.5f, top + c + 0.5f, paint)
+                }
+                if (!lastGm && hash(x, y, region.seed xor 0x7711L) > 0.62f) {
+                    paint.color = puffHighlight
+                    canvas.drawCircle(left + c * 0.5f, top + c * 0.45f, c * 0.6f, paint)
+                }
+            }
+        }
+    }
+
+    private fun hash(x: Int, y: Int, seed: Long): Float {
+        var h = (x.toLong() * 374761393L) xor (y.toLong() * 668265263L) xor seed
+        h = (h xor (h ushr 13)) * 1274126177L
+        return abs((h xor (h ushr 16)) and 0xFFFFL).toFloat() / 65536f
+    }
+}
+
 object RegionBitmapRenderer {
-    private const val TILE_PX = 28
+    private val mipCache = object : LruCache<String, ImageBitmap>(18) {}
+    private val previewCache = object : LruCache<String, ImageBitmap>(20) {}
 
-    private val cache = object : LruCache<String, ImageBitmap>(12) {}
-    private val previewCache = object : LruCache<String, ImageBitmap>(18) {}
+    // Reusable raw bitmap pool to cut GC pressure on repeated region renders
+    private val bitmapPoolLock = Any()
+    private val bitmapPool = ArrayDeque<Bitmap>(6)
 
-    suspend fun renderCached(region: TtrpgRegion, darkTheme: Boolean): ImageBitmap {
-        val key = "v2_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}"
-        cache.get(key)?.let { return it }
+    private fun obtainBitmap(width: Int, height: Int): Bitmap {
+        synchronized(bitmapPoolLock) {
+            val iter = bitmapPool.iterator()
+            while (iter.hasNext()) {
+                val candidate = iter.next()
+                if (!candidate.isRecycled && candidate.isMutable &&
+                    candidate.width == width && candidate.height == height
+                ) {
+                    iter.remove()
+                    candidate.eraseColor(Color.TRANSPARENT)
+                    return candidate
+                }
+            }
+        }
+        return Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    }
+
+    fun getCachedIfAvailable(region: TtrpgRegion, pins: List<TtrpgPin>, lod: MapLod, darkTheme: Boolean): ImageBitmap? {
+        val key = mipKey(region, pins.size, lod, darkTheme)
+        return mipCache.get(key)
+    }
+
+    suspend fun renderLodCached(
+        region: TtrpgRegion,
+        pins: List<TtrpgPin>,
+        lod: MapLod,
+        darkTheme: Boolean
+    ): ImageBitmap {
+        val key = mipKey(region, pins.size, lod, darkTheme)
+        mipCache.get(key)?.let { return it }
         return withContext(Dispatchers.Default) {
-            val rendered = renderBitmap(region, darkTheme)
-            cache.put(key, rendered)
+            val rendered = renderBitmap(region, pins, lod, darkTheme)
+            mipCache.put(key, rendered)
             rendered
         }
     }
 
-    /** Transparent-background miniature island preview for the World Atlas Overview. */
     suspend fun renderPreviewCached(region: TtrpgRegion, darkTheme: Boolean): ImageBitmap {
-        val key = "prev_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}"
+        val key = "prev_v3_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}"
         previewCache.get(key)?.let { return it }
         return withContext(Dispatchers.Default) {
             val rendered = renderIslandPreview(region, darkTheme)
@@ -54,185 +178,182 @@ object RegionBitmapRenderer {
         }
     }
 
-    /** Fast lightweight Fog of War cloud/mist overlay bitmap (1 cell = 10×10 px, bilinear filtered). */
-    fun renderFogBitmap(region: TtrpgRegion, gmView: Boolean, darkTheme: Boolean): ImageBitmap {
-        val cellPx = 10
-        val w = region.width
-        val h = region.height
-        val bmp = Bitmap.createBitmap((w * cellPx).coerceAtLeast(1), (h * cellPx).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cloudColor = when {
-            gmView && darkTheme -> Color.argb(95, 2, 6, 23)
-            gmView -> Color.argb(82, 15, 23, 42)
-            darkTheme -> Color.argb(236, 11, 20, 38)
-            else -> Color.argb(232, 226, 238, 250)
+    /** Clears high-res caches safely under memory pressure while keeping tiny previews warm. */
+    fun trimMemory() {
+        mipCache.trimToSize(6)
+        synchronized(bitmapPoolLock) {
+            bitmapPool.clear()
         }
-        val puffHighlight = when {
-            gmView -> Color.TRANSPARENT
-            darkTheme -> Color.argb(46, 148, 163, 184)
-            else -> Color.argb(120, 255, 255, 255)
-        }
+    }
 
-        val c = cellPx.toFloat()
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                if (region.isExplored(x, y)) continue
-                val left = x * c
-                val top = y * c
-                val touchesExplored = region.isExplored(x - 1, y) || region.isExplored(x + 1, y) ||
-                    region.isExplored(x, y - 1) || region.isExplored(x, y + 1)
+    private fun mipKey(region: TtrpgRegion, pinCount: Int, lod: MapLod, darkTheme: Boolean): String =
+        "lod_v3_${lod.name}_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}_$pinCount"
 
-                paint.color = cloudColor
-                if (touchesExplored) {
-                    canvas.drawRoundRect(RectF(left - 2f, top - 2f, left + c + 2f, top + c + 2f), 4.5f, 4.5f, paint)
-                } else {
-                    canvas.drawRect(left - 0.5f, top - 0.5f, left + c + 0.5f, top + c + 0.5f, paint)
-                }
-                if (!gmView && hash(x, y, region.seed xor 0x7711L) > 0.62f) {
-                    paint.color = puffHighlight
-                    canvas.drawCircle(left + c * 0.5f, top + c * 0.45f, c * 0.62f, paint)
-                }
-            }
+    internal class RenderScratch {
+        val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val riverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
-        return bmp.asImageBitmap()
+        val riverHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        val roadBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+        }
+        val bridgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.BUTT
+        }
+        val path = Path()
+        val rect = RectF()
+        val radii = FloatArray(8)
     }
 
     private fun renderIslandPreview(region: TtrpgRegion, darkTheme: Boolean): ImageBitmap {
         val w = region.width
         val h = region.height
-        val px = 4f
-        val bmp = Bitmap.createBitmap((w * px).toInt().coerceAtLeast(1), (h * px).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val px = 4.5f
+        val bmp = obtainBitmap((w * px).toInt().coerceAtLeast(1), (h * px).toInt().coerceAtLeast(1))
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val oceanRing = if (darkTheme) Color.argb(145, 56, 189, 248) else Color.argb(155, 125, 211, 252)
-        val shadow = Color.argb(90, 4, 18, 36)
+        val rect = RectF()
+        val oceanRing = if (darkTheme) Color.argb(150, 56, 189, 248) else Color.argb(165, 125, 211, 252)
+        val shadow = Color.argb(95, 4, 18, 36)
 
-        // Pass 1: Coastal shallow aura & subtle floating drop shadow
+        paint.color = shadow
         for (y in 0 until h) {
             for (x in 0 until w) {
                 if (region.biomeAt(x, y).isWater) continue
-                val l = x * px
-                val t = y * px
-                paint.color = shadow
-                canvas.drawCircle(l + px * 0.5f + 1.5f, t + px * 0.5f + 2.5f, px * 0.92f, paint)
+                canvas.drawCircle(x * px + px * 0.5f + 1.6f, y * px + px * 0.5f + 2.8f, px * 0.94f, paint)
             }
         }
         paint.color = oceanRing
         for (y in 0 until h) {
             for (x in 0 until w) {
                 if (region.biomeAt(x, y).isWater) continue
-                canvas.drawCircle(x * px + px * 0.5f, y * px + px * 0.5f, px * 1.15f, paint)
+                canvas.drawCircle(x * px + px * 0.5f, y * px + px * 0.5f, px * 1.18f, paint)
             }
         }
-        // Pass 2: White crisp shoreline outline
-        paint.color = if (darkTheme) Color.argb(200, 224, 242, 254) else Color.argb(235, 255, 255, 255)
+        paint.color = if (darkTheme) Color.argb(215, 224, 242, 254) else Color.argb(242, 255, 255, 255)
         for (y in 0 until h) {
             for (x in 0 until w) {
                 if (region.biomeAt(x, y).isWater) continue
                 canvas.drawCircle(x * px + px * 0.5f, y * px + px * 0.5f, px * 0.78f, paint)
             }
         }
-        // Pass 3: Biome surface colors
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val b = region.biomeAt(x, y)
                 if (b.isWater) continue
                 paint.color = if (darkTheme) b.darkColorArgb.toInt() else b.dayColorArgb.toInt()
-                canvas.drawRoundRect(RectF(x * px - 0.5f, y * px - 0.5f, (x + 1) * px + 0.5f, (y + 1) * px + 0.5f), 2.2f, 2.2f, paint)
+                rect.set(x * px - 0.5f, y * px - 0.5f, (x + 1) * px + 0.5f, (y + 1) * px + 0.5f)
+                canvas.drawRoundRect(rect, 2.4f, 2.4f, paint)
             }
         }
         return bmp.asImageBitmap()
     }
 
-    private fun renderBitmap(region: TtrpgRegion, darkTheme: Boolean): ImageBitmap {
+    private fun renderBitmap(
+        region: TtrpgRegion,
+        pins: List<TtrpgPin>,
+        lod: MapLod,
+        darkTheme: Boolean
+    ): ImageBitmap {
         val w = region.width
         val h = region.height
-        val t = TILE_PX.toFloat()
-        val bmp = Bitmap.createBitmap((w * TILE_PX).coerceAtLeast(1), (h * TILE_PX).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val tilePx = lod.tilePx
+        val t = tilePx.toFloat()
+        val s = t / 28f
+        val bmp = obtainBitmap((w * tilePx).coerceAtLeast(1), (h * tilePx).coerceAtLeast(1))
         val canvas = Canvas(bmp)
+        val sc = RenderScratch()
 
-        val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-
-        // Precompute water distance-to-land (0 = land, 1 = shore shallows, 2 = mid shelf, 3+ = deep ocean)
         val waterDist = computeLandDistance(region)
-
-        // Pass 1: Crisp 3-band ocean bathymetry backdrop with subtle wave contours
-        val deepSea = if (darkTheme) Color.rgb(10, 29, 54) else Color.rgb(21, 82, 138)
+        val deepSea = if (darkTheme) Color.rgb(10, 29, 54) else Color.rgb(20, 80, 136)
         val midSea = if (darkTheme) Color.rgb(17, 56, 94) else Color.rgb(34, 126, 178)
         val shallowSea = if (darkTheme) Color.rgb(28, 92, 138) else Color.rgb(72, 182, 218)
-        val foamColor = if (darkTheme) Color.argb(155, 186, 230, 253) else Color.argb(228, 240, 250, 255)
-        val shelfContour = if (darkTheme) Color.argb(55, 125, 211, 252) else Color.argb(75, 224, 242, 254)
+        val foamColor = if (darkTheme) Color.argb(165, 186, 230, 253) else Color.argb(232, 244, 252, 255)
+        val shelfContour = if (darkTheme) Color.argb(60, 125, 211, 252) else Color.argb(80, 224, 242, 254)
 
+        // Build pin lookup for tabletop landmark architecture on HIGH LOD
+        val pinMap = if (lod.drawBuildings) {
+            HashMap<Int, TtrpgPin>(pins.size).apply {
+                pins.forEach { put(it.tileY * w + it.tileX, it) }
+            }
+        } else emptyMap()
+
+        // Pass 1: 3-band ocean bathymetry & shelf contours
+        sc.strokePaint.color = shelfContour
+        sc.strokePaint.strokeWidth = (1.8f * s).coerceAtLeast(0.8f)
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val biome = region.biomeAt(x, y)
                 val left = x * t
                 val top = y * t
                 val d = waterDist[y * w + x]
-                tilePaint.color = when {
+                sc.tilePaint.color = when {
                     biome == TtrpgBiome.FRESHWATER_LAKE -> if (darkTheme) biome.darkColorArgb.toInt() else biome.dayColorArgb.toInt()
                     d == 1 -> shallowSea
                     d == 2 -> midSea
                     else -> deepSea
                 }
-                canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, tilePaint)
+                canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
 
-                // Crisp bathymetry contour line between shallow shelf and mid-ocean
-                if (d == 1) {
-                    strokePaint.color = shelfContour
-                    strokePaint.strokeWidth = 2.0f
-                    strokePaint.pathEffect = null
-                    if (y > 0 && waterDist[(y - 1) * w + x] >= 2) canvas.drawLine(left, top + 2f, left + t, top + 2f, strokePaint)
-                    if (y < h - 1 && waterDist[(y + 1) * w + x] >= 2) canvas.drawLine(left, top + t - 2f, left + t, top + t - 2f, strokePaint)
-                    if (x > 0 && waterDist[y * w + (x - 1)] >= 2) canvas.drawLine(left + 2f, top, left + 2f, top + t, strokePaint)
-                    if (x < w - 1 && waterDist[y * w + (x + 1)] >= 2) canvas.drawLine(left + t - 2f, top, left + t - 2f, top + t, strokePaint)
+                if (d == 1 && lod != MapLod.LOW) {
+                    if (y > 0 && waterDist[(y - 1) * w + x] >= 2) canvas.drawLine(left, top + 2f * s, left + t, top + 2f * s, sc.strokePaint)
+                    if (y < h - 1 && waterDist[(y + 1) * w + x] >= 2) canvas.drawLine(left, top + t - 2f * s, left + t, top + t - 2f * s, sc.strokePaint)
+                    if (x > 0 && waterDist[y * w + (x - 1)] >= 2) canvas.drawLine(left + 2f * s, top, left + 2f * s, top + t, sc.strokePaint)
+                    if (x < w - 1 && waterDist[y * w + (x + 1)] >= 2) canvas.drawLine(left + t - 2f * s, top, left + t - 2f * s, top + t, sc.strokePaint)
                 }
 
-                if (biome.isWater) {
-                    drawTileDetail(canvas, biome, left, top, t, x, y, region.seed, darkTheme, detailPaint, strokePaint)
+                if (lod.drawProps && biome.isWater) {
+                    drawTileProp(canvas, biome, left, top, t, s, x, y, region.seed, darkTheme, sc)
                 }
             }
         }
 
-        // Pass 2: Soft coastal drop-shadow & rounded white shoreline foam beneath all land tiles
+        // Pass 2: Soft coastal drop shadow & rounded shoreline foam
         val shoreRadius = t * 0.42f
-        val coastShadow = Color.argb(if (darkTheme) 90 else 65, 6, 26, 48)
+        val coastShadow = Color.argb(if (darkTheme) 94 else 70, 6, 26, 48)
         for (y in 0 until h) {
             for (x in 0 until w) {
                 if (region.biomeAt(x, y).isWater) continue
                 val left = x * t
                 val top = y * t
-                val nW = !region.biomeAt(x, y - 1).isWater
-                val sW = !region.biomeAt(x, y + 1).isWater
-                val wW = !region.biomeAt(x - 1, y).isWater
-                val eW = !region.biomeAt(x + 1, y).isWater
-                val radii = floatArrayOf(
-                    if (!nW && !wW) shoreRadius else 0f, if (!nW && !wW) shoreRadius else 0f,
-                    if (!nW && !eW) shoreRadius else 0f, if (!nW && !eW) shoreRadius else 0f,
-                    if (!sW && !eW) shoreRadius else 0f, if (!sW && !eW) shoreRadius else 0f,
-                    if (!sW && !wW) shoreRadius else 0f, if (!sW && !wW) shoreRadius else 0f
-                )
-                if (!sW) {
-                    tilePaint.color = coastShadow
-                    val sp = Path().apply {
-                        addRoundRect(RectF(left - 1f, top + 2f, left + t + 1f, top + t + 5f), radii, Path.Direction.CW)
-                    }
-                    canvas.drawPath(sp, tilePaint)
+                val nL = !region.biomeAt(x, y - 1).isWater
+                val sL = !region.biomeAt(x, y + 1).isWater
+                val wL = !region.biomeAt(x - 1, y).isWater
+                val eL = !region.biomeAt(x + 1, y).isWater
+                fillCornerRadii(sc.radii, !nL && !wL, !nL && !eL, !sL && !eL, !sL && !wL, shoreRadius)
+                if (!sL) {
+                    sc.tilePaint.color = coastShadow
+                    sc.rect.set(left - 1f * s, top + 2f * s, left + t + 1f * s, top + t + 5f * s)
+                    sc.path.reset()
+                    sc.path.addRoundRect(sc.rect, sc.radii, Path.Direction.CW)
+                    canvas.drawPath(sc.path, sc.tilePaint)
                 }
-                if (!nW || !sW || !wW || !eW) {
-                    tilePaint.color = foamColor
-                    val fp = Path().apply {
-                        addRoundRect(RectF(left - 2.6f, top - 2.6f, left + t + 2.6f, top + t + 2.6f), radii, Path.Direction.CW)
-                    }
-                    canvas.drawPath(fp, tilePaint)
+                if (!nL || !sL || !wL || !eL) {
+                    sc.tilePaint.color = foamColor
+                    sc.rect.set(left - 2.6f * s, top - 2.6f * s, left + t + 2.6f * s, top + t + 2.6f * s)
+                    sc.path.reset()
+                    sc.path.addRoundRect(sc.rect, sc.radii, Path.Direction.CW)
+                    canvas.drawPath(sc.path, sc.tilePaint)
                 }
             }
         }
 
-        // Pass 3: Smooth rounded land tiles with elevation hillshade & illustrated micro-details
+        // Pass 3: Smooth rounded land tiles, elevation hillshade, and biome props
+        val landRadius = t * 0.36f
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val biome = region.biomeAt(x, y)
@@ -245,133 +366,469 @@ object RegionBitmapRenderer {
                 val eastElev = region.elevationAt((x + 1).coerceAtMost(w - 1), y)
                 val southElev = region.elevationAt(x, (y + 1).coerceAtMost(h - 1))
                 val slope = ((elev - eastElev) + (elev - southElev)) * 0.0045f
-                val shade = (1f + slope.coerceIn(-0.14f, 0.14f) + ((hash(x, y, region.seed) - 0.5f) * 0.05f))
-                tilePaint.color = scaleBrightness(baseColor, shade)
+                val shade = (1f + slope.coerceIn(-0.15f, 0.15f) + ((hash(x, y, region.seed) - 0.5f) * 0.05f))
+                sc.tilePaint.color = scaleBrightness(baseColor, shade)
 
-                val nLand = !region.biomeAt(x, y - 1).isWater
-                val sLand = !region.biomeAt(x, y + 1).isWater
-                val wLand = !region.biomeAt(x - 1, y).isWater
-                val eLand = !region.biomeAt(x + 1, y).isWater
-
-                if (!nLand || !sLand || !wLand || !eLand) {
-                    val r = t * 0.36f
-                    val path = Path().apply {
-                        addRoundRect(
-                            RectF(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f),
-                            floatArrayOf(
-                                if (!nLand && !wLand) r else 0f, if (!nLand && !wLand) r else 0f,
-                                if (!nLand && !eLand) r else 0f, if (!nLand && !eLand) r else 0f,
-                                if (!sLand && !eLand) r else 0f, if (!sLand && !eLand) r else 0f,
-                                if (!sLand && !wLand) r else 0f, if (!sLand && !wLand) r else 0f
-                            ),
-                            Path.Direction.CW
-                        )
-                    }
-                    canvas.drawPath(path, tilePaint)
+                val nL = !region.biomeAt(x, y - 1).isWater
+                val sL = !region.biomeAt(x, y + 1).isWater
+                val wL = !region.biomeAt(x - 1, y).isWater
+                val eL = !region.biomeAt(x + 1, y).isWater
+                if (!nL || !sL || !wL || !eL) {
+                    fillCornerRadii(sc.radii, !nL && !wL, !nL && !eL, !sL && !eL, !sL && !wL, landRadius)
+                    sc.rect.set(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f)
+                    sc.path.reset()
+                    sc.path.addRoundRect(sc.rect, sc.radii, Path.Direction.CW)
+                    canvas.drawPath(sc.path, sc.tilePaint)
                 } else {
-                    canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, tilePaint)
+                    canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
                 }
 
-                // Soft feathered edge circles from contrasting neighboring land biomes
-                drawTileDetail(canvas, biome, left, top, t, x, y, region.seed, darkTheme, detailPaint, strokePaint)
+                if (lod.drawProps) {
+                    drawTileProp(canvas, biome, left, top, t, s, x, y, region.seed, darkTheme, sc)
+                }
             }
         }
 
-        // Pass 4: Whisper-light tactical graticule grid
-        strokePaint.color = if (darkTheme) Color.argb(20, 255, 255, 255) else Color.argb(18, 15, 23, 42)
-        strokePaint.strokeWidth = 0.85f
-        strokePaint.pathEffect = null
-        for (x in 0..w) canvas.drawLine(x * t, 0f, x * t, h * t, strokePaint)
-        for (y in 0..h) canvas.drawLine(0f, y * t, w * t, y * t, strokePaint)
+        // Pass 4: Subtle tactical graticule grid (MID & HIGH LOD)
+        if (lod != MapLod.LOW) {
+            sc.strokePaint.color = if (darkTheme) Color.argb(22, 255, 255, 255) else Color.argb(18, 15, 23, 42)
+            sc.strokePaint.strokeWidth = 0.85f
+            sc.strokePaint.pathEffect = null
+            for (x in 0..w) canvas.drawLine(x * t, 0f, x * t, h * t, sc.strokePaint)
+            for (y in 0..h) canvas.drawLine(0f, y * t, w * t, y * t, sc.strokePaint)
+        }
 
-        // Pass 5: Continuous hydrological river ribbons
-        val riverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (darkTheme) Color.rgb(56, 158, 224) else Color.rgb(44, 162, 226)
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val riverHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (darkTheme) Color.argb(95, 186, 230, 253) else Color.argb(155, 224, 242, 254)
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-        }
+        // Pass 5: Continuous hydrological rivers
+        sc.riverPaint.color = if (darkTheme) Color.rgb(56, 158, 224) else Color.rgb(44, 162, 226)
+        sc.riverHighlight.color = if (darkTheme) Color.argb(95, 186, 230, 253) else Color.argb(160, 224, 242, 254)
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val r = region.riverAt(x, y)
                 if (r <= 0) continue
                 val cx = x * t + t / 2f
                 val cy = y * t + t / 2f
-                val width = (3.6f + r * 2.2f)
-                riverPaint.strokeWidth = width
-                riverHighlight.strokeWidth = (width * 0.34f).coerceAtLeast(1.2f)
+                val rw = (3.4f + r * 2.1f) * s
+                sc.riverPaint.strokeWidth = rw
+                sc.riverHighlight.strokeWidth = (rw * 0.34f).coerceAtLeast(0.8f)
                 var connected = false
-                for ((dx, dy) in listOf(1 to 0, 0 to 1)) {
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx < w && ny < h && (region.riverAt(nx, ny) > 0 || region.biomeAt(nx, ny).isWater)) {
-                        val ex = nx * t + t / 2f
-                        val ey = ny * t + t / 2f
-                        canvas.drawLine(cx, cy, ex, ey, riverPaint)
-                        canvas.drawLine(cx, cy, ex, ey, riverHighlight)
-                        connected = true
-                    }
+                if (x + 1 < w && (region.riverAt(x + 1, y) > 0 || region.biomeAt(x + 1, y).isWater)) {
+                    val ex = (x + 1) * t + t / 2f
+                    canvas.drawLine(cx, cy, ex, cy, sc.riverPaint)
+                    canvas.drawLine(cx, cy, ex, cy, sc.riverHighlight)
+                    connected = true
                 }
-                if (!connected) {
-                    canvas.drawCircle(cx, cy, width * 0.45f, riverPaint)
+                if (y + 1 < h && (region.riverAt(x, y + 1) > 0 || region.biomeAt(x, y + 1).isWater)) {
+                    val ey = (y + 1) * t + t / 2f
+                    canvas.drawLine(cx, cy, cx, ey, sc.riverPaint)
+                    canvas.drawLine(cx, cy, cx, ey, sc.riverHighlight)
+                    connected = true
                 }
+                if (!connected) canvas.drawCircle(cx, cy, rw * 0.45f, sc.riverPaint)
             }
         }
 
-        // Pass 6: Crisp modern Pokémon Route paths & coastal bridges
-        val roadBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (darkTheme) Color.argb(210, 30, 24, 18) else Color.argb(185, 120, 78, 38)
-            style = Paint.Style.STROKE
-            strokeWidth = 6.0f
-            strokeCap = Paint.Cap.ROUND
-        }
-        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (darkTheme) Color.rgb(248, 224, 166) else Color.rgb(255, 244, 210)
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f
-            strokeCap = Paint.Cap.ROUND
-            pathEffect = DashPathEffect(floatArrayOf(7f, 4f), 0f)
-        }
-        val bridgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (darkTheme) Color.rgb(212, 160, 96) else Color.rgb(190, 134, 74)
-            style = Paint.Style.STROKE
-            strokeWidth = 5.4f
-            strokeCap = Paint.Cap.BUTT
-        }
+        // Pass 6: Pokémon Route roads & timber/stone bridges
+        sc.roadBg.color = if (darkTheme) Color.argb(210, 30, 24, 18) else Color.argb(185, 120, 78, 38)
+        sc.roadBg.strokeWidth = (5.8f * s).coerceAtLeast(1.8f)
+        sc.roadPaint.color = if (darkTheme) Color.rgb(248, 224, 166) else Color.rgb(255, 244, 210)
+        sc.roadPaint.strokeWidth = (3.0f * s).coerceAtLeast(1.0f)
+        sc.roadPaint.pathEffect = if (lod == MapLod.LOW) null else DashPathEffect(floatArrayOf(7f * s, 4f * s), 0f)
+        sc.bridgePaint.color = if (darkTheme) Color.rgb(212, 160, 96) else Color.rgb(190, 134, 74)
+        sc.bridgePaint.strokeWidth = (5.4f * s).coerceAtLeast(1.6f)
+
         for (y in 0 until h) {
             for (x in 0 until w) {
                 val r = region.roadAt(x, y)
                 if (r <= 0) continue
                 val cx = x * t + t / 2f
                 val cy = y * t + t / 2f
-                for ((dx, dy) in listOf(1 to 0, 0 to 1)) {
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx < w && ny < h && region.roadAt(nx, ny) > 0) {
-                        val ex = nx * t + t / 2f
-                        val ey = ny * t + t / 2f
-                        if (r == 2 || region.roadAt(nx, ny) == 2) {
-                            canvas.drawLine(cx, cy, ex, ey, bridgePaint)
-                            canvas.drawLine(cx, cy, ex, ey, roadPaint)
-                        } else {
-                            canvas.drawLine(cx, cy, ex, ey, roadBg)
-                            canvas.drawLine(cx, cy, ex, ey, roadPaint)
-                        }
+                if (x + 1 < w && region.roadAt(x + 1, y) > 0) {
+                    val ex = (x + 1) * t + t / 2f
+                    if (r == 2 || region.roadAt(x + 1, y) == 2) {
+                        canvas.drawLine(cx, cy, ex, cy, sc.bridgePaint)
+                    } else {
+                        canvas.drawLine(cx, cy, ex, cy, sc.roadBg)
                     }
+                    canvas.drawLine(cx, cy, ex, cy, sc.roadPaint)
                 }
+                if (y + 1 < h && region.roadAt(x, y + 1) > 0) {
+                    val ey = (y + 1) * t + t / 2f
+                    if (r == 2 || region.roadAt(x, y + 1) == 2) {
+                        canvas.drawLine(cx, cy, cx, ey, sc.bridgePaint)
+                    } else {
+                        canvas.drawLine(cx, cy, cx, ey, sc.roadBg)
+                    }
+                    canvas.drawLine(cx, cy, cx, ey, sc.roadPaint)
+                }
+            }
+        }
+
+        // Pass 7: Illustrated tabletop settlement / gym / league / dungeon miniature architecture (HIGH LOD)
+        if (lod.drawBuildings && pinMap.isNotEmpty()) {
+            pinMap.values.forEach { pin ->
+                drawIllustratedLandmark(canvas, pin, pin.tileX * t, pin.tileY * t, t, s, darkTheme, sc)
             }
         }
 
         return bmp.asImageBitmap()
     }
 
-    /** Multi-source distance transform (BFS) classifying ocean shelf depth bands. */
-    private fun computeLandDistance(region: TtrpgRegion): IntArray {
+    internal fun drawIllustratedLandmark(
+        canvas: Canvas,
+        pin: TtrpgPin,
+        left: Float,
+        top: Float,
+        t: Float,
+        s: Float,
+        dark: Boolean,
+        sc: RenderScratch
+    ) {
+        val fill = sc.detailPaint
+        val rect = sc.rect
+        val path = sc.path
+        fill.style = Paint.Style.FILL
+        val cx = left + t * 0.5f
+        val cy = top + t * 0.5f
+
+        when (pin.category) {
+            TtrpgPinCategory.GYM -> {
+                // Ground shadow
+                fill.color = Color.argb(85, 0, 0, 0)
+                rect.set(left + 3f * s, top + 7f * s, left + t - 2f * s, top + t - 2f * s)
+                canvas.drawRoundRect(rect, 4f * s, 4f * s, fill)
+                // White stadium body
+                fill.color = if (dark) Color.rgb(220, 226, 236) else Color.rgb(248, 250, 252)
+                rect.set(left + 3f * s, top + 6f * s, left + t - 3f * s, top + t - 4f * s)
+                canvas.drawRoundRect(rect, 4f * s, 4f * s, fill)
+                // Crimson domed arena roof
+                fill.color = Color.rgb(225, 29, 72)
+                path.reset()
+                path.moveTo(left + 2f * s, top + 12f * s)
+                path.lineTo(cx, top + 2f * s)
+                path.lineTo(left + t - 2f * s, top + 12f * s)
+                path.close()
+                canvas.drawPath(path, fill)
+                // Gold Pokéball crest stripe
+                fill.color = Color.rgb(250, 204, 21)
+                canvas.drawCircle(cx, top + 10.5f * s, 2.7f * s, fill)
+                // Arch doorway
+                fill.color = Color.rgb(30, 41, 59)
+                rect.set(cx - 3f * s, top + t - 9.5f * s, cx + 3f * s, top + t - 4f * s)
+                canvas.drawRoundRect(rect, 1.5f * s, 1.5f * s, fill)
+            }
+            TtrpgPinCategory.LEAGUE -> {
+                // Grand gilded Pokémon League citadel with twin spires
+                fill.color = Color.argb(95, 0, 0, 0)
+                rect.set(left + 2f * s, top + 6f * s, left + t - 1f * s, top + t - 1f * s)
+                canvas.drawRoundRect(rect, 3f * s, 3f * s, fill)
+                fill.color = if (dark) Color.rgb(226, 232, 240) else Color.rgb(255, 255, 255)
+                rect.set(left + 3f * s, top + 9f * s, left + t - 3f * s, top + t - 3f * s)
+                canvas.drawRoundRect(rect, 2.5f * s, 2.5f * s, fill)
+                // Central golden dome & twin cerulean spires
+                fill.color = Color.rgb(30, 58, 138)
+                rect.set(left + 3f * s, top + 3f * s, left + 8f * s, top + 12f * s)
+                canvas.drawRect(rect, fill)
+                rect.set(left + t - 8f * s, top + 3f * s, left + t - 3f * s, top + 12f * s)
+                canvas.drawRect(rect, fill)
+                fill.color = Color.rgb(245, 158, 11)
+                path.reset()
+                path.moveTo(left + 7f * s, top + 10f * s)
+                path.lineTo(cx, top + 1f * s)
+                path.lineTo(left + t - 7f * s, top + 10f * s)
+                path.close()
+                canvas.drawPath(path, fill)
+                // Glowing portal
+                fill.color = Color.rgb(254, 240, 138)
+                rect.set(cx - 2.6f * s, top + 14f * s, cx + 2.6f * s, top + t - 3f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+            }
+            TtrpgPinCategory.CITY, TtrpgPinCategory.TOWN -> {
+                // Miniature Poké Center (crimson roof) + Blue Mart
+                fill.color = Color.argb(70, 0, 0, 0)
+                rect.set(left + 3f * s, top + 10f * s, left + 15f * s, top + 24f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+                // Center walls & roof
+                fill.color = Color.rgb(248, 250, 252)
+                rect.set(left + 3f * s, top + 12f * s, left + 14f * s, top + 22f * s)
+                canvas.drawRect(rect, fill)
+                fill.color = Color.rgb(225, 29, 72)
+                rect.set(left + 2f * s, top + 7f * s, left + 15f * s, top + 13f * s)
+                canvas.drawRoundRect(rect, 2.5f * s, 2.5f * s, fill)
+                // Mart walls & cerulean roof
+                fill.color = Color.rgb(241, 245, 249)
+                rect.set(left + 15f * s, top + 14f * s, left + 25f * s, top + 23f * s)
+                canvas.drawRect(rect, fill)
+                fill.color = Color.rgb(37, 99, 235)
+                rect.set(left + 14f * s, top + 10f * s, left + 26f * s, top + 15f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+                // Tiny warm lit windows
+                fill.color = Color.rgb(254, 240, 138)
+                canvas.drawRect(left + 6f * s, top + 15f * s, left + 9f * s, top + 18f * s, fill)
+                canvas.drawRect(left + 18f * s, top + 17f * s, left + 21f * s, top + 20f * s, fill)
+            }
+            TtrpgPinCategory.DUNGEON -> {
+                // Dark stone cavern archway with amber torch
+                fill.color = Color.rgb(71, 65, 60)
+                rect.set(left + 4f * s, top + 6f * s, left + t - 4f * s, top + t - 4f * s)
+                canvas.drawRoundRect(rect, 6f * s, 6f * s, fill)
+                fill.color = Color.rgb(15, 18, 26)
+                rect.set(cx - 5f * s, top + 11f * s, cx + 5f * s, top + t - 4f * s)
+                canvas.drawRoundRect(rect, 5f * s, 5f * s, fill)
+                fill.color = Color.rgb(251, 191, 36)
+                canvas.drawCircle(left + 6f * s, top + 14f * s, 1.8f * s, fill)
+                canvas.drawCircle(left + t - 6f * s, top + 14f * s, 1.8f * s, fill)
+            }
+            TtrpgPinCategory.SHRINE -> {
+                // Sacred golden Torii-style shrine gate
+                fill.color = Color.rgb(180, 83, 9)
+                rect.set(left + 7f * s, top + 8f * s, left + 10f * s, top + t - 4f * s)
+                canvas.drawRect(rect, fill)
+                rect.set(left + t - 10f * s, top + 8f * s, left + t - 7f * s, top + t - 4f * s)
+                canvas.drawRect(rect, fill)
+                fill.color = Color.rgb(245, 158, 11)
+                rect.set(left + 4f * s, top + 6f * s, left + t - 4f * s, top + 9.5f * s)
+                canvas.drawRoundRect(rect, 1.5f * s, 1.5f * s, fill)
+                fill.color = Color.rgb(254, 240, 138)
+                canvas.drawCircle(cx, top + 15f * s, 2.8f * s, fill)
+            }
+            else -> Unit
+        }
+    }
+
+    internal fun drawTileProp(
+        canvas: Canvas,
+        biome: TtrpgBiome,
+        left: Float,
+        top: Float,
+        t: Float,
+        s: Float,
+        x: Int,
+        y: Int,
+        seed: Long,
+        dark: Boolean,
+        sc: RenderScratch
+    ) {
+        val h = hash(x, y, seed)
+        val cx = left + t * (0.35f + h * 0.30f)
+        val cy = top + t * (0.38f + hash(x + 31, y + 17, seed) * 0.26f)
+        val fill = sc.detailPaint
+        val stroke = sc.strokePaint
+        val path = sc.path
+        val rect = sc.rect
+        fill.style = Paint.Style.FILL
+        stroke.style = Paint.Style.STROKE
+        stroke.pathEffect = null
+
+        when (biome) {
+            TtrpgBiome.DEEP_OCEAN, TtrpgBiome.COASTAL_SEA -> {
+                if (h > 0.56f) {
+                    stroke.color = if (dark) Color.argb(65, 165, 215, 255) else Color.argb(95, 255, 255, 255)
+                    stroke.strokeWidth = (1.6f * s).coerceAtLeast(0.8f)
+                    val wy = top + t * (0.35f + h * 0.3f)
+                    rect.set(left + 5f * s, wy - 3f * s, left + 16f * s, wy + 3f * s)
+                    canvas.drawArc(rect, 190f, 160f, false, stroke)
+                    rect.set(left + 13f * s, wy - 3f * s, left + 23f * s, wy + 3f * s)
+                    canvas.drawArc(rect, 190f, 160f, false, stroke)
+                }
+            }
+            TtrpgBiome.BEACH_COAST -> {
+                if (h > 0.62f) {
+                    fill.color = if (dark) Color.argb(85, 210, 185, 130) else Color.argb(120, 214, 182, 118)
+                    canvas.drawCircle(cx, cy, 1.8f * s, fill)
+                    canvas.drawCircle(cx + 5f * s, cy - 3f * s, 1.3f * s, fill)
+                }
+            }
+            TtrpgBiome.GRASSLAND -> {
+                if (h > 0.50f) {
+                    stroke.color = if (dark) Color.argb(95, 115, 165, 92) else Color.argb(115, 90, 148, 44)
+                    stroke.strokeWidth = (1.5f * s).coerceAtLeast(0.8f)
+                    canvas.drawLine(cx - 2f * s, cy + 3f * s, cx - 4f * s, cy - 2f * s, stroke)
+                    canvas.drawLine(cx, cy + 3f * s, cx, cy - 3f * s, stroke)
+                    canvas.drawLine(cx + 2f * s, cy + 3f * s, cx + 4f * s, cy - 2f * s, stroke)
+                }
+            }
+            TtrpgBiome.MEADOW_FLOWER -> {
+                fill.color = if (h > 0.5f) Color.argb(225, 252, 224, 98) else Color.argb(215, 244, 138, 178)
+                canvas.drawCircle(cx - 3f * s, cy, 2.2f * s, fill)
+                canvas.drawCircle(cx + 4f * s, cy - 3f * s, 1.8f * s, fill)
+                fill.color = Color.argb(215, 255, 255, 255)
+                canvas.drawCircle(cx + 2f * s, cy + 4f * s, 1.7f * s, fill)
+            }
+            TtrpgBiome.TEMPERATE_FOREST -> {
+                fill.color = Color.argb(65, 10, 25, 12)
+                rect.set(cx - 8f * s, cy + 2f * s, cx + 9f * s, cy + 8.5f * s)
+                canvas.drawOval(rect, fill)
+                fill.color = if (dark) Color.rgb(34, 88, 50) else Color.rgb(40, 112, 50)
+                canvas.drawCircle(cx - 3.5f * s, cy, 5.5f * s, fill)
+                fill.color = if (dark) Color.rgb(48, 118, 66) else Color.rgb(66, 152, 68)
+                canvas.drawCircle(cx + 3f * s, cy - 2f * s, 5.9f * s, fill)
+                fill.color = if (dark) Color.rgb(74, 146, 90) else Color.rgb(104, 190, 88)
+                canvas.drawCircle(cx + 1.5f * s, cy - 3.8f * s, 2.4f * s, fill)
+            }
+            TtrpgBiome.JUNGLE -> {
+                fill.color = if (dark) Color.rgb(18, 72, 54) else Color.rgb(22, 92, 66)
+                canvas.drawCircle(cx - 4f * s, cy + 1f * s, 6.2f * s, fill)
+                fill.color = if (dark) Color.rgb(34, 108, 78) else Color.rgb(38, 134, 92)
+                canvas.drawCircle(cx + 3f * s, cy - 3f * s, 6.5f * s, fill)
+                fill.color = if (dark) Color.rgb(70, 142, 94) else Color.rgb(92, 174, 100)
+                canvas.drawCircle(cx + 1f * s, cy - 4f * s, 2.8f * s, fill)
+            }
+            TtrpgBiome.SWAMP_MARSH -> {
+                fill.color = if (dark) Color.argb(120, 48, 98, 108) else Color.argb(125, 86, 134, 124)
+                rect.set(cx - 7f * s, cy - 2f * s, cx + 7f * s, cy + 5f * s)
+                canvas.drawOval(rect, fill)
+                stroke.color = if (dark) Color.argb(130, 125, 160, 112) else Color.argb(135, 62, 86, 52)
+                stroke.strokeWidth = (1.4f * s).coerceAtLeast(0.7f)
+                canvas.drawLine(cx + 5f * s, cy + 2f * s, cx + 6f * s, cy - 5f * s, stroke)
+            }
+            TtrpgBiome.DESERT_DUNES -> {
+                stroke.color = if (dark) Color.argb(105, 178, 140, 74) else Color.argb(125, 198, 148, 72)
+                stroke.strokeWidth = (1.7f * s).coerceAtLeast(0.8f)
+                rect.set(left + 3f * s, cy - 3f * s, left + t - 3f * s, cy + 7f * s)
+                canvas.drawArc(rect, 200f, 140f, false, stroke)
+            }
+            TtrpgBiome.BADLANDS_CANYON -> {
+                fill.color = if (dark) Color.rgb(138, 78, 48) else Color.rgb(176, 98, 62)
+                rect.set(cx - 6f * s, cy - 4f * s, cx + 6f * s, cy + 4f * s)
+                canvas.drawRoundRect(rect, 2.5f * s, 2.5f * s, fill)
+                fill.color = if (dark) Color.rgb(162, 98, 64) else Color.rgb(212, 138, 94)
+                rect.set(cx - 4f * s, cy - 6f * s, cx + 4f * s, cy - 2f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+            }
+            TtrpgBiome.HIGHLAND_HILLS -> {
+                fill.color = if (dark) Color.argb(108, 92, 102, 74) else Color.argb(110, 128, 138, 96)
+                rect.set(cx - 9f * s, cy - 3f * s, cx + 9f * s, cy + 9f * s)
+                canvas.drawArc(rect, 180f, 180f, true, fill)
+            }
+            TtrpgBiome.MOUNTAIN_PEAK -> {
+                // Two-facet illustrated tabletop peak with sunlit west face & shadowed east ridge
+                path.reset()
+                path.moveTo(cx, cy - 10f * s)
+                path.lineTo(cx - 9.8f * s, cy + 6.8f * s)
+                path.lineTo(cx, cy + 6.8f * s)
+                path.close()
+                fill.color = if (dark) Color.rgb(112, 122, 138) else Color.rgb(142, 152, 166)
+                canvas.drawPath(path, fill)
+
+                path.reset()
+                path.moveTo(cx, cy - 10f * s)
+                path.lineTo(cx + 9.8f * s, cy + 6.8f * s)
+                path.lineTo(cx, cy + 6.8f * s)
+                path.close()
+                fill.color = if (dark) Color.rgb(72, 80, 94) else Color.rgb(94, 102, 114)
+                canvas.drawPath(path, fill)
+
+                path.reset()
+                path.moveTo(cx, cy - 10f * s)
+                path.lineTo(cx - 4.4f * s, cy - 2f * s)
+                path.lineTo(cx, cy - 4.2f * s)
+                path.lineTo(cx + 4.4f * s, cy - 2f * s)
+                path.close()
+                fill.color = if (dark) Color.rgb(218, 228, 240) else Color.rgb(250, 252, 255)
+                canvas.drawPath(path, fill)
+            }
+            TtrpgBiome.VOLCANIC_CALDERA -> {
+                path.reset()
+                path.moveTo(cx - 4.2f * s, cy - 7.5f * s)
+                path.lineTo(cx + 4.2f * s, cy - 7.5f * s)
+                path.lineTo(cx + 9.5f * s, cy + 6.5f * s)
+                path.lineTo(cx - 9.5f * s, cy + 6.5f * s)
+                path.close()
+                fill.color = if (dark) Color.rgb(62, 34, 34) else Color.rgb(104, 48, 42)
+                canvas.drawPath(path, fill)
+                fill.color = Color.rgb(251, 146, 60)
+                rect.set(cx - 4.2f * s, cy - 8.5f * s, cx + 4.2f * s, cy - 5f * s)
+                canvas.drawOval(rect, fill)
+                fill.color = Color.rgb(254, 240, 138)
+                canvas.drawCircle(cx, cy - 6.8f * s, 1.9f * s, fill)
+            }
+            TtrpgBiome.TUNDRA -> {
+                if (h > 0.45f) {
+                    path.reset()
+                    path.moveTo(cx, cy - 6.5f * s)
+                    path.lineTo(cx - 4.8f * s, cy + 3.2f * s)
+                    path.lineTo(cx + 4.8f * s, cy + 3.2f * s)
+                    path.close()
+                    fill.color = if (dark) Color.rgb(68, 108, 118) else Color.rgb(92, 136, 144)
+                    canvas.drawPath(path, fill)
+                }
+            }
+            TtrpgBiome.SNOW_ALPINE -> {
+                path.reset()
+                path.moveTo(cx, cy - 8.8f * s)
+                path.lineTo(cx - 8.8f * s, cy + 5.8f * s)
+                path.lineTo(cx + 8.8f * s, cy + 5.8f * s)
+                path.close()
+                fill.color = if (dark) Color.rgb(154, 178, 194) else Color.rgb(220, 234, 242)
+                canvas.drawPath(path, fill)
+                fill.color = Color.argb(230, 255, 255, 255)
+                canvas.drawCircle(cx - 2f * s, cy - 2f * s, 2.1f * s, fill)
+            }
+            TtrpgBiome.ANCIENT_RUINS -> {
+                fill.color = if (dark) Color.rgb(126, 114, 92) else Color.rgb(142, 128, 102)
+                canvas.drawRect(cx - 6f * s, cy - 5f * s, cx - 2.5f * s, cy + 5f * s, fill)
+                canvas.drawRect(cx + 2.5f * s, cy - 3f * s, cx + 6f * s, cy + 5f * s, fill)
+                canvas.drawRect(cx - 7f * s, cy - 6.5f * s, cx + 7f * s, cy - 4f * s, fill)
+            }
+            TtrpgBiome.URBAN_METRO -> {
+                fill.color = if (dark) Color.rgb(62, 74, 94) else Color.rgb(206, 214, 226)
+                rect.set(left + 1.5f * s, top + 1.5f * s, left + t - 1.5f * s, top + t - 1.5f * s)
+                canvas.drawRoundRect(rect, 4f * s, 4f * s, fill)
+                fill.color = if (h > 0.70f) Color.rgb(225, 29, 72) else if (h > 0.36f) Color.rgb(37, 99, 235) else if (dark) Color.rgb(106, 120, 140) else Color.rgb(148, 163, 184)
+                rect.set(left + 4f * s, top + 4f * s, left + 13.5f * s, top + 13.5f * s)
+                canvas.drawRoundRect(rect, 2.5f * s, 2.5f * s, fill)
+                fill.color = if (dark) Color.rgb(122, 138, 160) else Color.rgb(100, 116, 139)
+                rect.set(left + 15f * s, top + 13.5f * s, left + 24f * s, top + 23.5f * s)
+                canvas.drawRoundRect(rect, 2.5f * s, 2.5f * s, fill)
+                fill.color = if (dark) Color.rgb(154, 174, 198) else Color.rgb(241, 245, 249)
+                rect.set(left + 16f * s, top + 4f * s, left + 23f * s, top + 9.5f * s)
+                canvas.drawRoundRect(rect, 1.5f * s, 1.5f * s, fill)
+            }
+            TtrpgBiome.FRESHWATER_LAKE -> {
+                fill.color = if (dark) Color.argb(95, 125, 211, 252) else Color.argb(125, 224, 242, 254)
+                rect.set(left + 4f * s, top + 6f * s, left + 22f * s, top + 16f * s)
+                canvas.drawOval(rect, fill)
+                stroke.color = if (dark) Color.argb(120, 186, 230, 253) else Color.argb(175, 255, 255, 255)
+                stroke.strokeWidth = (1.6f * s).coerceAtLeast(0.8f)
+                canvas.drawLine(left + 7f * s, top + 17f * s, left + 19f * s, top + 17f * s, stroke)
+            }
+            TtrpgBiome.VICTORY_PASS -> {
+                fill.color = if (dark) Color.rgb(96, 90, 82) else Color.rgb(158, 150, 140)
+                rect.set(left + 4f * s, top + 6f * s, left + 13f * s, top + 13f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+                rect.set(left + 15f * s, top + 14f * s, left + 24f * s, top + 21f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+                fill.color = Color.argb(215, 245, 158, 11)
+                canvas.drawCircle(cx, cy - 3f * s, 2.5f * s, fill)
+            }
+            TtrpgBiome.HARBOR_PIER -> {
+                fill.color = if (dark) Color.rgb(17, 56, 94) else Color.rgb(44, 152, 198)
+                canvas.drawRect(left, top, left + t, top + t, fill)
+                fill.color = if (dark) Color.rgb(138, 96, 56) else Color.rgb(184, 134, 84)
+                rect.set(left + 3f * s, top + 6f * s, left + t - 3f * s, top + t - 6f * s)
+                canvas.drawRoundRect(rect, 2f * s, 2f * s, fill)
+                stroke.color = if (dark) Color.rgb(88, 56, 30) else Color.rgb(120, 78, 42)
+                stroke.strokeWidth = (1.3f * s).coerceAtLeast(0.7f)
+                canvas.drawLine(left + 7f * s, top + 6f * s, left + 7f * s, top + t - 6f * s, stroke)
+                canvas.drawLine(left + 12f * s, top + 6f * s, left + 12f * s, top + t - 6f * s, stroke)
+                canvas.drawLine(left + 17f * s, top + 6f * s, left + 17f * s, top + t - 6f * s, stroke)
+                canvas.drawLine(left + 22f * s, top + 6f * s, left + 22f * s, top + t - 6f * s, stroke)
+                fill.color = Color.argb(115, 254, 240, 138)
+                canvas.drawCircle(left + t - 6f * s, top + 7f * s, 4.4f * s, fill)
+                fill.color = Color.rgb(255, 251, 235)
+                canvas.drawCircle(left + t - 6f * s, top + 7f * s, 1.9f * s, fill)
+            }
+        }
+    }
+
+    internal fun fillCornerRadii(out: FloatArray, nw: Boolean, ne: Boolean, se: Boolean, sw: Boolean, r: Float) {
+        out[0] = if (nw) r else 0f; out[1] = out[0]
+        out[2] = if (ne) r else 0f; out[3] = out[2]
+        out[4] = if (se) r else 0f; out[5] = out[4]
+        out[6] = if (sw) r else 0f; out[7] = out[6]
+    }
+
+    internal fun computeLandDistance(region: TtrpgRegion): IntArray {
         val w = region.width
         val h = region.height
         val total = w * h
@@ -403,215 +860,14 @@ object RegionBitmapRenderer {
         return dist
     }
 
-    private fun drawTileDetail(
-        canvas: Canvas,
-        biome: TtrpgBiome,
-        left: Float,
-        top: Float,
-        t: Float,
-        x: Int,
-        y: Int,
-        seed: Long,
-        dark: Boolean,
-        fill: Paint,
-        stroke: Paint
-    ) {
-        val h = hash(x, y, seed)
-        val cx = left + t * (0.35f + h * 0.30f)
-        val cy = top + t * (0.38f + hash(x + 31, y + 17, seed) * 0.26f)
-        fill.style = Paint.Style.FILL
-        stroke.style = Paint.Style.STROKE
-        stroke.pathEffect = null
-
-        when (biome) {
-            TtrpgBiome.DEEP_OCEAN, TtrpgBiome.COASTAL_SEA -> {
-                if (h > 0.56f) {
-                    stroke.color = if (dark) Color.argb(65, 165, 215, 255) else Color.argb(95, 255, 255, 255)
-                    stroke.strokeWidth = 1.6f
-                    val wy = top + t * (0.35f + h * 0.3f)
-                    canvas.drawArc(RectF(left + 5f, wy - 3f, left + 16f, wy + 3f), 190f, 160f, false, stroke)
-                    canvas.drawArc(RectF(left + 13f, wy - 3f, left + 23f, wy + 3f), 190f, 160f, false, stroke)
-                }
-            }
-            TtrpgBiome.BEACH_COAST -> {
-                if (h > 0.62f) {
-                    fill.color = if (dark) Color.argb(85, 210, 185, 130) else Color.argb(120, 214, 182, 118)
-                    canvas.drawCircle(cx, cy, 1.8f, fill)
-                    canvas.drawCircle(cx + 5f, cy - 3f, 1.3f, fill)
-                }
-            }
-            TtrpgBiome.GRASSLAND -> {
-                if (h > 0.50f) {
-                    stroke.color = if (dark) Color.argb(95, 115, 165, 92) else Color.argb(115, 90, 148, 44)
-                    stroke.strokeWidth = 1.5f
-                    canvas.drawLine(cx - 2f, cy + 3f, cx - 4f, cy - 2f, stroke)
-                    canvas.drawLine(cx, cy + 3f, cx, cy - 3f, stroke)
-                    canvas.drawLine(cx + 2f, cy + 3f, cx + 4f, cy - 2f, stroke)
-                }
-            }
-            TtrpgBiome.MEADOW_FLOWER -> {
-                fill.color = if (h > 0.5f) Color.argb(225, 252, 224, 98) else Color.argb(215, 244, 138, 178)
-                canvas.drawCircle(cx - 3f, cy, 2.2f, fill)
-                canvas.drawCircle(cx + 4f, cy - 3f, 1.8f, fill)
-                fill.color = Color.argb(215, 255, 255, 255)
-                canvas.drawCircle(cx + 2f, cy + 4f, 1.7f, fill)
-            }
-            TtrpgBiome.TEMPERATE_FOREST -> {
-                fill.color = Color.argb(60, 10, 25, 12)
-                canvas.drawOval(RectF(cx - 7.5f, cy + 2f, cx + 8.5f, cy + 8.5f), fill)
-                fill.color = if (dark) Color.rgb(36, 92, 52) else Color.rgb(42, 116, 52)
-                canvas.drawCircle(cx - 3f, cy, 5.5f, fill)
-                fill.color = if (dark) Color.rgb(48, 118, 66) else Color.rgb(66, 152, 68)
-                canvas.drawCircle(cx + 3f, cy - 2f, 5.8f, fill)
-                fill.color = if (dark) Color.rgb(72, 144, 88) else Color.rgb(102, 186, 86)
-                canvas.drawCircle(cx + 1.5f, cy - 3.5f, 2.4f, fill)
-            }
-            TtrpgBiome.JUNGLE -> {
-                fill.color = if (dark) Color.rgb(18, 72, 54) else Color.rgb(22, 92, 66)
-                canvas.drawCircle(cx - 4f, cy + 1f, 6.2f, fill)
-                fill.color = if (dark) Color.rgb(34, 108, 78) else Color.rgb(38, 134, 92)
-                canvas.drawCircle(cx + 3f, cy - 3f, 6.4f, fill)
-                fill.color = if (dark) Color.rgb(68, 138, 92) else Color.rgb(88, 168, 96)
-                canvas.drawCircle(cx + 1f, cy - 4f, 2.8f, fill)
-            }
-            TtrpgBiome.SWAMP_MARSH -> {
-                fill.color = if (dark) Color.argb(120, 48, 98, 108) else Color.argb(125, 86, 134, 124)
-                canvas.drawOval(RectF(cx - 7f, cy - 2f, cx + 7f, cy + 5f), fill)
-                stroke.color = if (dark) Color.argb(130, 125, 160, 112) else Color.argb(135, 62, 86, 52)
-                stroke.strokeWidth = 1.4f
-                canvas.drawLine(cx + 5f, cy + 2f, cx + 6f, cy - 5f, stroke)
-            }
-            TtrpgBiome.DESERT_DUNES -> {
-                stroke.color = if (dark) Color.argb(105, 178, 140, 74) else Color.argb(120, 198, 148, 72)
-                stroke.strokeWidth = 1.7f
-                canvas.drawArc(RectF(left + 3f, cy - 3f, left + t - 3f, cy + 7f), 200f, 140f, false, stroke)
-            }
-            TtrpgBiome.BADLANDS_CANYON -> {
-                fill.color = if (dark) Color.rgb(138, 78, 48) else Color.rgb(176, 98, 62)
-                canvas.drawRoundRect(RectF(cx - 6f, cy - 4f, cx + 6f, cy + 4f), 2.5f, 2.5f, fill)
-                fill.color = if (dark) Color.rgb(162, 98, 64) else Color.rgb(212, 138, 94)
-                canvas.drawRoundRect(RectF(cx - 4f, cy - 6f, cx + 4f, cy - 2f), 2f, 2f, fill)
-            }
-            TtrpgBiome.HIGHLAND_HILLS -> {
-                fill.color = if (dark) Color.argb(105, 92, 102, 74) else Color.argb(105, 128, 138, 96)
-                canvas.drawArc(RectF(cx - 9f, cy - 3f, cx + 9f, cy + 9f), 180f, 180f, true, fill)
-            }
-            TtrpgBiome.MOUNTAIN_PEAK -> {
-                val peak = Path().apply {
-                    moveTo(cx, cy - 9.5f)
-                    lineTo(cx - 9.5f, cy + 6.5f)
-                    lineTo(cx + 9.5f, cy + 6.5f)
-                    close()
-                }
-                fill.color = if (dark) Color.rgb(88, 96, 110) else Color.rgb(112, 120, 132)
-                canvas.drawPath(peak, fill)
-                val cap = Path().apply {
-                    moveTo(cx, cy - 9.5f)
-                    lineTo(cx - 4.2f, cy - 2f)
-                    lineTo(cx, cy - 4f)
-                    lineTo(cx + 4.2f, cy - 2f)
-                    close()
-                }
-                fill.color = if (dark) Color.rgb(214, 226, 236) else Color.rgb(248, 251, 255)
-                canvas.drawPath(cap, fill)
-            }
-            TtrpgBiome.VOLCANIC_CALDERA -> {
-                val cone = Path().apply {
-                    moveTo(cx - 4f, cy - 7f)
-                    lineTo(cx + 4f, cy - 7f)
-                    lineTo(cx + 9f, cy + 6f)
-                    lineTo(cx - 9f, cy + 6f)
-                    close()
-                }
-                fill.color = if (dark) Color.rgb(62, 34, 34) else Color.rgb(104, 48, 42)
-                canvas.drawPath(cone, fill)
-                fill.color = Color.rgb(251, 146, 60)
-                canvas.drawOval(RectF(cx - 4f, cy - 8f, cx + 4f, cy - 5f), fill)
-                fill.color = Color.rgb(254, 240, 138)
-                canvas.drawCircle(cx, cy - 6.5f, 1.8f, fill)
-            }
-            TtrpgBiome.TUNDRA -> {
-                if (h > 0.45f) {
-                    val pine = Path().apply {
-                        moveTo(cx, cy - 6f)
-                        lineTo(cx - 4.5f, cy + 3f)
-                        lineTo(cx + 4.5f, cy + 3f)
-                        close()
-                    }
-                    fill.color = if (dark) Color.rgb(68, 108, 118) else Color.rgb(92, 136, 144)
-                    canvas.drawPath(pine, fill)
-                }
-            }
-            TtrpgBiome.SNOW_ALPINE -> {
-                val ridge = Path().apply {
-                    moveTo(cx, cy - 8.5f)
-                    lineTo(cx - 8.5f, cy + 5.5f)
-                    lineTo(cx + 8.5f, cy + 5.5f)
-                    close()
-                }
-                fill.color = if (dark) Color.rgb(154, 178, 194) else Color.rgb(220, 234, 242)
-                canvas.drawPath(ridge, fill)
-                fill.color = Color.argb(225, 255, 255, 255)
-                canvas.drawCircle(cx - 2f, cy - 2f, 2f, fill)
-            }
-            TtrpgBiome.ANCIENT_RUINS -> {
-                fill.color = if (dark) Color.rgb(126, 114, 92) else Color.rgb(142, 128, 102)
-                canvas.drawRect(cx - 6f, cy - 5f, cx - 2.5f, cy + 5f, fill)
-                canvas.drawRect(cx + 2.5f, cy - 3f, cx + 6f, cy + 5f, fill)
-                canvas.drawRect(cx - 7f, cy - 6f, cx + 7f, cy - 4f, fill)
-            }
-            TtrpgBiome.URBAN_METRO -> {
-                // Crisp modern Pokémon plaza + crimson Poké Center & cerulean Mart roofs
-                fill.color = if (dark) Color.rgb(62, 74, 94) else Color.rgb(206, 214, 226)
-                canvas.drawRoundRect(RectF(left + 1.5f, top + 1.5f, left + t - 1.5f, top + t - 1.5f), 4f, 4f, fill)
-                fill.color = if (h > 0.70f) Color.rgb(225, 29, 72) else if (h > 0.36f) Color.rgb(37, 99, 235) else if (dark) Color.rgb(106, 120, 140) else Color.rgb(148, 163, 184)
-                canvas.drawRoundRect(RectF(left + 4f, top + 4f, left + 13.5f, top + 13.5f), 2.5f, 2.5f, fill)
-                fill.color = if (dark) Color.rgb(122, 138, 160) else Color.rgb(100, 116, 139)
-                canvas.drawRoundRect(RectF(left + 15f, top + 13.5f, left + 24f, top + 23.5f), 2.5f, 2.5f, fill)
-                fill.color = if (dark) Color.rgb(154, 174, 198) else Color.rgb(241, 245, 249)
-                canvas.drawRoundRect(RectF(left + 16f, top + 4f, left + 23f, top + 9.5f), 1.5f, 1.5f, fill)
-            }
-            TtrpgBiome.FRESHWATER_LAKE -> {
-                fill.color = if (dark) Color.argb(95, 125, 211, 252) else Color.argb(125, 224, 242, 254)
-                canvas.drawOval(RectF(left + 4f, top + 6f, left + 22f, top + 16f), fill)
-                stroke.color = if (dark) Color.argb(120, 186, 230, 253) else Color.argb(175, 255, 255, 255)
-                stroke.strokeWidth = 1.6f
-                canvas.drawLine(left + 7f, top + 17f, left + 19f, top + 17f, stroke)
-            }
-            TtrpgBiome.VICTORY_PASS -> {
-                fill.color = if (dark) Color.rgb(96, 90, 82) else Color.rgb(158, 150, 140)
-                canvas.drawRoundRect(RectF(left + 4f, top + 6f, left + 13f, top + 13f), 2f, 2f, fill)
-                canvas.drawRoundRect(RectF(left + 15f, top + 14f, left + 24f, top + 21f), 2f, 2f, fill)
-                fill.color = Color.argb(215, 245, 158, 11)
-                canvas.drawCircle(cx, cy - 3f, 2.5f, fill)
-            }
-            TtrpgBiome.HARBOR_PIER -> {
-                fill.color = if (dark) Color.rgb(17, 56, 94) else Color.rgb(44, 152, 198)
-                canvas.drawRect(left, top, left + t, top + t, fill)
-                fill.color = if (dark) Color.rgb(138, 96, 56) else Color.rgb(184, 134, 84)
-                canvas.drawRoundRect(RectF(left + 3f, top + 6f, left + t - 3f, top + t - 6f), 2f, 2f, fill)
-                stroke.color = if (dark) Color.rgb(88, 56, 30) else Color.rgb(120, 78, 42)
-                stroke.strokeWidth = 1.3f
-                for (px in listOf(7f, 12f, 17f, 22f)) {
-                    canvas.drawLine(left + px, top + 6f, left + px, top + t - 6f, stroke)
-                }
-                // Warm lighthouse beacon glow at pier corner
-                fill.color = Color.argb(110, 254, 240, 138)
-                canvas.drawCircle(left + t - 6f, top + 7f, 4.2f, fill)
-                fill.color = Color.rgb(255, 251, 235)
-                canvas.drawCircle(left + t - 6f, top + 7f, 1.9f, fill)
-            }
-        }
-    }
-
-    private fun scaleBrightness(color: Int, factor: Float): Int {
+    internal fun scaleBrightness(color: Int, factor: Float): Int {
         val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
         val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
         val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
         return Color.argb(Color.alpha(color), r, g, b)
     }
 
-    private fun hash(x: Int, y: Int, seed: Long): Float {
+    internal fun hash(x: Int, y: Int, seed: Long): Float {
         var h = (x.toLong() * 374761393L) xor (y.toLong() * 668265263L) xor seed
         h = (h xor (h ushr 13)) * 1274126177L
         return abs((h xor (h ushr 16)) and 0xFFFFL).toFloat() / 65536f

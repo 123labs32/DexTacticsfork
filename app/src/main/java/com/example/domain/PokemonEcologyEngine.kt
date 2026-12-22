@@ -148,13 +148,28 @@ object PokemonEcologyEngine {
         regionMaxLevel: Int,
         tileDifficulty: Float, // 0.0 (starter edge) .. 1.0 (deep/late-game)
         allowedGens: Set<Int>,
-        seed: Long
+        seed: Long,
+        timeOfDay: TimeOfDay = TimeOfDay.DAY,
+        weather: RegionWeather = RegionWeather.CLEAR,
+        activeOutbreak: MassOutbreak? = null
     ): List<EncounterSlot> {
         val pool = usablePool(allPokemon, allowedGens)
         val nonLeg = pool.filter { it.id !in legendaryAndMythicalIds }
+        val nightBoost = if (timeOfDay == TimeOfDay.NIGHT || timeOfDay == TimeOfDay.DUSK) {
+            setOf(PokeType.GHOST, PokeType.DARK, PokeType.PSYCHIC, PokeType.FAIRY)
+        } else if (timeOfDay == TimeOfDay.DAWN) {
+            setOf(PokeType.FLYING, PokeType.BUG, PokeType.GRASS, PokeType.NORMAL)
+        } else {
+            emptySet()
+        }
+        val weatherBoost = weather.boostedTypes
+
         val scored = nonLeg.mapNotNull { p ->
-            val aff = biomeAffinity(p.types, p.id, biome)
-            if (aff <= 0) null else p to aff
+            var aff = biomeAffinity(p.types, p.id, biome)
+            if (aff <= 0) return@mapNotNull null
+            if (p.types.any { it in nightBoost }) aff += 2
+            if (p.types.any { it in weatherBoost }) aff += 3
+            p to aff
         }.ifEmpty { nonLeg.map { it to 1 } }
 
         val targetBst = 280 + (tileDifficulty.coerceIn(0f, 1f) * 240).toInt()
@@ -186,12 +201,24 @@ object PokemonEcologyEngine {
         }
 
         val used = mutableSetOf<Int>()
-        // Common: prefer low-to-target BST
         val commonCand = scored.filter { it.first.bst == 0 || it.first.bst <= targetBst + 50 }.ifEmpty { scored }
         val uncommonCand = scored.filter { it.first.bst == 0 || it.first.bst in (targetBst - 90)..(targetBst + 110) }.ifEmpty { scored }
         val rareCand = scored.filter { it.first.bst == 0 || it.first.bst >= 460 }.ifEmpty { scored }
 
         val result = mutableListOf<EncounterSlot>()
+        if (activeOutbreak != null) {
+            used += activeOutbreak.speciesId
+            result += EncounterSlot(
+                pokemonId = activeOutbreak.speciesId,
+                displayName = activeOutbreak.displayName,
+                types = activeOutbreak.types,
+                rarityLabel = "Outbreak",
+                weight = 48,
+                minLevel = (activeOutbreak.level - 2).coerceAtLeast(1),
+                maxLevel = (activeOutbreak.level + 2).coerceAtMost(100),
+                generation = generationOf(activeOutbreak.speciesId)
+            )
+        }
         pickWeighted(commonCand, 3, used).forEach { p ->
             result += EncounterSlot(p.id, p.displayName, p.types, "Common", 20, lvLow, (lvLow + 4).coerceAtMost(lvHigh), generationOf(p.id))
         }
@@ -201,7 +228,6 @@ object PokemonEcologyEngine {
         pickWeighted(rareCand, 2, used).forEach { p ->
             result += EncounterSlot(p.id, p.displayName, p.types, "Rare", 7, (centerLv).coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id))
         }
-        // Optional rare legendary/roamer sighting slot (3% chance)
         val legCand = pool.filter { it.id in legendaryAndMythicalIds && biomeAffinity(it.types, it.id, biome) > 0 }
         if (legCand.isNotEmpty()) {
             val (idx, next) = rng.nextInt(legCand.size)
@@ -231,7 +257,8 @@ object PokemonEcologyEngine {
     fun rollEncounter(
         table: List<EncounterSlot>,
         biomeName: String,
-        seed: Long = System.nanoTime()
+        seed: Long = System.nanoTime(),
+        shinyMultiplier: Int = 1
     ): RolledEncounter? {
         if (table.isEmpty()) return null
         var rng = BattleRngState(seed)
@@ -247,7 +274,8 @@ object PokemonEcologyEngine {
         val lvRange = (chosen.maxLevel - chosen.minLevel).coerceAtLeast(0)
         val (lvOff, n2) = rng.nextInt(lvRange + 1)
         rng = n2
-        val (shinyRoll, _) = rng.nextInt(512) // TTRPG-friendly shiny rate (~1/512)
+        val effectiveDenom = (512 / shinyMultiplier.coerceIn(1, 16)).coerceAtLeast(8)
+        val (shinyRoll, _) = rng.nextInt(effectiveDenom)
         return RolledEncounter(
             pokemonId = chosen.pokemonId,
             displayName = chosen.displayName,
