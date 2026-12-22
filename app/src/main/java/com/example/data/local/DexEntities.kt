@@ -1,0 +1,184 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "pokemon_index",
+    indices = [
+        Index("displayName"),
+        Index("apiName"),
+        Index("bst"),
+        Index("baseSpe")
+    ]
+)
+data class PokemonIndexEntity(
+    @PrimaryKey val id: Int,
+    val apiName: String,
+    val displayName: String,
+    val typesCsv: String = "",
+    val isCached: Boolean = false,
+    val bst: Int = 0,
+    val baseHp: Int = 0,
+    val baseAtk: Int = 0,
+    val baseDef: Int = 0,
+    val baseSpa: Int = 0,
+    val baseSpd: Int = 0,
+    val baseSpe: Int = 0
+)
+
+@Entity(tableName = "pokemon_detail_cache")
+data class PokemonDetailEntity(
+    @PrimaryKey val id: Int,
+    val apiName: String,
+    val displayName: String,
+    val typesCsv: String,
+    val baseHp: Int,
+    val baseAtk: Int,
+    val baseDef: Int,
+    val baseSpa: Int,
+    val baseSpd: Int,
+    val baseSpe: Int,
+    val heightDecimeters: Int,
+    val weightHectograms: Int,
+    val baseExperience: Int,
+    val abilitiesSerialized: String,
+    val movesSerialized: String,
+    val genus: String,
+    val flavorText: String,
+    val evolutionChainId: Int? = null,
+    val speciesId: Int = id,
+    val learnsetVersion: String = "",
+    val varietiesSerialized: String = "",
+    val cachedAt: Long
+)
+
+@Entity(
+    tableName = "pokemon_user_meta",
+    indices = [Index("isFavorite"), Index("lastViewedAt")]
+)
+data class PokemonUserMetaEntity(
+    @PrimaryKey val pokemonId: Int,
+    val isFavorite: Boolean = false,
+    val personalNote: String = "",
+    val lastViewedAt: Long = 0L
+)
+
+@Entity(tableName = "evolution_chain_cache")
+data class EvolutionChainEntity(
+    @PrimaryKey val chainId: Int,
+    val serializedTree: String,
+    val cachedAt: Long
+)
+
+@Entity(tableName = "move_cache")
+data class MoveCacheEntity(
+    @PrimaryKey val apiName: String,
+    val displayName: String,
+    val typeApiName: String,
+    val categoryApiName: String,
+    val power: Int?,
+    val accuracy: Int?,
+    val pp: Int?,
+    val priority: Int,
+    val effectText: String,
+    val targetApiName: String = "selected-pokemon",
+    val cachedAt: Long
+)
+
+@Entity(
+    tableName = "move_index",
+    indices = [Index("displayName")]
+)
+data class MoveIndexEntity(
+    @PrimaryKey val apiName: String,
+    val displayName: String
+)
+
+@Entity(
+    tableName = "ability_index",
+    indices = [Index("displayName")]
+)
+data class AbilityIndexEntity(
+    @PrimaryKey val apiName: String,
+    val displayName: String
+)
+
+@Entity(tableName = "ability_cache")
+data class AbilityCacheEntity(
+    @PrimaryKey val apiName: String,
+    val displayName: String,
+    val shortEffect: String,
+    val fullEffect: String,
+    val generation: String,
+    val cachedAt: Long
+)
+
+@Entity(tableName = "teams")
+data class TeamEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val notes: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "team_members",
+    foreignKeys = [
+        ForeignKey(
+            entity = TeamEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["teamId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("teamId")]
+)
+data class TeamMemberEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val teamId: Long,
+    val pokemonId: Int,
+    val apiName: String,
+    val speciesName: String,
+    val nickname: String,
+    val level: Int,
+    val natureName: String,
+    val ability: String,
+    val heldItem: String,
+    val teraTypeApi: String = "",
+    val typesCsv: String,
+    val baseStatsCsv: String,
+    val ivsCsv: String,
+    val evsCsv: String,
+    val movesCsv: String,
+    val currentHp: Int,
+    val slotOrder: Int
+)
+
+@Entity(
+    tableName = "battle_replays",
+    indices = [Index("createdAt")]
+)
+data class BattleReplayEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val format: String, // "SINGLES" or "DOUBLES"
+    val sideALabel: String,
+    val sideBLabel: String,
+    val winnerLabel: String,
+    val turnCount: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+    val eventsSerialized: String
+)
+
+@Entity(tableName = "battle_logs")
+data class BattleLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestamp: Long = System.currentTimeMillis(),
+    val summary: String,
+    val detail: String,
+    val effectiveness: Double,
+    val wasCrit: Boolean
+)

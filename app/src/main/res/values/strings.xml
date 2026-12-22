@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">DexTactics</string>
+    <string name="tab_pokedex">Dex</string>
+    <string name="tab_teams">Teams</string>
+    <string name="tab_battle">Battle</string>
+    <string name="tab_types">Types</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_shiny_toggle">Toggle shiny artwork</string>
+    <string name="cd_add_team">Add new team</string>
+    <string name="cd_delete_team">Delete team</string>
+    <string name="cd_add_pokemon">Add Pokémon to team</string>
+    <string name="cd_swap_combatants">Swap attacker and defender</string>
+    <string name="cd_clear_log">Clear combat log</string>
+    <string name="cd_refresh_index">Refresh PokéAPI index</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_banner_art">Tactical radar console header</string>
+    <string name="cd_empty_squad">Holographic containment nodes representing an empty squad</string>
+    <string name="error_network_index">Unable to load PokéAPI roster. Check internet connection and retry.</string>
+    <string name="error_network_detail">Unable to load Pokémon dossier. Check connection and tap retry.</string>
+    <string name="empty_teams_title">No Active Squads</string>
+    <string name="empty_teams_subtitle">Assemble up to 6 Pokémon with custom levels, natures, EVs, and moves for instant tabletop combat tracking.</string>
+</resources>

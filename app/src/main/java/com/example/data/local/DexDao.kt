@@ -1,0 +1,184 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DexDao {
+    // Index queries
+    @Query("SELECT * FROM pokemon_index ORDER BY id ASC")
+    fun observePokemonIndex(): Flow<List<PokemonIndexEntity>>
+
+    @Query("SELECT COUNT(*) FROM pokemon_index")
+    suspend fun getIndexCount(): Int
+
+    @Query("SELECT COUNT(*) FROM pokemon_detail_cache")
+    fun observeCachedDetailCount(): Flow<Int>
+
+    @Query("SELECT id FROM pokemon_detail_cache WHERE id BETWEEN 1 AND 1025")
+    suspend fun getCachedDetailIds(): List<Int>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIndexBatch(items: List<PokemonIndexEntity>)
+
+    @Query(
+        """
+        UPDATE pokemon_index 
+        SET typesCsv = :typesCsv, isCached = 1, 
+            bst = :bst, baseHp = :hp, baseAtk = :atk, baseDef = :def, 
+            baseSpa = :spa, baseSpd = :spd, baseSpe = :spe 
+        WHERE id = :id
+        """
+    )
+    suspend fun markIndexCached(
+        id: Int,
+        typesCsv: String,
+        bst: Int,
+        hp: Int,
+        atk: Int,
+        def: Int,
+        spa: Int,
+        spd: Int,
+        spe: Int
+    )
+
+    // Detail cache queries
+    @Query("SELECT * FROM pokemon_detail_cache WHERE id = :id LIMIT 1")
+    suspend fun getCachedDetail(id: Int): PokemonDetailEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDetail(detail: PokemonDetailEntity)
+
+    // User metadata (Favorites, Notes, Recent History)
+    @Query("SELECT * FROM pokemon_user_meta")
+    fun observeAllUserMeta(): Flow<List<PokemonUserMetaEntity>>
+
+    @Query("SELECT * FROM pokemon_user_meta WHERE pokemonId = :pokemonId LIMIT 1")
+    suspend fun getUserMeta(pokemonId: Int): PokemonUserMetaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUserMeta(meta: PokemonUserMetaEntity)
+
+    // Evolution chain cache
+    @Query("SELECT * FROM evolution_chain_cache WHERE chainId = :chainId LIMIT 1")
+    suspend fun getCachedEvolutionChain(chainId: Int): EvolutionChainEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEvolutionChain(entity: EvolutionChainEntity)
+
+    // Move cache & index
+    @Query("SELECT * FROM move_cache WHERE apiName = :apiName LIMIT 1")
+    suspend fun getCachedMove(apiName: String): MoveCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMove(move: MoveCacheEntity)
+
+    @Query("SELECT * FROM move_index ORDER BY displayName ASC")
+    fun observeMoveIndex(): Flow<List<MoveIndexEntity>>
+
+    @Query("SELECT COUNT(*) FROM move_index")
+    suspend fun getMoveIndexCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMoveIndexBatch(items: List<MoveIndexEntity>)
+
+    // Ability index & cache
+    @Query("SELECT * FROM ability_index ORDER BY displayName ASC")
+    fun observeAbilityIndex(): Flow<List<AbilityIndexEntity>>
+
+    @Query("SELECT COUNT(*) FROM ability_index")
+    suspend fun getAbilityIndexCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAbilityIndexBatch(items: List<AbilityIndexEntity>)
+
+    @Query("SELECT * FROM ability_cache WHERE apiName = :apiName LIMIT 1")
+    suspend fun getCachedAbility(apiName: String): AbilityCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAbility(ability: AbilityCacheEntity)
+
+    // Team queries
+    @Query("SELECT * FROM teams ORDER BY updatedAt DESC")
+    fun observeTeams(): Flow<List<TeamEntity>>
+
+    @Query("SELECT * FROM team_members ORDER BY teamId ASC, slotOrder ASC, id ASC")
+    fun observeAllTeamMembers(): Flow<List<TeamMemberEntity>>
+
+    @Query("SELECT COUNT(*) FROM team_members WHERE teamId = :teamId")
+    suspend fun getMemberCount(teamId: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeam(team: TeamEntity): Long
+
+    @Update
+    suspend fun updateTeam(team: TeamEntity)
+
+    @Query("UPDATE teams SET updatedAt = :timestamp WHERE id = :teamId")
+    suspend fun touchTeam(teamId: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM teams WHERE id = :teamId")
+    suspend fun deleteTeam(teamId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeamMember(member: TeamMemberEntity): Long
+
+    @Update
+    suspend fun updateTeamMember(member: TeamMemberEntity)
+
+    @Query("UPDATE team_members SET currentHp = :hp WHERE id = :memberId")
+    suspend fun updateMemberHp(memberId: Long, hp: Int)
+
+    @Query("DELETE FROM team_members WHERE id = :memberId")
+    suspend fun deleteTeamMember(memberId: Long)
+
+    @Transaction
+    suspend fun saveCachedPokemon(detail: PokemonDetailEntity) {
+        upsertDetail(detail)
+        val bst = detail.baseHp + detail.baseAtk + detail.baseDef + detail.baseSpa + detail.baseSpd + detail.baseSpe
+        if (detail.id in 1..1025) {
+            markIndexCached(
+                id = detail.id,
+                typesCsv = detail.typesCsv,
+                bst = bst,
+                hp = detail.baseHp,
+                atk = detail.baseAtk,
+                def = detail.baseDef,
+                spa = detail.baseSpa,
+                spd = detail.baseSpd,
+                spe = detail.baseSpe
+            )
+        }
+    }
+
+    @Transaction
+    suspend fun saveCachedPokemonBatch(details: List<PokemonDetailEntity>) {
+        if (details.isEmpty()) return
+        details.forEach { saveCachedPokemon(it) }
+    }
+
+    // Battle Replays
+    @Query("SELECT * FROM battle_replays ORDER BY createdAt DESC LIMIT 40")
+    fun observeBattleReplays(): Flow<List<BattleReplayEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReplay(replay: BattleReplayEntity): Long
+
+    @Query("DELETE FROM battle_replays WHERE id = :replayId")
+    suspend fun deleteReplay(replayId: Long)
+
+    // Legacy battle logs
+    @Query("SELECT * FROM battle_logs ORDER BY timestamp DESC LIMIT 50")
+    fun observeBattleLogs(): Flow<List<BattleLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBattleLog(log: BattleLogEntity)
+
+    @Query("DELETE FROM battle_logs")
+    suspend fun clearBattleLogs()
+}
