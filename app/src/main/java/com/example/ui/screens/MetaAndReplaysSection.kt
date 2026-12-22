@@ -247,15 +247,30 @@ private fun SummaryChip(label: String, value: String, color: Color, modifier: Mo
 @Composable
 fun ReplayLibrarySection(
     replays: List<BattleReplayModel>,
-    onDeleteReplay: (Long) -> Unit
+    onDeleteReplay: (Long) -> Unit,
+    onImportReplayJson: (String) -> Unit = {}
 ) {
     var activeReplay by remember { mutableStateOf<BattleReplayModel?>(null) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TacticalPillButton(
+                    text = "Import Replay JSON",
+                    selected = false,
+                    onClick = { showImportDialog = true },
+                    accentColor = ScannerCyan,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         if (replays.isEmpty()) {
             item {
                 TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -278,6 +293,12 @@ fun ReplayLibrarySection(
                             }
                             Text("Winner: ${rep.winnerLabel} · ${rep.turnCount} turns · ${rep.events.size} events", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.5.sp, color = SlateMuted)
                         }
+                        TextButton(onClick = {
+                            val json = com.example.domain.ReplayCodec.exportReplay(rep)
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(json))
+                        }) {
+                            Text("Copy JSON", fontSize = 10.5.sp, color = ScannerCyan)
+                        }
                         IconButton(onClick = { onDeleteReplay(rep.id) }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Delete replay", tint = SensorCrimson, modifier = Modifier.size(18.dp))
                         }
@@ -285,6 +306,36 @@ fun ReplayLibrarySection(
                 }
             }
         }
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = TacticalSurface,
+            title = { Text("Import Replay JSON") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = importText,
+                    onValueChange = { importText = it },
+                    placeholder = { Text("Paste exported dextactics-replay-v1 JSON...") },
+                    minLines = 5,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (importText.isNotBlank()) {
+                        onImportReplayJson(importText)
+                        importText = ""
+                        showImportDialog = false
+                    }
+                }) { Text("Import") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (activeReplay != null) {

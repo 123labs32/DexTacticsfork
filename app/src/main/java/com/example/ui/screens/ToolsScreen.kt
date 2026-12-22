@@ -65,7 +65,9 @@ import com.example.domain.AbilityIndexItem
 import com.example.domain.BattleReplayModel
 import com.example.domain.MainlineMechanics
 import com.example.domain.MoveDetail
+import com.example.domain.MoveEffectsCatalog
 import com.example.domain.MoveIndexItem
+import com.example.domain.MoveSupportLevel
 import com.example.domain.PokeType
 import com.example.domain.PokemonSummary
 import com.example.domain.SpeedTrackerEntry
@@ -116,6 +118,7 @@ fun ToolsScreen(
     onDeleteReplay: (Long) -> Unit,
     abilityIndex: List<AbilityIndexItem>,
     moveIndex: List<MoveIndexItem>,
+    cachedMoves: List<MoveDetail> = emptyList(),
     wikiLoading: Boolean,
     inspectedAbility: AbilityDetail?,
     abilityLoading: Boolean,
@@ -125,6 +128,19 @@ fun ToolsScreen(
     onClearAbility: () -> Unit,
     onInspectMove: (String) -> Unit,
     onClearMove: () -> Unit,
+    hasActiveBattle: Boolean = false,
+    onLoadFromBattle: () -> Unit = {},
+    onImportReplayJson: (String) -> Unit = {},
+    darkTheme: Boolean = false,
+    largeText: Boolean = false,
+    colorBlindTypes: Boolean = false,
+    onToggleDarkTheme: () -> Unit = {},
+    onToggleLargeText: () -> Unit = {},
+    onToggleColorBlindTypes: () -> Unit = {},
+    onPlayPuzzle: (com.example.domain.BattlePuzzle) -> Unit = {},
+    onAddDraftToBattle: (Int) -> Unit = {},
+    onExportBackupJson: () -> String = { "" },
+    onImportBackupJson: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
@@ -174,7 +190,9 @@ fun ToolsScreen(
                 allPokemon = allPokemon,
                 shinyMode = shinyMode,
                 onPickUnit = onPickCompare,
-                onUpdateUnit = onUpdateCompare
+                onUpdateUnit = onUpdateCompare,
+                hasActiveBattle = hasActiveBattle,
+                onLoadFromBattle = onLoadFromBattle
             )
             ToolsTab.META -> OneVsAllMetaSection(
                 attacker = compareA,
@@ -199,11 +217,13 @@ fun ToolsScreen(
             )
             ToolsTab.REPLAYS -> ReplayLibrarySection(
                 replays = replays,
-                onDeleteReplay = onDeleteReplay
+                onDeleteReplay = onDeleteReplay,
+                onImportReplayJson = onImportReplayJson
             )
             ToolsTab.ENCYCLOPEDIA -> EncyclopediaPane(
                 abilityIndex = abilityIndex,
                 moveIndex = moveIndex,
+                cachedMoves = cachedMoves,
                 isLoading = wikiLoading,
                 inspectedAbility = inspectedAbility,
                 abilityLoading = abilityLoading,
@@ -213,6 +233,22 @@ fun ToolsScreen(
                 onClearAbility = onClearAbility,
                 onInspectMove = onInspectMove,
                 onClearMove = onClearMove
+            )
+            ToolsTab.EXTRAS -> ExtrasSection(
+                allPokemon = allPokemon,
+                teams = teams,
+                replays = replays,
+                shinyMode = shinyMode,
+                darkTheme = darkTheme,
+                largeText = largeText,
+                colorBlindTypes = colorBlindTypes,
+                onToggleDarkTheme = onToggleDarkTheme,
+                onToggleLargeText = onToggleLargeText,
+                onToggleColorBlindTypes = onToggleColorBlindTypes,
+                onPlayPuzzle = onPlayPuzzle,
+                onAddDraftToBattle = onAddDraftToBattle,
+                onExportBackupJson = onExportBackupJson,
+                onImportBackupJson = onImportBackupJson
             )
         }
     }
@@ -532,6 +568,7 @@ private fun SpeedTrackerPane(
 private fun EncyclopediaPane(
     abilityIndex: List<AbilityIndexItem>,
     moveIndex: List<MoveIndexItem>,
+    cachedMoves: List<MoveDetail>,
     isLoading: Boolean,
     inspectedAbility: AbilityDetail?,
     abilityLoading: Boolean,
@@ -542,7 +579,8 @@ private fun EncyclopediaPane(
     onInspectMove: (String) -> Unit,
     onClearMove: () -> Unit
 ) {
-    var showAbilities by remember { mutableStateOf(true) }
+    var wikiMode by remember { mutableStateOf(0) } // 0 = Abilities, 1 = Moves, 2 = Coverage
+    var coverageFilter by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
 
     val filteredAbilities = remember(abilityIndex, query) {
@@ -553,16 +591,56 @@ private fun EncyclopediaPane(
         val q = query.trim().lowercase()
         if (q.isEmpty()) moveIndex.take(80) else moveIndex.filter { it.displayName.lowercase().contains(q) }.take(80)
     }
+    val coverage = remember(moveIndex, cachedMoves, wikiMode) {
+        if (wikiMode == 2) MoveEffectsCatalog.buildCoverageSummary(moveIndex, cachedMoves) else null
+    }
+    val filteredCoverage = remember(coverage, coverageFilter, query) {
+        val q = query.trim().lowercase()
+        coverage?.entries?.filter { entry ->
+            val okKind = coverageFilter == "All" || entry.kind == coverageFilter ||
+                (coverageFilter == "Unsupported" && entry.level == MoveSupportLevel.UNSUPPORTED)
+            val okQ = q.isEmpty() || entry.name.lowercase().contains(q) || entry.note.lowercase().contains(q)
+            okKind && okQ
+        }?.take(120).orEmpty()
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TacticalPillButton("Abilities (${abilityIndex.size})", showAbilities, { showAbilities = true }, modifier = Modifier.weight(1f))
-            TacticalPillButton("Moves (${moveIndex.size})", !showAbilities, { showAbilities = false }, modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TacticalPillButton("Abilities (${abilityIndex.size})", wikiMode == 0, { wikiMode = 0 }, modifier = Modifier.weight(1f))
+            TacticalPillButton("Moves (${moveIndex.size})", wikiMode == 1, { wikiMode = 1 }, modifier = Modifier.weight(1f))
+            TacticalPillButton("Coverage", wikiMode == 2, { wikiMode = 2 }, accentColor = TacticalEmerald, modifier = Modifier.weight(1f))
+        }
+        if (wikiMode == 2 && coverage != null) {
+            TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${coverage.fullMoves}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = TacticalEmerald, fontSize = 16.sp)
+                        Text("Full Moves", fontSize = 10.sp, color = SlateMuted)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${coverage.partialMoves}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = TacticalAmber, fontSize = 16.sp)
+                        Text("Partial", fontSize = 10.sp, color = SlateMuted)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${coverage.unsupportedMoves}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = SensorCrimson, fontSize = 16.sp)
+                        Text("Info Only", fontSize = 10.sp, color = SlateMuted)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${coverage.fullAbilities}/${coverage.fullItems}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, color = ScannerCyan, fontSize = 16.sp)
+                        Text("Abil/Item", fontSize = 10.sp, color = SlateMuted)
+                    }
+                }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(listOf("All", "Move", "Ability", "Item", "Unsupported")) { f ->
+                    TacticalPillButton(f, coverageFilter == f, { coverageFilter = f }, accentColor = TacticalEmerald)
+                }
+            }
         }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text(if (showAbilities) "Search abilities..." else "Search moves...", color = SlateMuted) },
+            placeholder = { Text(when (wikiMode) { 0 -> "Search abilities..."; 1 -> "Search moves..."; else -> "Search audit report..." }, color = SlateMuted) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = SlateMuted) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -580,14 +658,14 @@ private fun EncyclopediaPane(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (isLoading && abilityIndex.isEmpty() && moveIndex.isEmpty()) {
+        if (isLoading && abilityIndex.isEmpty() && moveIndex.isEmpty() && wikiMode != 2) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = ScannerCyan)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                if (showAbilities) {
-                    items(filteredAbilities, key = { it.apiName }) { item ->
+                when (wikiMode) {
+                    0 -> items(filteredAbilities, key = { it.apiName }) { item ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = TacticalSurface,
@@ -600,8 +678,8 @@ private fun EncyclopediaPane(
                             }
                         }
                     }
-                } else {
-                    items(filteredMoves, key = { it.apiName }) { item ->
+                    1 -> items(filteredMoves, key = { it.apiName }) { item ->
+                        val curated = MoveEffectsCatalog.curatedSpec(item.apiName)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = TacticalSurface,
@@ -609,8 +687,34 @@ private fun EncyclopediaPane(
                             modifier = Modifier.fillMaxWidth().clickable { onInspectMove(item.apiName) }
                         ) {
                             Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(item.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text(item.displayName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                if (curated != null) {
+                                    Text("FULL", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TacticalEmerald, modifier = Modifier.padding(end = 8.dp))
+                                }
                                 Text("Inspect ›", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = ScannerCyan)
+                            }
+                        }
+                    }
+                    else -> items(filteredCoverage, key = { "${it.kind}_${it.name}" }) { entry ->
+                        val badgeColor = when (entry.level) {
+                            MoveSupportLevel.FULL -> TacticalEmerald
+                            MoveSupportLevel.PARTIAL -> TacticalAmber
+                            MoveSupportLevel.UNSUPPORTED -> SensorCrimson
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TacticalSurface,
+                            border = BorderStroke(1.dp, TacticalBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${entry.name} · ${entry.kind}", style = MaterialTheme.typography.titleSmall)
+                                    Text(entry.note, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                                }
+                                Surface(shape = RoundedCornerShape(6.dp), color = badgeColor.copy(alpha = 0.14f)) {
+                                    Text(entry.level.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeColor, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                }
                             }
                         }
                     }

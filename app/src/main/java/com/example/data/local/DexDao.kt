@@ -78,6 +78,12 @@ interface DexDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMove(move: MoveCacheEntity)
 
+    @Query("SELECT * FROM move_cache ORDER BY displayName ASC")
+    fun observeAllCachedMoves(): Flow<List<MoveCacheEntity>>
+
+    @Query("SELECT * FROM move_cache ORDER BY displayName ASC")
+    suspend fun getAllCachedMoves(): List<MoveCacheEntity>
+
     @Query("SELECT * FROM move_index ORDER BY displayName ASC")
     fun observeMoveIndex(): Flow<List<MoveIndexEntity>>
 
@@ -121,6 +127,23 @@ interface DexDao {
 
     @Query("UPDATE teams SET updatedAt = :timestamp WHERE id = :teamId")
     suspend fun touchTeam(teamId: Long, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE teams SET folder = :folder, tagsCsv = :tagsCsv, isFavorite = :isFavorite, updatedAt = :timestamp WHERE id = :teamId")
+    suspend fun updateTeamMeta(
+        teamId: Long,
+        folder: String,
+        tagsCsv: String,
+        isFavorite: Boolean,
+        timestamp: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE teams SET wins = wins + :winDelta, losses = losses + :lossDelta, updatedAt = :timestamp WHERE id = :teamId")
+    suspend fun updateTeamRecord(
+        teamId: Long,
+        winDelta: Int,
+        lossDelta: Int,
+        timestamp: Long = System.currentTimeMillis()
+    )
 
     @Query("DELETE FROM teams WHERE id = :teamId")
     suspend fun deleteTeam(teamId: Long)

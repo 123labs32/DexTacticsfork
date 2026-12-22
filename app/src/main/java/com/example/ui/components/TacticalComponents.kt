@@ -122,12 +122,36 @@ fun SectionEyebrow(
     }
 }
 
+private fun colorBlindGlyph(type: PokeType): String = when (type) {
+    PokeType.NORMAL -> "●"
+    PokeType.FIRE -> "▲"
+    PokeType.WATER -> "◆"
+    PokeType.ELECTRIC -> "Z"
+    PokeType.GRASS -> "♣"
+    PokeType.ICE -> "*"
+    PokeType.FIGHTING -> "■"
+    PokeType.POISON -> "×"
+    PokeType.GROUND -> "▼"
+    PokeType.FLYING -> "△"
+    PokeType.PSYCHIC -> "◎"
+    PokeType.BUG -> "◈"
+    PokeType.ROCK -> "⬟"
+    PokeType.GHOST -> "◌"
+    PokeType.DRAGON -> "⬡"
+    PokeType.DARK -> "◐"
+    PokeType.STEEL -> "□"
+    PokeType.FAIRY -> "✦"
+}
+
 @Composable
 fun TypeBadge(
     type: PokeType,
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
+    val cb = com.example.ui.theme.LocalColorBlindTypes.current
+    val rawLabel = if (compact) type.shortName else type.displayName.uppercase()
+    val display = if (cb) "${colorBlindGlyph(type)} $rawLabel" else rawLabel
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(if (compact) 6.dp else 8.dp))
@@ -139,7 +163,7 @@ fun TypeBadge(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = if (compact) type.shortName else type.displayName.uppercase(),
+            text = display,
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = if (compact) 10.sp else 11.sp,

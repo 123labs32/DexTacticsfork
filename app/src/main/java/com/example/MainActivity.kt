@@ -83,8 +83,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         setContent {
-            DexTacticsTheme {
-                DexTacticsApp()
+            val vm: DexTacticsViewModel = viewModel()
+            val darkTheme by vm.darkTheme.collectAsStateWithLifecycle()
+            val largeText by vm.largeText.collectAsStateWithLifecycle()
+            val colorBlindTypes by vm.colorBlindTypes.collectAsStateWithLifecycle()
+            DexTacticsTheme(
+                darkTheme = darkTheme,
+                largeText = largeText,
+                colorBlindTypes = colorBlindTypes
+            ) {
+                DexTacticsApp(viewModel = vm)
             }
         }
     }
@@ -140,9 +148,14 @@ fun DexTacticsApp(
     val defenderType1 by viewModel.defenderType1.collectAsStateWithLifecycle()
     val defenderType2 by viewModel.defenderType2.collectAsStateWithLifecycle()
     val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val largeText by viewModel.largeText.collectAsStateWithLifecycle()
+    val colorBlindTypes by viewModel.colorBlindTypes.collectAsStateWithLifecycle()
     val recentPokemon by viewModel.recentPokemon.collectAsStateWithLifecycle()
     val userMetaMap by viewModel.userMetaMap.collectAsStateWithLifecycle()
     val battleReplays by viewModel.battleReplays.collectAsStateWithLifecycle()
+    val allCachedMoves by viewModel.allCachedMoves.collectAsStateWithLifecycle()
+    val pendingArenaEditor by viewModel.pendingArenaEditor.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -249,7 +262,11 @@ fun DexTacticsApp(
                                             viewModel.loadTeamIntoSpeedTracker(team, "A")
                                             viewModel.selectTab(MainTab.TOOLS)
                                             viewModel.selectToolsTab(com.example.ui.ToolsTab.SPEED)
-                                        }
+                                        },
+                                        onDuplicateMember = viewModel::duplicateMember,
+                                        onMoveMember = { from, to -> viewModel.moveMember(team, from, to) },
+                                        onUpdateTeamMeta = { fld, tags, fav -> viewModel.updateTeamMeta(team, fld, tags, fav) },
+                                        onUndoTeamChange = viewModel::undoLastTeamChange
                                     )
                                 } else {
                                     LaunchedEffect(Unit) { viewModel.navigateBack() }
@@ -303,7 +320,10 @@ fun DexTacticsApp(
                                     teams = teams,
                                     onCreateTeam = { name, notes -> viewModel.createTeam(name, notes, openAfter = true) },
                                     onOpenTeam = viewModel::openTeamDetail,
-                                    onDeleteTeam = viewModel::deleteTeam
+                                    onDeleteTeam = viewModel::deleteTeam,
+                                    onDuplicateTeam = viewModel::duplicateTeam,
+                                    onToggleFavorite = viewModel::toggleTeamFavorite,
+                                    onImportShowdown = viewModel::importShowdownTeam
                                 )
 
                                 MainTab.BATTLE -> BattleScreen(
@@ -319,6 +339,13 @@ fun DexTacticsApp(
                                     onRemoveUnit = viewModel::removeArenaUnit,
                                     onUpdateUnitItem = viewModel::updateArenaUnitItem,
                                     onUpdateUnitTera = viewModel::updateArenaUnitTera,
+                                    onUpdateTwoVsOneBalance = viewModel::updateTwoVsOneBalance,
+                                    onUpdateRuleset = viewModel::updateBattleRuleset,
+                                    onSetAiDifficulty = viewModel::setAiDifficulty,
+                                    onTogglePassAndPlay = viewModel::togglePassAndPlay,
+                                    onSetAnimationSpeed = viewModel::setAnimationSpeed,
+                                    onSetRngSeed = viewModel::setArenaRngSeed,
+                                    onApplyGameMaster = viewModel::applyGameMasterState,
                                     onStartBattle = viewModel::startBattle,
                                     onExitToSetup = viewModel::exitBattleToSetup,
                                     onSelectAction = viewModel::selectBattleAction,
@@ -332,7 +359,14 @@ fun DexTacticsApp(
                                     onToggleTrickRoom = viewModel::toggleArenaTrickRoom,
                                     onToggleHazard = viewModel::toggleHazard,
                                     onTogglePreview = viewModel::toggleDamagePreview,
-                                    onInflictStatus = viewModel::inflictStatusOnSlot
+                                    onInflictStatus = viewModel::inflictStatusOnSlot,
+                                    pendingArenaEditor = pendingArenaEditor,
+                                    onEditLobbyUnit = viewModel::openArenaEditUnit,
+                                    onSwitchEditorForm = viewModel::switchArenaEditorForm,
+                                    onDismissEditor = viewModel::dismissArenaEditor,
+                                    onQuickAddEditor = viewModel::quickAddArenaUnit,
+                                    onConfirmEditor = viewModel::confirmArenaUnitSetup,
+                                    onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam
                                 )
 
                                 MainTab.TOOLS -> ToolsScreen(
@@ -358,6 +392,7 @@ fun DexTacticsApp(
                                     onDeleteReplay = viewModel::deleteReplay,
                                     abilityIndex = abilityIndex,
                                     moveIndex = moveIndex,
+                                    cachedMoves = allCachedMoves,
                                     wikiLoading = wikiLoading,
                                     inspectedAbility = inspectedAbility,
                                     abilityLoading = abilityLoading,
@@ -366,7 +401,23 @@ fun DexTacticsApp(
                                     onInspectAbility = viewModel::inspectAbility,
                                     onClearAbility = viewModel::clearInspectedAbility,
                                     onInspectMove = viewModel::inspectMove,
-                                    onClearMove = viewModel::clearInspectedMove
+                                    onClearMove = viewModel::clearInspectedMove,
+                                    hasActiveBattle = arenaState.isBattleActive,
+                                    onLoadFromBattle = viewModel::loadBattleIntoDamageCalc,
+                                    onImportReplayJson = viewModel::importSingleReplayJson,
+                                    darkTheme = darkTheme,
+                                    largeText = largeText,
+                                    colorBlindTypes = colorBlindTypes,
+                                    onToggleDarkTheme = viewModel::toggleDarkTheme,
+                                    onToggleLargeText = viewModel::toggleLargeText,
+                                    onToggleColorBlindTypes = viewModel::toggleColorBlindTypes,
+                                    onPlayPuzzle = viewModel::loadPuzzleIntoArena,
+                                    onAddDraftToBattle = { id ->
+                                        viewModel.addUnitToArenaByDexId(com.example.domain.BattleSideId.SIDE_A, id, 0)
+                                        viewModel.selectTab(MainTab.BATTLE)
+                                    },
+                                    onExportBackupJson = viewModel::exportBackupJson,
+                                    onImportBackupJson = viewModel::importBackupJson
                                 )
 
                                 MainTab.TYPES -> TypesScreen(

@@ -10,7 +10,10 @@ import com.example.data.local.PokemonUserMetaEntity
 import com.example.data.remote.PokeApiService
 import com.example.domain.AbilityDetail
 import com.example.domain.AbilityIndexItem
+import com.example.domain.AiDifficulty
+import com.example.domain.BackupCodec
 import com.example.domain.BattleAction
+import com.example.domain.BattleAi
 import com.example.domain.BattleArenaState
 import com.example.domain.BattleEngine
 import com.example.domain.BattleEventTone
@@ -18,11 +21,20 @@ import com.example.domain.BattleFieldState
 import com.example.domain.BattleFormat
 import com.example.domain.BattleMoveSlot
 import com.example.domain.BattleNarrativeEvent
+import com.example.domain.BattlePuzzle
 import com.example.domain.BattleReplayModel
+import com.example.domain.ReplayCodec
+import com.example.domain.BattleRngState
+import com.example.domain.BattleRulesetConfig
+import com.example.domain.BattleRulesetHelper
 import com.example.domain.BattleSideId
 import com.example.domain.BattleSideState
 import com.example.domain.BattleSlotId
+import com.example.domain.BattleTrainerState
 import com.example.domain.BattleUnit
+import com.example.domain.TwoVsOneBalanceConfig
+import com.example.domain.withSoloBoostIfApplicable
+import com.example.domain.withUpdatedTrainer
 import com.example.domain.EvolutionNode
 import com.example.domain.GenFilter
 import com.example.domain.HeldItem
@@ -30,11 +42,14 @@ import com.example.domain.MainlineMechanics
 import com.example.domain.MajorStatus
 import com.example.domain.MoveCategory
 import com.example.domain.MoveDetail
+import com.example.domain.MoveEffectsCatalog
 import com.example.domain.MoveIndexItem
 import com.example.domain.Nature
 import com.example.domain.PokeType
 import com.example.domain.PokemonDetail
+import com.example.domain.PokemonGender
 import com.example.domain.PokemonSummary
+import com.example.domain.ShowdownCodec
 import com.example.domain.SideHazards
 import com.example.domain.SpeedTrackerEntry
 import com.example.domain.StatsBlock
@@ -44,6 +59,7 @@ import com.example.domain.Terrain
 import com.example.domain.Weather
 import com.example.domain.artworkUrlFor
 import com.example.domain.toDisplayTitle
+import com.example.ui.components.ConfiguredUnitSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -73,7 +89,8 @@ enum class ToolsTab(val label: String) {
     COMPARE("Compare"),
     SPEED("Speed"),
     REPLAYS("Replays"),
-    ENCYCLOPEDIA("Wiki")
+    ENCYCLOPEDIA("Wiki"),
+    EXTRAS("Extras")
 }
 
 enum class DexSortMode(val label: String) {
@@ -181,6 +198,15 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     // Global Shiny Sprite Toggle
     private val _shinyMode = MutableStateFlow(false)
     val shinyMode: StateFlow<Boolean> = _shinyMode.asStateFlow()
+
+    private val _darkTheme = MutableStateFlow(false)
+    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+
+    private val _largeText = MutableStateFlow(false)
+    val largeText: StateFlow<Boolean> = _largeText.asStateFlow()
+
+    private val _colorBlindTypes = MutableStateFlow(false)
+    val colorBlindTypes: StateFlow<Boolean> = _colorBlindTypes.asStateFlow()
 
     private val syncPrefs = application.getSharedPreferences("dextactics_sync_prefs", Context.MODE_PRIVATE)
     private var fullSyncJob: Job? = null
@@ -301,12 +327,27 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     private val _speedTrickRoom = MutableStateFlow(false)
     val speedTrickRoom: StateFlow<Boolean> = _speedTrickRoom.asStateFlow()
 
-    // Encyclopedia State (Abilities & Moves)
+    // Encyclopedia State (Abilities, Moves & Coverage Audit)
     val abilityIndex: StateFlow<List<AbilityIndexItem>> = repository.abilityIndex
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val moveIndex: StateFlow<List<MoveIndexItem>> = repository.moveIndex
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allCachedMoves: StateFlow<List<MoveDetail>> = repository.allCachedMoves
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    data class PendingArenaUnitEdit(
+        val sideId: BattleSideId,
+        val editIndex: Int?, // null = adding new unit, non-null = editing existing lobby unit
+        val detail: PokemonDetail,
+        val existingUnit: BattleUnit? = null,
+        val isSwitchingForm: Boolean = false,
+        val trainerIndex: Int = 0
+    )
+
+    private val _pendingArenaEditor = MutableStateFlow<PendingArenaUnitEdit?>(null)
+    val pendingArenaEditor: StateFlow<PendingArenaUnitEdit?> = _pendingArenaEditor.asStateFlow()
 
     private val _wikiLoading = MutableStateFlow(false)
     val wikiLoading: StateFlow<Boolean> = _wikiLoading.asStateFlow()
@@ -333,6 +374,117 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleShinyMode() {
         _shinyMode.update { !it }
+    }
+
+    fun toggleDarkTheme() {
+        _darkTheme.update { !it }
+    }
+
+    fun toggleLargeText() {
+        _largeText.update { !it }
+    }
+
+    fun toggleColorBlindTypes() {
+        _colorBlindTypes.update { !it }
+    }
+
+    fun loadBattleIntoDamageCalc() {
+        val s = _arenaState.value
+        val uA = s.unitAt(BattleSlotId.A1) ?: return
+        val uB = s.unitAt(BattleSlotId.B1) ?: return
+        _compareA.value = CompareUnit(
+            pokemonId = uA.pokemonId,
+            name = uA.name,
+            types = uA.types,
+            baseStats = uA.baseStats,
+            ability = uA.ability,
+            heldItem = uA.heldItem,
+            teraType = uA.teraType,
+            level = uA.level,
+            nature = uA.nature,
+            evs = uA.evs
+        )
+        _compareB.value = CompareUnit(
+            pokemonId = uB.pokemonId,
+            name = uB.name,
+            types = uB.types,
+            baseStats = uB.baseStats,
+            ability = uB.ability,
+            heldItem = uB.heldItem,
+            teraType = uB.teraType,
+            level = uB.level,
+            nature = uB.nature,
+            evs = uB.evs
+        )
+        _toolsTab.value = ToolsTab.CALC
+        _currentTab.value = MainTab.TOOLS
+        _snackbarMessage.value = "Loaded ${uA.name} vs ${uB.name} into Damage Calc"
+    }
+
+    fun loadPuzzleIntoArena(puzzle: BattlePuzzle) {
+        undoStack.clear()
+        val ev = BattleNarrativeEvent(1L, 1, "Puzzle: ${puzzle.title} — ${puzzle.objective}", BattleEventTone.ABILITY)
+        _arenaState.value = puzzle.initialState.copy(
+            events = listOf(ev),
+            nextEventId = 2L,
+            canUndo = false
+        )
+        _currentTab.value = MainTab.BATTLE
+        _snackbarMessage.value = "Loaded puzzle: ${puzzle.title}"
+    }
+
+    fun importSingleReplayJson(json: String) {
+        ReplayCodec.importReplay(json)
+            .onSuccess { rep ->
+                viewModelScope.launch {
+                    repository.saveBattleReplay(
+                        title = rep.title,
+                        format = rep.format,
+                        sideALabel = rep.sideALabel,
+                        sideBLabel = rep.sideBLabel,
+                        winnerLabel = rep.winnerLabel,
+                        turnCount = rep.turnCount,
+                        events = rep.events
+                    )
+                    _snackbarMessage.value = "Imported replay: ${rep.title}"
+                }
+            }
+            .onFailure {
+                _snackbarMessage.value = "Invalid replay JSON"
+            }
+    }
+
+    fun exportBackupJson(): String =
+        BackupCodec.exportBackup(teams = teams.value, replays = battleReplays.value)
+
+    fun importBackupJson(json: String) {
+        BackupCodec.importBackup(json)
+            .onSuccess { payload ->
+                viewModelScope.launch {
+                    payload.teams.forEach { t ->
+                        val newTeamId = repository.createTeam(t.name, t.notes)
+                        repository.updateTeamMeta(newTeamId, t.folder, t.tags, t.isFavorite)
+                        t.members.forEach { m ->
+                            repository.insertRawMember(m.copy(id = 0L, teamId = newTeamId))
+                        }
+                    }
+                    payload.replays.forEach { r ->
+                        repository.saveBattleReplay(
+                            title = r.title,
+                            format = r.format,
+                            sideALabel = r.sideALabel,
+                            sideBLabel = r.sideBLabel,
+                            winnerLabel = r.winnerLabel,
+                            turnCount = r.turnCount,
+                            events = r.events
+                        )
+                    }
+                    _snackbarMessage.value = "Restored ${payload.teams.size} team(s) & ${payload.replays.size} replay(s)"
+                }
+            }
+            .onFailure {
+                _snackbarMessage.value = "Backup restore failed: invalid JSON"
+            }
     }
 
     fun selectTab(tab: MainTab) {
@@ -673,14 +825,128 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun removeMember(member: TeamMemberModel) {
+    private var lastRemovedMember: TeamMemberModel? = null
+    private var lastEditedMemberBefore: TeamMemberModel? = null
+
+    fun duplicateTeam(team: TeamWithMembers) {
         viewModelScope.launch {
-            repository.removeTeamMember(member)
-            _snackbarMessage.value = "${member.displayLabel} removed"
+            val id = repository.duplicateTeam(team)
+            _snackbarMessage.value = "Duplicated ${team.name}"
+            openTeamDetail(id)
         }
     }
 
-    // Playable Two-Sided Battle Arena 2.0 (Concurrent move prefetching + Undo stack + Replays)
+    fun toggleTeamFavorite(team: TeamWithMembers) {
+        viewModelScope.launch {
+            repository.updateTeamMeta(team.id, team.folder, team.tags, !team.isFavorite)
+        }
+    }
+
+    fun updateTeamMeta(team: TeamWithMembers, folder: String, tags: List<String>, isFavorite: Boolean) {
+        viewModelScope.launch {
+            repository.updateTeamMeta(team.id, folder, tags, isFavorite)
+            _snackbarMessage.value = "Updated team folder & tags"
+        }
+    }
+
+    fun duplicateMember(member: TeamMemberModel) {
+        viewModelScope.launch {
+            repository.duplicateMember(member)
+                .onSuccess { _snackbarMessage.value = "Duplicated ${member.displayLabel}" }
+                .onFailure { _snackbarMessage.value = it.message ?: "Squad is full" }
+        }
+    }
+
+    fun moveMember(team: TeamWithMembers, fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in team.members.indices || toIndex !in team.members.indices || fromIndex == toIndex) return
+        val mutable = team.members.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        viewModelScope.launch {
+            repository.reorderTeamMembers(team.id, mutable)
+        }
+    }
+
+    fun undoLastTeamChange() {
+        val removed = lastRemovedMember
+        val edited = lastEditedMemberBefore
+        viewModelScope.launch {
+            when {
+                removed != null -> {
+                    repository.insertRawMember(removed.copy(id = 0L))
+                    lastRemovedMember = null
+                    _snackbarMessage.value = "Restored ${removed.displayLabel}"
+                }
+                edited != null -> {
+                    repository.updateTeamMember(edited)
+                    lastEditedMemberBefore = null
+                    _snackbarMessage.value = "Reverted edit on ${edited.displayLabel}"
+                }
+                else -> _snackbarMessage.value = "Nothing to undo"
+            }
+        }
+    }
+
+    fun importShowdownTeam(paste: String, teamName: String = "Imported Squad") {
+        val parsed = ShowdownCodec.parseTeam(paste)
+        if (parsed.isEmpty()) {
+            _snackbarMessage.value = "Could not parse any Pokémon sets from paste."
+            return
+        }
+        viewModelScope.launch {
+            val all = allPokemonIndex.value
+            val teamId = repository.createTeam(teamName.ifBlank { "Imported Squad" }, "Imported from Showdown paste")
+            var importedCount = 0
+            for (set in parsed.take(6)) {
+                val apiSlug = ShowdownCodec.normalizeApiName(set.speciesName)
+                val match = all.firstOrNull {
+                    it.apiName.equals(apiSlug, ignoreCase = true) ||
+                        it.displayName.equals(set.speciesName, ignoreCase = true)
+                } ?: continue
+                val detail = repository.getPokemonDetail(match.id).getOrNull() ?: continue
+                val legalMoves = set.moveNames.mapNotNull { mvRaw ->
+                    val mvSlug = ShowdownCodec.normalizeApiName(mvRaw)
+                    detail.moves.firstOrNull { it.apiName.equals(mvSlug, ignoreCase = true) }?.apiName ?: mvSlug.ifBlank { null }
+                }.take(4)
+                val itemEnum = ShowdownCodec.matchHeldItem(set.heldItemName)
+                repository.addPokemonToTeam(
+                    teamId = teamId,
+                    detail = detail,
+                    level = set.level,
+                    nature = set.nature,
+                    ivs = set.ivs,
+                    evs = set.evs,
+                    ability = set.abilityName.ifBlank { detail.abilities.firstOrNull()?.name ?: "Unknown" },
+                    heldItem = itemEnum.id,
+                    teraType = set.teraType ?: detail.types.firstOrNull(),
+                    moves = legalMoves,
+                    nickname = set.nickname,
+                    gender = set.gender,
+                    isShiny = set.isShiny,
+                    formId = detail.id
+                )
+                importedCount++
+            }
+            if (importedCount > 0) {
+                openTeamDetail(teamId)
+                _snackbarMessage.value = "Imported $importedCount Pokémon from Showdown paste"
+            } else {
+                repository.deleteTeam(teamId)
+                _snackbarMessage.value = "No matching species found in local Pokédex."
+            }
+        }
+    }
+
+    fun removeMember(member: TeamMemberModel) {
+        lastRemovedMember = member
+        lastEditedMemberBefore = null
+        viewModelScope.launch {
+            repository.removeTeamMember(member)
+            _snackbarMessage.value = "${member.displayLabel} removed (Undo available)"
+        }
+    }
+
+    // Playable Two-Sided Battle Arena 2.0 (Concurrent move prefetching + Honest Coverage + Undo stack + Replays)
     private suspend fun buildBattleUnitFromDetail(
         detail: PokemonDetail,
         level: Int,
@@ -692,10 +958,15 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         preferredMoveNames: List<String> = emptyList(),
         nickname: String = "",
         abilityName: String? = null,
-        linkedId: Long? = null
+        linkedId: Long? = null,
+        gender: PokemonGender = PokemonGender.UNKNOWN,
+        isShiny: Boolean = false,
+        currentHpOverride: Int? = null
     ): BattleUnit {
         val chosenApiNames = preferredMoveNames.ifEmpty {
-            detail.moves.filter { it.method == "Level Up" }.takeLast(4).map { it.apiName }
+            val curated = detail.moves.filter { MoveEffectsCatalog.curatedSpec(it.apiName) != null }.map { it.apiName }
+            val levelUps = detail.moves.filter { it.method == "Level Up" }.map { it.apiName }
+            (curated.take(2) + levelUps.takeLast(4)).distinct().take(4)
                 .ifEmpty { detail.moves.take(4).map { it.apiName } }
         }.take(4)
 
@@ -703,32 +974,25 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         val slots = chosenApiNames.map { mvName ->
             val info = moveMap[mvName]
             if (info != null) {
-                BattleMoveSlot(
-                    apiName = info.apiName,
-                    displayName = info.displayName,
-                    type = info.type,
-                    category = info.category,
-                    power = info.power,
-                    accuracy = info.accuracy,
-                    maxPp = info.pp ?: 15,
-                    currentPp = info.pp ?: 15,
-                    priority = info.priority,
-                    targetApiName = info.targetApiName
-                )
+                BattleMoveSlot.fromMoveDetail(info)
             } else {
+                // Honest uncached fallback: NEVER fabricate a fake 75-BP physical move!
+                val curated = MoveEffectsCatalog.curatedSpec(mvName)
                 BattleMoveSlot(
                     apiName = mvName,
                     displayName = mvName.toDisplayTitle(),
                     type = detail.types.firstOrNull() ?: PokeType.NORMAL,
-                    category = MoveCategory.PHYSICAL,
-                    power = 75,
-                    accuracy = 100,
+                    category = MoveCategory.STATUS,
+                    power = if (curated != null && curated.supportNote.isNotBlank()) null else null,
+                    accuracy = if (curated != null) 100 else null,
                     maxPp = 15,
                     currentPp = 15
                 )
             }
         }
         val stats = MainlineMechanics.calculateStats(detail.baseStats, ivs, evs, level, nature, detail.id)
+        val hp = (currentHpOverride ?: stats.hp).coerceIn(1, stats.hp.coerceAtLeast(1))
+        val canEvolveGuess = detail.baseStats.total < 460 || detail.id in setOf(113, 137, 233, 356, 440, 809)
         return BattleUnit(
             pokemonId = detail.id,
             name = nickname.ifBlank { detail.displayName },
@@ -740,45 +1004,273 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             ivs = ivs,
             evs = evs,
             moves = slots,
-            currentHp = stats.hp,
+            currentHp = hp,
             heldItem = heldItem,
             teraType = teraType ?: detail.types.firstOrNull(),
-            linkedTeamMemberId = linkedId
+            linkedTeamMemberId = linkedId,
+            gender = gender,
+            isShiny = isShiny,
+            canEvolve = canEvolveGuess
+        )
+    }
+
+    private fun normalizeSideForFormat(
+        side: BattleSideState,
+        targetTrainerCount: Int,
+        maxSize: Int,
+        boostPct: Int,
+        labels: List<String>
+    ): BattleSideState {
+        if (targetTrainerCount <= 1 && side.trainers.isEmpty() && boostPct == 0) {
+            return side.copy(activeIndex = 0, activeIndex2 = null)
+        }
+        val existingUnits = if (side.trainers.isNotEmpty()) side.trainers.flatMap { it.roster } else side.roster
+        if (targetTrainerCount <= 1) {
+            val single = BattleTrainerState(
+                trainerId = "${side.id.name}_0",
+                label = side.trainerLabel,
+                roster = existingUnits.take(maxSize),
+                activeIndex = 0,
+                activeIndex2 = null,
+                maxTeamSize = maxSize,
+                statBoostPct = boostPct
+            )
+            return side.copy(trainers = listOf(single), roster = single.roster, activeIndex = 0, activeIndex2 = null)
+        }
+        val existingTrainers = side.trainers
+        val nextTrainers = (0 until targetTrainerCount).map { i ->
+            val roster = if (existingTrainers.size == targetTrainerCount) {
+                existingTrainers[i].roster.take(maxSize)
+            } else {
+                existingUnits.filterIndexed { idx, _ -> idx % targetTrainerCount == i }.take(maxSize)
+            }
+            BattleTrainerState(
+                trainerId = "${side.id.name}_$i",
+                label = existingTrainers.getOrNull(i)?.label ?: labels.getOrElse(i) { "${side.id.name}-${i + 1}" },
+                roster = roster,
+                activeIndex = 0,
+                activeIndex2 = null,
+                maxTeamSize = maxSize,
+                statBoostPct = 0
+            )
+        }
+        return side.copy(
+            trainers = nextTrainers,
+            roster = nextTrainers.flatMap { it.roster },
+            activeIndex = 0,
+            activeIndex2 = nextTrainers.firstOrNull()?.roster?.size
         )
     }
 
     fun setBattleFormat(format: BattleFormat) {
-        _arenaState.update { it.copy(format = format, isBattleActive = false) }
+        _arenaState.update { s ->
+            val bal = s.twoVsOneBalance
+            val nextA = when (format) {
+                BattleFormat.TWO_VS_ONE -> normalizeSideForFormat(s.sideA, 2, bal.teamSizePerATrainer, 0, listOf("Trainer A1", "Trainer A2"))
+                BattleFormat.MULTI_2V2 -> normalizeSideForFormat(s.sideA, 2, 6, 0, listOf("Trainer A1", "Trainer A2"))
+                else -> s.sideA.copy(
+                    trainers = emptyList(),
+                    roster = if (s.sideA.trainers.isNotEmpty()) s.sideA.trainers.flatMap { it.roster }.take(6) else s.sideA.roster,
+                    activeIndex = 0, activeIndex2 = null
+                )
+            }
+            val nextB = when (format) {
+                BattleFormat.TWO_VS_ONE -> normalizeSideForFormat(s.sideB, 1, bal.soloSideMaxSize, bal.soloStatBoostPct, listOf("Solo Boss B"))
+                BattleFormat.MULTI_2V2 -> normalizeSideForFormat(s.sideB, 2, 6, 0, listOf("Trainer B1", "Trainer B2"))
+                else -> s.sideB.copy(
+                    trainers = emptyList(),
+                    roster = if (s.sideB.trainers.isNotEmpty()) s.sideB.trainers.flatMap { it.roster }.take(6) else s.sideB.roster,
+                    activeIndex = 0, activeIndex2 = null
+                )
+            }
+            s.copy(format = format, sideA = nextA, sideB = nextB, isBattleActive = false)
+        }
     }
 
-    fun addUnitToArenaByDexId(sideId: BattleSideId, pokemonId: Int) {
+    fun updateTwoVsOneBalance(config: TwoVsOneBalanceConfig) {
+        _arenaState.update { s ->
+            if (s.format != BattleFormat.TWO_VS_ONE) return@update s.copy(twoVsOneBalance = config)
+            val nextA = normalizeSideForFormat(s.sideA, 2, config.teamSizePerATrainer, 0, listOf("Trainer A1", "Trainer A2"))
+            val nextB = normalizeSideForFormat(s.sideB, 1, config.soloSideMaxSize, config.soloStatBoostPct, listOf("Solo Boss B"))
+            s.copy(twoVsOneBalance = config, sideA = nextA, sideB = nextB)
+        }
+    }
+
+    private fun updateLobbyTrainerRoster(
+        state: BattleArenaState,
+        sideId: BattleSideId,
+        trainerIndex: Int,
+        transform: (List<BattleUnit>, Int) -> List<BattleUnit>
+    ): BattleArenaState {
+        val side = if (sideId == BattleSideId.SIDE_A) state.sideA else state.sideB
+        val updatedSide = if (side.trainers.isNotEmpty() && trainerIndex in side.trainers.indices) {
+            val trainer = side.trainers[trainerIndex]
+            val nextRoster = transform(trainer.roster, trainer.maxTeamSize)
+            side.withUpdatedTrainer(trainerIndex, trainer.copy(roster = nextRoster, activeIndex = 0, activeIndex2 = null))
+        } else {
+            side.copy(roster = transform(side.roster, 6), activeIndex = 0, activeIndex2 = null)
+        }
+        return if (sideId == BattleSideId.SIDE_A) state.copy(sideA = updatedSide) else state.copy(sideB = updatedSide)
+    }
+
+    fun openArenaAddSetup(sideId: BattleSideId, pokemonId: Int, trainerIndex: Int = 0) {
         viewModelScope.launch {
             _arenaLoadingNote.value = "Loading #$pokemonId..."
             repository.getPokemonDetail(pokemonId)
                 .onSuccess { detail ->
-                    val unit = buildBattleUnitFromDetail(
-                        detail = detail, level = 50, nature = Nature.HARDY,
-                        ivs = StatsBlock.MAX_IVS, evs = StatsBlock.ZERO_EVS,
-                        heldItem = HeldItem.NONE, teraType = detail.types.firstOrNull()
+                    _pendingArenaEditor.value = PendingArenaUnitEdit(
+                        sideId = sideId,
+                        editIndex = null,
+                        detail = detail,
+                        existingUnit = null,
+                        trainerIndex = trainerIndex
                     )
-                    _arenaState.update { s ->
-                        val target = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
-                        if (target.roster.size >= 6) return@update s
-                        val updated = target.copy(roster = target.roster + unit)
-                        if (sideId == BattleSideId.SIDE_A) s.copy(sideA = updated) else s.copy(sideB = updated)
-                    }
                 }
                 .onFailure { _snackbarMessage.value = "Failed to load Pokémon #$pokemonId" }
             _arenaLoadingNote.value = null
         }
     }
 
-    fun loadTeamIntoArena(sideId: BattleSideId, team: TeamWithMembers) {
+    fun openArenaEditUnit(sideId: BattleSideId, index: Int, trainerIndex: Int = 0) {
+        val side = if (sideId == BattleSideId.SIDE_A) _arenaState.value.sideA else _arenaState.value.sideB
+        val existing = if (side.trainers.isNotEmpty() && trainerIndex in side.trainers.indices) {
+            side.trainers[trainerIndex].roster.getOrNull(index)
+        } else {
+            side.roster.getOrNull(index)
+        } ?: return
+        viewModelScope.launch {
+            _arenaLoadingNote.value = "Loading ${existing.name}..."
+            repository.getPokemonDetail(existing.pokemonId)
+                .onSuccess { detail ->
+                    _pendingArenaEditor.value = PendingArenaUnitEdit(
+                        sideId = sideId,
+                        editIndex = index,
+                        detail = detail,
+                        existingUnit = existing,
+                        trainerIndex = trainerIndex
+                    )
+                }
+                .onFailure { _snackbarMessage.value = "Could not open editor for ${existing.name}" }
+            _arenaLoadingNote.value = null
+        }
+    }
+
+    fun switchArenaEditorForm(formId: Int) {
+        val cur = _pendingArenaEditor.value ?: return
+        _pendingArenaEditor.value = cur.copy(isSwitchingForm = true)
+        viewModelScope.launch {
+            repository.getPokemonDetail(formId)
+                .onSuccess { newDetail ->
+                    _pendingArenaEditor.update { it?.copy(detail = newDetail, isSwitchingForm = false) }
+                }
+                .onFailure {
+                    _pendingArenaEditor.update { it?.copy(isSwitchingForm = false) }
+                    _snackbarMessage.value = "Could not load form"
+                }
+        }
+    }
+
+    fun dismissArenaEditor() {
+        _pendingArenaEditor.value = null
+    }
+
+    fun confirmArenaUnitSetup(spec: ConfiguredUnitSpec) {
+        val edit = _pendingArenaEditor.value ?: return
+        _pendingArenaEditor.value = null
+        viewModelScope.launch {
+            _arenaLoadingNote.value = "Preparing ${spec.detail.displayName}..."
+            val unit = buildBattleUnitFromDetail(
+                detail = spec.detail,
+                level = spec.level,
+                nature = spec.nature,
+                ivs = spec.ivs,
+                evs = spec.evs,
+                heldItem = spec.heldItem,
+                teraType = spec.teraType,
+                preferredMoveNames = spec.moveApiNames,
+                nickname = spec.nickname,
+                abilityName = spec.ability,
+                gender = spec.gender,
+                isShiny = spec.isShiny,
+                currentHpOverride = spec.currentHp
+            )
+            _arenaState.update { s ->
+                updateLobbyTrainerRoster(s, edit.sideId, edit.trainerIndex) { roster, maxSize ->
+                    val next = roster.toMutableList()
+                    if (edit.editIndex != null && edit.editIndex in next.indices) next[edit.editIndex] = unit
+                    else if (next.size < maxSize) next.add(unit)
+                    next
+                }
+            }
+            _arenaLoadingNote.value = null
+            _snackbarMessage.value = "${unit.name} ready in Arena"
+        }
+    }
+
+    fun quickAddArenaUnit(detail: PokemonDetail) {
+        val edit = _pendingArenaEditor.value ?: return
+        _pendingArenaEditor.value = null
+        viewModelScope.launch {
+            _arenaLoadingNote.value = "Quick-adding ${detail.displayName}..."
+            val unit = buildBattleUnitFromDetail(
+                detail = detail, level = 50, nature = Nature.HARDY,
+                ivs = StatsBlock.MAX_IVS, evs = StatsBlock.ZERO_EVS,
+                heldItem = HeldItem.NONE, teraType = detail.types.firstOrNull()
+            )
+            _arenaState.update { s ->
+                updateLobbyTrainerRoster(s, edit.sideId, edit.trainerIndex) { roster, maxSize ->
+                    val next = roster.toMutableList()
+                    if (edit.editIndex != null && edit.editIndex in next.indices) next[edit.editIndex] = unit
+                    else if (next.size < maxSize) next.add(unit)
+                    next
+                }
+            }
+            _arenaLoadingNote.value = null
+            _snackbarMessage.value = "Quick-added ${unit.name} (tap pencil to customize)"
+        }
+    }
+
+    fun saveConfiguredUnitToTeam(spec: ConfiguredUnitSpec, teamIdOrNull: Long?) {
+        viewModelScope.launch {
+            val targetTeamId = teamIdOrNull ?: repository.createTeam("${spec.detail.displayName} Squad", "")
+            repository.addPokemonToTeam(
+                teamId = targetTeamId,
+                detail = spec.detail,
+                level = spec.level,
+                nature = spec.nature,
+                ivs = spec.ivs,
+                evs = spec.evs,
+                ability = spec.ability,
+                heldItem = spec.heldItem.id,
+                teraType = spec.teraType,
+                moves = spec.moveApiNames,
+                nickname = spec.nickname,
+                gender = spec.gender,
+                isShiny = spec.isShiny,
+                formId = spec.detail.id,
+                currentHpOverride = spec.currentHp
+            ).onSuccess {
+                _snackbarMessage.value = "Saved ${spec.detail.displayName} to team"
+            }.onFailure {
+                _snackbarMessage.value = it.message ?: "Could not save to team"
+            }
+        }
+    }
+
+    fun addUnitToArenaByDexId(sideId: BattleSideId, pokemonId: Int, trainerIndex: Int = 0) {
+        openArenaAddSetup(sideId, pokemonId, trainerIndex)
+    }
+
+    fun loadTeamIntoArena(sideId: BattleSideId, team: TeamWithMembers, trainerIndex: Int = 0) {
         if (team.members.isEmpty()) return
         viewModelScope.launch {
             _arenaLoadingNote.value = "Loading ${team.name}..."
+            val maxSize = _arenaState.value.let { st ->
+                val side = if (sideId == BattleSideId.SIDE_A) st.sideA else st.sideB
+                if (side.trainers.isNotEmpty() && trainerIndex in side.trainers.indices) side.trainers[trainerIndex].maxTeamSize else 6
+            }
             val built = mutableListOf<BattleUnit>()
-            for (m in team.members.take(6)) {
+            for (m in team.members.take(maxSize)) {
                 val detail = repository.getPokemonDetail(m.pokemonId).getOrNull() ?: continue
                 built.add(
                     buildBattleUnitFromDetail(
@@ -786,19 +1278,26 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                         ivs = m.ivs, evs = m.evs, heldItem = m.heldItemEnum,
                         teraType = m.teraType ?: m.types.firstOrNull(),
                         preferredMoveNames = m.moveApiNames,
-                        nickname = m.displayLabel, abilityName = m.ability, linkedId = m.id
+                        nickname = m.displayLabel, abilityName = m.ability, linkedId = m.id,
+                        gender = m.gender, isShiny = m.isShiny
                     )
                 )
             }
             if (built.isNotEmpty()) {
                 _arenaState.update { s ->
-                    val side = BattleSideState(id = sideId, trainerLabel = team.name, roster = built, activeIndex = 0)
-                    if (sideId == BattleSideId.SIDE_A) s.copy(sideA = side, isBattleActive = false)
-                    else s.copy(sideB = side, isBattleActive = false)
+                    val side = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
+                    val nextSide = if (side.trainers.isNotEmpty() && trainerIndex in side.trainers.indices) {
+                        val tr = side.trainers[trainerIndex]
+                        side.withUpdatedTrainer(trainerIndex, tr.copy(label = team.name, roster = built.take(tr.maxTeamSize), activeIndex = 0, activeIndex2 = null))
+                    } else {
+                        BattleSideState(id = sideId, trainerLabel = team.name, roster = built, activeIndex = 0)
+                    }
+                    if (sideId == BattleSideId.SIDE_A) s.copy(sideA = nextSide, isBattleActive = false)
+                    else s.copy(sideB = nextSide, isBattleActive = false)
                 }
                 _currentTab.value = MainTab.BATTLE
                 _subScreen.value = SubScreen.None
-                _snackbarMessage.value = "${team.name} ready on ${if (sideId == BattleSideId.SIDE_A) "Blue Side" else "Red Side"}"
+                _snackbarMessage.value = "${team.name} loaded into Arena"
             }
             _arenaLoadingNote.value = null
         }
@@ -818,11 +1317,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             _arenaLoadingNote.value = "Preparing ${detail.displayName}..."
             val unit = buildBattleUnitFromDetail(detail, level, nature, ivs, evs, heldItem, teraType)
             _arenaState.update { s ->
-                val target = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
-                val newRoster = (target.roster + unit).take(6)
-                val updated = target.copy(roster = newRoster, activeIndex = newRoster.lastIndex)
-                if (sideId == BattleSideId.SIDE_A) s.copy(sideA = updated, isBattleActive = false)
-                else s.copy(sideB = updated, isBattleActive = false)
+                updateLobbyTrainerRoster(s, sideId, 0) { roster, maxSize ->
+                    (roster + unit).take(maxSize)
+                }.copy(isBattleActive = false)
             }
             _arenaLoadingNote.value = null
             _currentTab.value = MainTab.BATTLE
@@ -830,71 +1327,170 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun removeArenaUnit(sideId: BattleSideId, index: Int) {
+    fun removeArenaUnit(sideId: BattleSideId, index: Int, trainerIndex: Int = 0) {
         _arenaState.update { s ->
-            val target = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
-            val newRoster = target.roster.toMutableList().also { if (index in it.indices) it.removeAt(index) }
-            val updated = target.copy(roster = newRoster, activeIndex = 0, activeIndex2 = null)
-            if (sideId == BattleSideId.SIDE_A) s.copy(sideA = updated) else s.copy(sideB = updated)
+            updateLobbyTrainerRoster(s, sideId, trainerIndex) { roster, _ ->
+                roster.toMutableList().also { if (index in it.indices) it.removeAt(index) }
+            }
         }
     }
 
-    fun updateArenaUnitItem(sideId: BattleSideId, index: Int, item: HeldItem) {
+    fun updateArenaUnitItem(sideId: BattleSideId, index: Int, item: HeldItem, trainerIndex: Int = 0) {
         _arenaState.update { s ->
-            val target = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
-            val newRoster = target.roster.toMutableList()
-            if (index in newRoster.indices) newRoster[index] = newRoster[index].copy(heldItem = item, itemConsumed = false)
-            val updated = target.copy(roster = newRoster)
-            if (sideId == BattleSideId.SIDE_A) s.copy(sideA = updated) else s.copy(sideB = updated)
+            updateLobbyTrainerRoster(s, sideId, trainerIndex) { roster, _ ->
+                roster.toMutableList().also {
+                    if (index in it.indices) it[index] = it[index].copy(heldItem = item, itemConsumed = false)
+                }
+            }
         }
     }
 
-    fun updateArenaUnitTera(sideId: BattleSideId, index: Int, tera: PokeType?) {
+    fun updateArenaUnitTera(sideId: BattleSideId, index: Int, tera: PokeType?, trainerIndex: Int = 0) {
         _arenaState.update { s ->
-            val target = if (sideId == BattleSideId.SIDE_A) s.sideA else s.sideB
-            val newRoster = target.roster.toMutableList()
-            if (index in newRoster.indices) newRoster[index] = newRoster[index].copy(teraType = tera)
-            val updated = target.copy(roster = newRoster)
-            if (sideId == BattleSideId.SIDE_A) s.copy(sideA = updated) else s.copy(sideB = updated)
+            updateLobbyTrainerRoster(s, sideId, trainerIndex) { roster, _ ->
+                roster.toMutableList().also {
+                    if (index in it.indices) it[index] = it[index].copy(teraType = tera)
+                }
+            }
         }
     }
 
     fun startBattle() {
         undoStack.clear()
         _arenaState.update { s ->
-            val minNeeded = if (s.format == BattleFormat.DOUBLES) 2 else 1
-            if (s.sideA.roster.size < minNeeded || s.sideB.roster.size < minNeeded) {
-                _snackbarMessage.value = if (s.format == BattleFormat.DOUBLES) "Need at least 2 Pokémon per side for Doubles." else "Add at least 1 Pokémon to both sides."
+            val fmt = s.format
+            val validationError = when (fmt) {
+                BattleFormat.SINGLES -> if (s.sideA.roster.isEmpty() || s.sideB.roster.isEmpty()) "Add at least 1 Pokémon to both sides." else null
+                BattleFormat.DOUBLES -> if (s.sideA.roster.size < 2 || s.sideB.roster.size < 2) "Need at least 2 Pokémon per side for Doubles." else null
+                BattleFormat.TWO_VS_ONE -> {
+                    val a1 = s.sideA.trainers.getOrNull(0)?.roster?.size ?: 0
+                    val a2 = s.sideA.trainers.getOrNull(1)?.roster?.size ?: 0
+                    val b0 = s.sideB.trainers.getOrNull(0)?.roster?.size ?: 0
+                    if (a1 < 1 || a2 < 1 || b0 < 2) "Need ≥1 on A1 & A2 and ≥2 on Solo Side B." else null
+                }
+                BattleFormat.MULTI_2V2 -> {
+                    val okA = s.sideA.trainers.size == 2 && s.sideA.trainers.all { it.roster.isNotEmpty() }
+                    val okB = s.sideB.trainers.size == 2 && s.sideB.trainers.all { it.roster.isNotEmpty() }
+                    if (!okA || !okB) "Need at least 1 Pokémon on every trainer (A1, A2, B1, B2)." else null
+                }
+            }
+            if (validationError != null) {
+                _snackbarMessage.value = validationError
                 return@update s
             }
-            fun healRoster(list: List<BattleUnit>) = list.map {
-                it.copy(
-                    currentHp = it.maxHp, status = MajorStatus.NONE, itemConsumed = false,
+            fun healRoster(list: List<BattleUnit>, boostPct: Int = 0) = list.map {
+                val cappedMoves = it.moves.map { m ->
+                    val restored = m.copy(currentPp = m.maxPp)
+                    BattleRulesetHelper.applyPpCapIfNeeded(restored, s.ruleset)
+                }
+                val base = it.copy(
+                    status = MajorStatus.NONE, itemConsumed = false,
                     isTerastallized = false, isProtected = false, flashFireBoosted = false,
-                    moves = it.moves.map { m -> m.copy(currentPp = m.maxPp) }
+                    maxHpBonusPct = 0,
+                    moves = cappedMoves
                 ).resetStagesAndLock()
+                val boosted = base.withSoloBoostIfApplicable(boostPct)
+                boosted.copy(currentHp = boosted.maxHp)
             }
-            val healedA = healRoster(s.sideA.roster)
-            val healedB = healRoster(s.sideB.roster)
-            val lead2A = if (s.format == BattleFormat.DOUBLES && healedA.size >= 2) 1 else null
-            val lead2B = if (s.format == BattleFormat.DOUBLES && healedB.size >= 2) 1 else null
-            val startMsg = if (s.format == BattleFormat.DOUBLES) {
-                "Doubles started! ${healedA[0].name} & ${healedA[1].name} vs ${healedB[0].name} & ${healedB[1].name}."
+            val nextSideA = if (s.sideA.trainers.isNotEmpty()) {
+                val nextTr = s.sideA.trainers.map { tr ->
+                    val dual = s.sideA.trainers.size == 1 && fmt.activeSlots == 2
+                    tr.copy(
+                        roster = healRoster(tr.roster, tr.statBoostPct),
+                        activeIndex = 0,
+                        activeIndex2 = if (dual && tr.roster.size >= 2) 1 else null
+                    )
+                }
+                s.sideA.copy(
+                    trainers = nextTr,
+                    roster = nextTr.flatMap { it.roster },
+                    activeIndex = 0,
+                    activeIndex2 = if (nextTr.size >= 2) nextTr[0].roster.size else nextTr[0].activeIndex2,
+                    tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
+                )
             } else {
-                "Battle started! ${healedA[0].name} vs ${healedB[0].name}."
+                val healedA = healRoster(s.sideA.roster)
+                s.sideA.copy(
+                    roster = healedA, activeIndex = 0,
+                    activeIndex2 = if (fmt.activeSlots == 2 && healedA.size >= 2) 1 else null,
+                    tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
+                )
+            }
+            val nextSideB = if (s.sideB.trainers.isNotEmpty()) {
+                val nextTr = s.sideB.trainers.map { tr ->
+                    val dual = s.sideB.trainers.size == 1 && fmt.activeSlots == 2
+                    tr.copy(
+                        roster = healRoster(tr.roster, tr.statBoostPct),
+                        activeIndex = 0,
+                        activeIndex2 = if (dual && tr.roster.size >= 2) 1 else null
+                    )
+                }
+                s.sideB.copy(
+                    trainers = nextTr,
+                    roster = nextTr.flatMap { it.roster },
+                    activeIndex = 0,
+                    activeIndex2 = if (nextTr.size >= 2) nextTr[0].roster.size else nextTr[0].activeIndex2,
+                    tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
+                )
+            } else {
+                val healedB = healRoster(s.sideB.roster)
+                s.sideB.copy(
+                    roster = healedB, activeIndex = 0,
+                    activeIndex2 = if (fmt.activeSlots == 2 && healedB.size >= 2) 1 else null,
+                    tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
+                )
+            }
+            val startMsg = when (fmt) {
+                BattleFormat.SINGLES -> "Battle started! ${nextSideA.unitFor(0)?.name} vs ${nextSideB.unitFor(0)?.name}."
+                BattleFormat.DOUBLES -> "Doubles started! ${nextSideA.unitFor(0)?.name} & ${nextSideA.unitFor(1)?.name} vs ${nextSideB.unitFor(0)?.name} & ${nextSideB.unitFor(1)?.name}."
+                BattleFormat.TWO_VS_ONE -> "2v1 Team battle started! ${nextSideA.trainerLabelFor(0)} & ${nextSideA.trainerLabelFor(1)} vs ${nextSideB.trainerLabelFor(0)}."
+                BattleFormat.MULTI_2V2 -> "2v2 Multi Battle started! ${nextSideA.trainerLabelFor(0)} & ${nextSideA.trainerLabelFor(1)} vs ${nextSideB.trainerLabelFor(0)} & ${nextSideB.trainerLabelFor(1)}."
             }
             BattleArenaState(
-                format = s.format,
-                sideA = s.sideA.copy(roster = healedA, activeIndex = 0, activeIndex2 = lead2A, tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false),
-                sideB = s.sideB.copy(roster = healedB, activeIndex = 0, activeIndex2 = lead2B, tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false),
+                format = fmt,
+                sideA = nextSideA,
+                sideB = nextSideB,
                 field = BattleFieldState(),
                 isBattleActive = true,
                 selectingSlot = BattleSlotId.A1,
                 events = listOf(BattleNarrativeEvent(1L, 1, startMsg, BattleEventTone.NEUTRAL)),
                 nextEventId = 2L,
-                canUndo = false
+                canUndo = false,
+                rng = BattleRngState(seed = s.rng.seed),
+                twoVsOneBalance = s.twoVsOneBalance,
+                ruleset = s.ruleset,
+                aiDifficulty = s.aiDifficulty,
+                passAndPlay = s.passAndPlay,
+                animationSpeed = s.animationSpeed
             )
         }
+    }
+
+    fun updateBattleRuleset(config: BattleRulesetConfig) {
+        _arenaState.update { it.copy(ruleset = config) }
+    }
+
+    fun setAiDifficulty(difficulty: AiDifficulty) {
+        _arenaState.update { it.copy(aiDifficulty = difficulty) }
+    }
+
+    fun togglePassAndPlay() {
+        _arenaState.update { it.copy(passAndPlay = !it.passAndPlay) }
+    }
+
+    fun setAnimationSpeed(speed: Float) {
+        _arenaState.update { it.copy(animationSpeed = speed) }
+    }
+
+    fun setArenaRngSeed(seed: Long) {
+        _arenaState.update { it.copy(rng = BattleRngState(seed = seed)) }
+    }
+
+    fun applyGameMasterState(next: BattleArenaState) {
+        val current = _arenaState.value
+        if (undoStack.size >= 40) undoStack.removeFirst()
+        undoStack.addLast(current.copy(canUndo = true))
+        _arenaState.value = next.copy(canUndo = undoStack.isNotEmpty())
     }
 
     fun exitBattleToSetup() {
@@ -941,7 +1537,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     fun selectBattleAction(slotId: BattleSlotId, action: BattleAction) {
         _arenaState.update { s ->
             val nextActions = s.pendingActions.toMutableMap().apply { put(slotId, action) }
-            val activeLiving = s.activeSlots().filter { s.unitAt(it)?.isFainted == false }
+            val activeLiving = s.activeSlots().filter {
+                s.unitAt(it)?.isFainted == false &&
+                    (s.aiDifficulty == AiDifficulty.OFF || it.side == BattleSideId.SIDE_A)
+            }
             val nextUnassigned = activeLiving.firstOrNull { !nextActions.containsKey(it) } ?: slotId
             s.copy(pendingActions = nextActions, selectingSlot = nextUnassigned)
         }
@@ -957,10 +1556,25 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         if (undoStack.size >= 40) undoStack.removeFirst()
         undoStack.addLast(current.copy(canUndo = true))
 
+        var workingRng = current.rng
         val actionsToRun = current.activeSlots().associateWith { slot ->
-            current.pendingActions[slot] ?: BattleAction.Pass
+            val queued = current.pendingActions[slot]
+            when {
+                queued != null -> queued
+                slot.side == BattleSideId.SIDE_B && current.aiDifficulty != AiDifficulty.OFF -> {
+                    val (aiAction, nextRng) = BattleAi.chooseAction(
+                        current.copy(rng = workingRng),
+                        slot,
+                        current.aiDifficulty
+                    )
+                    workingRng = nextRng
+                    aiAction
+                }
+                else -> BattleAction.Pass
+            }
         }
-        val next = BattleEngine.resolveTurn(current, actionsToRun).copy(canUndo = undoStack.isNotEmpty())
+        val next = BattleEngine.resolveTurn(current.copy(rng = workingRng), actionsToRun)
+            .copy(canUndo = undoStack.isNotEmpty())
         _arenaState.value = next
     }
 

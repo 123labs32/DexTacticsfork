@@ -182,6 +182,11 @@ object MainlineMechanics {
         return if (s >= 0) (2.0 + s) / 2.0 else 2.0 / (2.0 - s)
     }
 
+    fun accuracyStageMultiplier(stage: Int): Double {
+        val s = stage.coerceIn(-6, 6)
+        return if (s >= 0) (3.0 + s) / 3.0 else 3.0 / (3.0 - s)
+    }
+
     fun calculateEffectiveSpeed(
         rawSpeed: Int,
         stage: Int = 0,
@@ -252,7 +257,14 @@ object MainlineMechanics {
         isSpreadMove: Boolean = false,
         isDoubles: Boolean = false,
         priorResidualDamage: Int = 0,
-        customMultiplier: Double = 1.0
+        customMultiplier: Double = 1.0,
+        defenderCanEvolve: Boolean = true,
+        helpingHandActive: Boolean = false,
+        supremeOverlordFainted: Int = 0,
+        ruinAtkMult: Double = 1.0,
+        ruinDefMult: Double = 1.0,
+        attackerFlatBonusMult: Double = 1.0,
+        defenderFlatBonusMult: Double = 1.0
     ): DamageResult {
         val defenderMaxHp = defenderStats.hp.coerceAtLeast(1)
         val effHp = (defenderMaxHp - priorResidualDamage).coerceAtLeast(1)
@@ -316,7 +328,11 @@ object MainlineMechanics {
         if (moveCategory == MoveCategory.SPECIAL && attackerItem == HeldItem.CHOICE_SPECS) atkVal = floor(atkVal * 1.5).toInt()
         if (attackerItem == HeldItem.LIGHT_BALL && attackerPokemonId == 25) atkVal *= 2
         if (moveCategory == MoveCategory.SPECIAL && defenderItem == HeldItem.ASSAULT_VEST) defVal = floor(defVal * 1.5).toInt()
-        if (defenderItem == HeldItem.EVIOLITE) defVal = floor(defVal * 1.5).toInt()
+        if (defenderItem == HeldItem.EVIOLITE && defenderCanEvolve) defVal = floor(defVal * 1.5).toInt()
+
+        // Ruin auras & GM flat/percent bonuses
+        atkVal = floor(atkVal * ruinAtkMult * attackerFlatBonusMult).toInt().coerceAtLeast(1)
+        defVal = floor(defVal * ruinDefMult * defenderFlatBonusMult).toInt().coerceAtLeast(1)
 
         // Weather stat boosts
         if (weather == Weather.SNOW && moveCategory == MoveCategory.PHYSICAL && PokeType.ICE in effDefenderTypes) defVal = floor(defVal * 1.5).toInt()
@@ -391,7 +407,11 @@ object MainlineMechanics {
             typeEffectiveness = typeMult,
             isCritical = isCritical
         )
-        val totalAbilityMult = abilityAtkMult * abilityDefMult
+        val supremeMult = if (BattleEffectsRegistry.isSupremeOverlord(attackerAbility) && supremeOverlordFainted > 0) {
+            1.0 + (supremeOverlordFainted.coerceAtMost(5) * 0.1)
+        } else 1.0
+        val helpingHandMult = if (helpingHandActive) 1.5 else 1.0
+        val totalAbilityMult = abilityAtkMult * abilityDefMult * supremeMult
 
         val rolls = (85..100).map { rollPct ->
             var d = baseDamage.toDouble()
@@ -405,6 +425,7 @@ object MainlineMechanics {
             d = floor(d * terrainMult)
             d = floor(d * screenMult)
             d = floor(d * itemDmgMult)
+            d = floor(d * helpingHandMult)
             d = floor(d * totalAbilityMult)
             d = floor(d * customMultiplier)
             d.toInt().coerceAtLeast(1)

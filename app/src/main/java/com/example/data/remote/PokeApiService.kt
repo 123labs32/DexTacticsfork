@@ -139,6 +139,26 @@ data class MoveEffectEntryDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class MoveMetaDto(
+    val ailment: NamedApiResource? = null,
+    @Json(name = "ailment_chance") val ailmentChance: Int? = 0,
+    @Json(name = "flinch_chance") val flinchChance: Int? = 0,
+    @Json(name = "stat_chance") val statChance: Int? = 0,
+    @Json(name = "min_hits") val minHits: Int? = null,
+    @Json(name = "max_hits") val maxHits: Int? = null,
+    val drain: Int? = 0,
+    val healing: Int? = 0,
+    @Json(name = "crit_rate") val critRate: Int? = 0,
+    val category: NamedApiResource? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MoveStatChangeDto(
+    val change: Int = 0,
+    val stat: NamedApiResource
+)
+
+@JsonClass(generateAdapter = true)
 data class MoveDetailDto(
     val id: Int,
     val name: String,
@@ -150,7 +170,9 @@ data class MoveDetailDto(
     @Json(name = "damage_class") val damageClass: NamedApiResource,
     @Json(name = "effect_entries") val effectEntries: List<MoveEffectEntryDto>,
     @Json(name = "effect_chance") val effectChance: Int?,
-    val target: NamedApiResource? = null
+    val target: NamedApiResource? = null,
+    val meta: MoveMetaDto? = null,
+    @Json(name = "stat_changes") val statChanges: List<MoveStatChangeDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

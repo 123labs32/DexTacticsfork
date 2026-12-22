@@ -45,6 +45,49 @@ enum class StatKind(val shortLabel: String, val fullLabel: String) {
     SPE("SPE", "Speed")
 }
 
+enum class BattleStatKind(val shortLabel: String, val fullLabel: String) {
+    ATK("ATK", "Attack"),
+    DEF("DEF", "Defense"),
+    SPA("SPA", "Sp. Atk"),
+    SPD("SPD", "Sp. Def"),
+    SPE("SPE", "Speed"),
+    ACC("ACC", "Accuracy"),
+    EVA("EVA", "Evasion");
+
+    companion object {
+        fun fromApi(name: String?): BattleStatKind? = when (name?.lowercase()?.trim()) {
+            "attack", "atk" -> ATK
+            "defense", "def" -> DEF
+            "special-attack", "spa" -> SPA
+            "special-defense", "spd" -> SPD
+            "speed", "spe" -> SPE
+            "accuracy", "acc" -> ACC
+            "evasion", "eva" -> EVA
+            else -> null
+        }
+
+        fun fromStatKind(kind: StatKind): BattleStatKind? = when (kind) {
+            StatKind.HP -> null
+            StatKind.ATK -> ATK
+            StatKind.DEF -> DEF
+            StatKind.SPA -> SPA
+            StatKind.SPD -> SPD
+            StatKind.SPE -> SPE
+        }
+    }
+}
+
+enum class PokemonGender(val label: String, val symbol: String) {
+    UNKNOWN("Genderless", "—"),
+    MALE("Male", "♂"),
+    FEMALE("Female", "♀");
+
+    companion object {
+        fun fromCode(raw: String?): PokemonGender =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) || it.symbol == raw } ?: UNKNOWN
+    }
+}
+
 enum class Nature(
     val displayName: String,
     val boosted: StatKind?,
@@ -268,7 +311,19 @@ data class MoveDetail(
     val pp: Int?,
     val priority: Int,
     val effectText: String,
-    val targetApiName: String = "selected-pokemon"
+    val targetApiName: String = "selected-pokemon",
+    val ailment: MajorStatus = MajorStatus.NONE,
+    val ailmentChancePct: Int = 0,
+    val inflictsConfusion: Boolean = false,
+    val flinchChancePct: Int = 0,
+    val statChancePct: Int = 0,
+    val statChanges: List<StatStageChange> = emptyList(),
+    val minHits: Int = 1,
+    val maxHits: Int = 1,
+    val drainPct: Int = 0,
+    val healingPct: Int = 0,
+    val critRate: Int = 0,
+    val categoryMeta: String = ""
 ) {
     val isSpreadMove: Boolean
         get() = targetApiName in setOf("all-opponents", "all-other-pokemon", "all-pokemon") ||
@@ -298,7 +353,12 @@ data class TeamWithMembers(
     val name: String,
     val notes: String,
     val updatedAt: Long,
-    val members: List<TeamMemberModel>
+    val members: List<TeamMemberModel>,
+    val folder: String = "",
+    val tags: List<String> = emptyList(),
+    val isFavorite: Boolean = false,
+    val wins: Int = 0,
+    val losses: Int = 0
 )
 
 data class TeamMemberModel(
@@ -319,7 +379,11 @@ data class TeamMemberModel(
     val evs: StatsBlock,
     val moveApiNames: List<String>,
     val currentHp: Int,
-    val slotOrder: Int
+    val slotOrder: Int,
+    val gender: PokemonGender = PokemonGender.UNKNOWN,
+    val isShiny: Boolean = false,
+    val formId: Int = pokemonId,
+    val statPoints: StatsBlock = StatsBlock.ZERO_EVS
 ) {
     val heldItemEnum: HeldItem get() = HeldItem.fromId(heldItem)
     val displayLabel: String get() = nickname.ifBlank { speciesName }

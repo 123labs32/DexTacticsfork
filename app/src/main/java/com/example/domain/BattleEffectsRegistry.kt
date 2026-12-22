@@ -160,4 +160,21 @@ object BattleEffectsRegistry {
     fun isGuts(ability: String): Boolean = normalizeAbility(ability) == "guts"
     fun isRegenerator(ability: String): Boolean = normalizeAbility(ability) == "regenerator"
     fun isSpeedBoost(ability: String): Boolean = normalizeAbility(ability) == "speed-boost"
+    fun hasInnerFocus(ability: String): Boolean = normalizeAbility(ability) == "inner-focus"
+    fun hasUnseenFist(ability: String): Boolean = normalizeAbility(ability) == "unseen-fist"
+    fun hasGoodAsGold(ability: String): Boolean = normalizeAbility(ability) == "good-as-gold"
+    fun hasPoisonHeal(ability: String): Boolean = normalizeAbility(ability) == "poison-heal"
+    fun hasFlameBody(ability: String): Boolean = normalizeAbility(ability) == "flame-body"
+    fun isSupremeOverlord(ability: String): Boolean = normalizeAbility(ability) == "supreme-overlord"
+    fun isSwordOfRuin(ability: String): Boolean = normalizeAbility(ability) == "sword-of-ruin"
+    fun isBeadsOfRuin(ability: String): Boolean = normalizeAbility(ability) == "beads-of-ruin"
+    fun isTabletsOfRuin(ability: String): Boolean = normalizeAbility(ability) == "tablets-of-ruin"
+    fun isVesselOfRuin(ability: String): Boolean = normalizeAbility(ability) == "vessel-of-ruin"
+    fun isProtosynthesis(ability: String): Boolean = normalizeAbility(ability) == "protosynthesis"
+    fun isQuarkDrive(ability: String): Boolean = normalizeAbility(ability) == "quark-drive"
+
+    fun isSoundMove(apiName: String): Boolean = apiName.lowercase() in setOf(
+        "hyper-voice", "boomburst", "snarl", "bug-buzz", "disarming-voice", "uproar",
+        "parting-shot", "roar", "overdrive", "alluring-voice", "torch-song"
+    )
 }

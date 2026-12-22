@@ -21,17 +21,21 @@ import com.example.domain.AbilityIndexItem
 import com.example.domain.BattleEventTone
 import com.example.domain.BattleNarrativeEvent
 import com.example.domain.BattleReplayModel
+import com.example.domain.BattleStatKind
 import com.example.domain.EvolutionNode
 import com.example.domain.MainlineMechanics
+import com.example.domain.MajorStatus
 import com.example.domain.MoveCategory
 import com.example.domain.MoveDetail
 import com.example.domain.MoveIndexItem
 import com.example.domain.Nature
 import com.example.domain.PokeType
 import com.example.domain.PokemonDetail
+import com.example.domain.PokemonGender
 import com.example.domain.PokemonMoveEntry
 import com.example.domain.PokemonSummary
 import com.example.domain.PokemonVariety
+import com.example.domain.StatStageChange
 import com.example.domain.StatsBlock
 import com.example.domain.TeamMemberModel
 import com.example.domain.TeamWithMembers
@@ -104,6 +108,10 @@ class DexRepository(
 
     val cachedDetailCount: Flow<Int> = dao.observeCachedDetailCount()
 
+    val allCachedMoves: Flow<List<MoveDetail>> = dao.observeAllCachedMoves().map { rows ->
+        rows.map { it.toDomain() }
+    }.flowOn(Dispatchers.Default)
+
     val moveIndex: Flow<List<MoveIndexItem>> = dao.observeMoveIndex().map { rows ->
         rows.map { MoveIndexItem(it.apiName, it.displayName) }
     }.flowOn(Dispatchers.Default)
@@ -123,7 +131,12 @@ class DexRepository(
                 name = team.name,
                 notes = team.notes,
                 updatedAt = team.updatedAt,
-                members = grouped[team.id].orEmpty().map { it.toDomain() }
+                members = grouped[team.id].orEmpty().map { it.toDomain() },
+                folder = team.folder,
+                tags = team.tagsCsv.split(',').map { it.trim() }.filter { it.isNotBlank() },
+                isFavorite = team.isFavorite,
+                wins = team.wins,
+                losses = team.losses
             )
         }
     }.flowOn(Dispatchers.Default)
@@ -484,6 +497,22 @@ class DexRepository(
                     ?.trim()
                     ?: "Standard battle technique."
 
+                val meta = dto.meta
+                val rawAilment = meta?.ailment?.name.orEmpty().lowercase()
+                val ailmentApi = when (rawAilment) {
+                    "burn", "paralysis", "poison", "bad-poison", "toxic", "sleep", "freeze" -> rawAilment
+                    else -> ""
+                }
+                val isConfusion = rawAilment == "confusion"
+                val isStatusMove = dto.damageClass.name.equals("status", ignoreCase = true)
+                val targetSelfDefault = isStatusMove && dto.target?.name in setOf("user", "users-field", "user-or-ally", "user-and-allies")
+                val statChance = (meta?.statChance ?: 0).let { if (it <= 0 && dto.statChanges.isNotEmpty()) 100 else it }
+                val serializedChanges = dto.statChanges.mapNotNull { sc ->
+                    val stat = BattleStatKind.fromApi(sc.stat.name) ?: return@mapNotNull null
+                    if (sc.change == 0) null
+                    else "${stat.name}:${sc.change}:$targetSelfDefault:$statChance"
+                }.joinToString("||")
+
                 val entity = MoveCacheEntity(
                     apiName = dto.name,
                     displayName = dto.name.toDisplayTitle(),
@@ -495,7 +524,19 @@ class DexRepository(
                     priority = dto.priority,
                     effectText = shortEff,
                     targetApiName = dto.target?.name ?: "selected-pokemon",
-                    cachedAt = System.currentTimeMillis()
+                    cachedAt = System.currentTimeMillis(),
+                    ailmentApiName = ailmentApi,
+                    ailmentChancePct = meta?.ailmentChance ?: 0,
+                    inflictsConfusion = isConfusion,
+                    flinchChancePct = meta?.flinchChance ?: 0,
+                    statChancePct = statChance,
+                    statChangesSerialized = serializedChanges,
+                    minHits = (meta?.minHits ?: 1).coerceAtLeast(1),
+                    maxHits = (meta?.maxHits ?: meta?.minHits ?: 1).coerceAtLeast(1),
+                    drainPct = meta?.drain ?: 0,
+                    healingPct = meta?.healing ?: 0,
+                    critRate = meta?.critRate ?: 0,
+                    categoryMeta = meta?.category?.name.orEmpty()
                 )
                 dao.upsertMove(entity)
                 Result.success(entity.toDomain())
@@ -586,10 +627,29 @@ class DexRepository(
                     id = team.id,
                     name = newName.trim().ifBlank { team.name },
                     notes = newNotes.trim(),
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = System.currentTimeMillis(),
+                    folder = team.folder,
+                    tagsCsv = team.tags.joinToString(","),
+                    isFavorite = team.isFavorite,
+                    wins = team.wins,
+                    losses = team.losses
                 )
             )
         }
+
+    suspend fun updateTeamMeta(teamId: Long, folder: String, tags: List<String>, isFavorite: Boolean) =
+        withContext(Dispatchers.IO) {
+            dao.updateTeamMeta(
+                teamId = teamId,
+                folder = folder.trim(),
+                tagsCsv = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct().joinToString(","),
+                isFavorite = isFavorite
+            )
+        }
+
+    suspend fun recordTeamResult(teamId: Long, won: Boolean) = withContext(Dispatchers.IO) {
+        dao.updateTeamRecord(teamId, if (won) 1 else 0, if (won) 0 else 1)
+    }
 
     suspend fun deleteTeam(teamId: Long) = withContext(Dispatchers.IO) {
         dao.deleteTeam(teamId)
@@ -606,7 +666,12 @@ class DexRepository(
         heldItem: String = "none",
         teraType: PokeType? = null,
         moves: List<String> = emptyList(),
-        nickname: String = ""
+        nickname: String = "",
+        gender: PokemonGender = PokemonGender.UNKNOWN,
+        isShiny: Boolean = false,
+        formId: Int = detail.id,
+        currentHpOverride: Int? = null,
+        statPoints: StatsBlock = StatsBlock.ZERO_EVS
     ): Result<Long> = withContext(Dispatchers.IO) {
         val count = dao.getMemberCount(teamId)
         if (count >= 6) {
@@ -640,8 +705,12 @@ class DexRepository(
             ivsCsv = ivs.toCsv(),
             evsCsv = evs.toCsv(),
             movesCsv = defaultMoves.take(4).joinToString(","),
-            currentHp = calcStats.hp,
-            slotOrder = count
+            currentHp = (currentHpOverride ?: calcStats.hp).coerceIn(0, calcStats.hp),
+            slotOrder = count,
+            gender = gender.name,
+            isShiny = isShiny,
+            formId = formId,
+            statPointsCsv = statPoints.toCsv()
         )
         val memberId = dao.insertTeamMember(entity)
         dao.touchTeam(teamId)
@@ -667,6 +736,45 @@ class DexRepository(
     suspend fun removeTeamMember(member: TeamMemberModel) = withContext(Dispatchers.IO) {
         dao.deleteTeamMember(member.id)
         dao.touchTeam(member.teamId)
+    }
+
+    suspend fun duplicateTeam(team: TeamWithMembers): Long = withContext(Dispatchers.IO) {
+        val newTeamId = dao.insertTeam(
+            TeamEntity(
+                name = "${team.name} (Copy)",
+                notes = team.notes,
+                folder = team.folder,
+                tagsCsv = team.tags.joinToString(","),
+                isFavorite = team.isFavorite,
+                wins = 0,
+                losses = 0
+            )
+        )
+        team.members.forEachIndexed { idx, m ->
+            dao.insertTeamMember(m.copy(id = 0L, teamId = newTeamId, slotOrder = idx).toEntity())
+        }
+        newTeamId
+    }
+
+    suspend fun duplicateMember(member: TeamMemberModel): Result<Long> = withContext(Dispatchers.IO) {
+        val count = dao.getMemberCount(member.teamId)
+        if (count >= 6) return@withContext Result.failure(IllegalStateException("Squad already has 6 Pokémon."))
+        val newId = dao.insertTeamMember(member.copy(id = 0L, slotOrder = count).toEntity())
+        dao.touchTeam(member.teamId)
+        Result.success(newId)
+    }
+
+    suspend fun reorderTeamMembers(teamId: Long, orderedMembers: List<TeamMemberModel>) = withContext(Dispatchers.IO) {
+        orderedMembers.forEachIndexed { idx, m ->
+            dao.updateTeamMember(m.copy(slotOrder = idx).toEntity())
+        }
+        dao.touchTeam(teamId)
+    }
+
+    suspend fun insertRawMember(member: TeamMemberModel): Long = withContext(Dispatchers.IO) {
+        val id = dao.insertTeamMember(member.toEntity())
+        dao.touchTeam(member.teamId)
+        id
     }
 
     private fun normalizeLearnMethod(raw: String): String = when (raw.lowercase()) {
@@ -848,6 +956,29 @@ class DexRepository(
         )
     }
 
+    private fun parseAilmentApi(raw: String): MajorStatus = when (raw.lowercase()) {
+        "burn" -> MajorStatus.BURN
+        "paralysis" -> MajorStatus.PARALYSIS
+        "poison" -> MajorStatus.POISON
+        "bad-poison", "toxic" -> MajorStatus.TOXIC
+        "sleep" -> MajorStatus.SLEEP
+        "freeze" -> MajorStatus.FREEZE
+        else -> MajorStatus.NONE
+    }
+
+    private fun parseStatChanges(raw: String): List<StatStageChange> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split("||").mapNotNull { seg ->
+            val p = seg.split(':')
+            if (p.size < 2) return@mapNotNull null
+            val stat = BattleStatKind.fromApi(p[0]) ?: return@mapNotNull null
+            val stages = p[1].toIntOrNull() ?: return@mapNotNull null
+            val self = p.getOrNull(2)?.toBooleanStrictOrNull() ?: true
+            val chance = p.getOrNull(3)?.toIntOrNull() ?: 100
+            StatStageChange(stat = stat, stages = stages, targetSelf = self, chancePct = chance)
+        }
+    }
+
     private fun MoveCacheEntity.toDomain(): MoveDetail = MoveDetail(
         apiName = apiName,
         displayName = displayName,
@@ -858,7 +989,19 @@ class DexRepository(
         pp = pp,
         priority = priority,
         effectText = effectText,
-        targetApiName = targetApiName
+        targetApiName = targetApiName,
+        ailment = parseAilmentApi(ailmentApiName),
+        ailmentChancePct = ailmentChancePct,
+        inflictsConfusion = inflictsConfusion,
+        flinchChancePct = flinchChancePct,
+        statChancePct = statChancePct,
+        statChanges = parseStatChanges(statChangesSerialized),
+        minHits = minHits.coerceAtLeast(1),
+        maxHits = maxHits.coerceAtLeast(minHits.coerceAtLeast(1)),
+        drainPct = drainPct,
+        healingPct = healingPct,
+        critRate = critRate,
+        categoryMeta = categoryMeta
     )
 
     private fun AbilityCacheEntity.toDomain(): AbilityDetail = AbilityDetail(
@@ -887,7 +1030,11 @@ class DexRepository(
         evs = evsCsv.parseStatsCsv(),
         moveApiNames = movesCsv.split(',').filter { it.isNotBlank() },
         currentHp = currentHp,
-        slotOrder = slotOrder
+        slotOrder = slotOrder,
+        gender = PokemonGender.fromCode(gender),
+        isShiny = isShiny,
+        formId = if (formId > 0) formId else pokemonId,
+        statPoints = statPointsCsv.parseStatsCsv()
     )
 
     private fun TeamMemberModel.toEntity(): TeamMemberEntity = TeamMemberEntity(
@@ -908,7 +1055,11 @@ class DexRepository(
         evsCsv = evs.toCsv(),
         movesCsv = moveApiNames.take(4).joinToString(","),
         currentHp = currentHp.coerceAtLeast(0),
-        slotOrder = slotOrder
+        slotOrder = slotOrder,
+        gender = gender.name,
+        isShiny = isShiny,
+        formId = formId,
+        statPointsCsv = statPoints.toCsv()
     )
 
     private fun formatPokemonName(raw: String): String = when (raw) {

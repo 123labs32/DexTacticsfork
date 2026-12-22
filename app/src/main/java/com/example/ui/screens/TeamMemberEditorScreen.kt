@@ -57,10 +57,12 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.HeldItem
 import com.example.domain.MainlineMechanics
+import com.example.domain.MoveCategory
 import com.example.domain.Nature
 import com.example.domain.PokeType
 import com.example.domain.StatKind
 import com.example.domain.StatsBlock
+import com.example.domain.TeamAnalyzer
 import com.example.domain.TeamMemberModel
 import com.example.domain.toDisplayTitle
 import com.example.ui.DetailLoadState
@@ -173,7 +175,20 @@ fun TeamMemberEditorScreen(
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text("Nickname") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(value = ability, onValueChange = { ability = it }, label = { Text("Ability") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    val legalAbilities = remember(detailState) {
+                        (detailState as? DetailLoadState.Success)?.detail?.abilities?.map { it.name }.orEmpty()
+                    }
+                    if (legalAbilities.isNotEmpty()) {
+                        Text("LEGAL ABILITIES", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            legalAbilities.forEach { ab ->
+                                TacticalPillButton(ab, ability.equals(ab, ignoreCase = true), { ability = ab }, accentColor = ScannerCyan)
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(value = ability, onValueChange = { ability = it }, label = { Text("Ability") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
                 }
             }
 
@@ -311,6 +326,58 @@ fun TeamMemberEditorScreen(
                                 colors = SliderDefaults.colors(thumbColor = ScannerCyan, activeTrackColor = ScannerCyan)
                             )
                         }
+                    }
+                }
+            }
+
+            // Live Competitive Benchmarks (Survives / Outspeeds)
+            item {
+                val benchOutGarchomp = remember(calcStats.spe, level) {
+                    val gSpe = if (level >= 100) 333 else 169
+                    TeamAnalyzer.evaluateOutspeedBenchmark(calcStats.spe, gSpe, "Jolly Garchomp")
+                }
+                val benchOutFlutter = remember(calcStats.spe, level) {
+                    val fSpe = if (level >= 100) 405 else 205
+                    TeamAnalyzer.evaluateOutspeedBenchmark(calcStats.spe, fSpe, "Timid Flutter Mane")
+                }
+                val benchSurvEq = remember(calcStats.hp, calcStats.def, member.types, level) {
+                    val atk = if (level >= 100) 359 else 182
+                    TeamAnalyzer.evaluateSurvivalBenchmark(
+                        defenderHp = calcStats.hp,
+                        defenderDef = calcStats.def,
+                        defenderTypes = member.types,
+                        attackerLevel = level,
+                        attackerStat = atk,
+                        movePower = 100,
+                        moveType = PokeType.GROUND,
+                        moveCategory = MoveCategory.PHYSICAL,
+                        label = "Garchomp EQ"
+                    )
+                }
+                val benchSurvMb = remember(calcStats.hp, calcStats.spd, member.types, level) {
+                    val spa = if (level >= 100) 369 else 187
+                    TeamAnalyzer.evaluateSurvivalBenchmark(
+                        defenderHp = calcStats.hp,
+                        defenderDef = calcStats.spd,
+                        defenderTypes = member.types,
+                        attackerLevel = level,
+                        attackerStat = spa,
+                        movePower = 95,
+                        moveType = PokeType.FAIRY,
+                        moveCategory = MoveCategory.SPECIAL,
+                        label = "Flutter Moonblast"
+                    )
+                }
+                TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
+                    SectionEyebrow("Live Benchmarks (Lv $level)", accent = TacticalViolet)
+                    Spacer(Modifier.height(8.dp))
+                    listOf(benchOutGarchomp, benchOutFlutter, benchSurvEq, benchSurvMb).forEach { b ->
+                        Text(
+                            (if (b.passes) "✓ " else "✗ ") + b.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (b.passes) com.example.ui.theme.TacticalEmerald else SensorCrimson,
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
                     }
                 }
             }

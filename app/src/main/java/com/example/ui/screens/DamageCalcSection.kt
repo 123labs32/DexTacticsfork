@@ -98,7 +98,9 @@ fun DamageCalcSection(
     allPokemon: List<PokemonSummary>,
     shinyMode: Boolean,
     onPickUnit: (slotIsA: Boolean, pokemonId: Int) -> Unit,
-    onUpdateUnit: (slotIsA: Boolean, (CompareUnit) -> CompareUnit) -> Unit
+    onUpdateUnit: (slotIsA: Boolean, (CompareUnit) -> CompareUnit) -> Unit,
+    hasActiveBattle: Boolean = false,
+    onLoadFromBattle: () -> Unit = {}
 ) {
     var pickingSlotA by remember { mutableStateOf<Boolean?>(null) }
     var moveType by remember { mutableStateOf(PokeType.FIRE) }
@@ -164,6 +166,18 @@ fun DamageCalcSection(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Load directly from active Battle Arena shortcut
+        if (hasActiveBattle) {
+            item {
+                TacticalPillButton(
+                    text = "Load Active Matchup from Battle Arena",
+                    selected = true,
+                    onClick = onLoadFromBattle,
+                    accentColor = SensorCrimson,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         // Attacker vs Defender Header
         item {
             Row(

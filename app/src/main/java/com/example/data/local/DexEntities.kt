@@ -85,7 +85,19 @@ data class MoveCacheEntity(
     val priority: Int,
     val effectText: String,
     val targetApiName: String = "selected-pokemon",
-    val cachedAt: Long
+    val cachedAt: Long,
+    val ailmentApiName: String = "",
+    val ailmentChancePct: Int = 0,
+    val inflictsConfusion: Boolean = false,
+    val flinchChancePct: Int = 0,
+    val statChancePct: Int = 0,
+    val statChangesSerialized: String = "",
+    val minHits: Int = 1,
+    val maxHits: Int = 1,
+    val drainPct: Int = 0,
+    val healingPct: Int = 0,
+    val critRate: Int = 0,
+    val categoryMeta: String = ""
 )
 
 @Entity(
@@ -121,7 +133,12 @@ data class TeamEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val notes: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val folder: String = "",
+    val tagsCsv: String = "",
+    val isFavorite: Boolean = false,
+    val wins: Int = 0,
+    val losses: Int = 0
 )
 
 @Entity(
@@ -154,7 +171,11 @@ data class TeamMemberEntity(
     val evsCsv: String,
     val movesCsv: String,
     val currentHp: Int,
-    val slotOrder: Int
+    val slotOrder: Int,
+    val gender: String = "UNKNOWN",
+    val isShiny: Boolean = false,
+    val formId: Int = 0,
+    val statPointsCsv: String = "0,0,0,0,0,0"
 )
 
 @Entity(
@@ -170,7 +191,11 @@ data class BattleReplayEntity(
     val winnerLabel: String,
     val turnCount: Int,
     val createdAt: Long = System.currentTimeMillis(),
-    val eventsSerialized: String
+    val eventsSerialized: String,
+    val seed: Long = 0L,
+    val ruleset: String = "MAINLINE",
+    val initialSnapshotJson: String = "",
+    val actionsJson: String = ""
 )
 
 @Entity(tableName = "battle_logs")

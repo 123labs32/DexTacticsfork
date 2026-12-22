@@ -25,11 +25,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,12 +80,19 @@ import com.example.domain.MainlineMechanics
 import com.example.domain.PokeType
 import com.example.domain.PokemonSummary
 import com.example.domain.TeamMemberModel
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.example.domain.ShowdownCodec
+import com.example.domain.TeamAnalyzer
+import com.example.domain.TeamRulesetClause
 import com.example.domain.TeamWithMembers
 import com.example.domain.toDisplayTitle
 import com.example.ui.components.PokemonArtwork
+import com.example.ui.components.QrCodeDialog
 import com.example.ui.components.SectionEyebrow
 import com.example.ui.components.TacticalHpBar
 import com.example.ui.components.TacticalPanelCard
+import com.example.ui.components.TacticalPillButton
 import com.example.ui.components.TypeBadge
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianBg
@@ -90,15 +106,32 @@ import com.example.ui.theme.TacticalPanel
 import com.example.ui.theme.TacticalSurface
 import com.example.ui.theme.TacticalViolet
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TeamsListScreen(
     teams: List<TeamWithMembers>,
     onCreateTeam: (String, String) -> Unit,
     onOpenTeam: (Long) -> Unit,
     onDeleteTeam: (Long) -> Unit,
+    onDuplicateTeam: (TeamWithMembers) -> Unit = {},
+    onToggleFavorite: (TeamWithMembers) -> Unit = {},
+    onImportShowdown: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var favOnly by remember { mutableStateOf(false) }
+    var selectedFolder by remember { mutableStateOf("All") }
+
+    val folders = remember(teams) {
+        listOf("All") + teams.map { it.folder.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    val visibleTeams = remember(teams, favOnly, selectedFolder) {
+        teams.filter { t ->
+            (!favOnly || t.isFavorite) &&
+                (selectedFolder == "All" || t.folder.equals(selectedFolder, ignoreCase = true))
+        }.sortedWith(compareByDescending<TeamWithMembers> { it.isFavorite }.thenByDescending { it.updatedAt })
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -116,18 +149,46 @@ fun TeamsListScreen(
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             Surface(color = TacticalSurface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text("Squads", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Saved on-device · Ready for Battle Arena",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TacticalEmerald
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Squads", style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            "Team Builder Pro · Folders, Showdown & QR",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TacticalEmerald
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showImportDialog = true },
+                        border = BorderStroke(1.dp, ScannerCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("teams_import_showdown_button")
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = ScannerCyan, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Import", color = ScannerCyan, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (teams.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(TacticalSurface).padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TacticalPillButton("★ Favs", favOnly, { favOnly = !favOnly }, accentColor = TacticalAmber)
+                    folders.take(4).forEach { fld ->
+                        TacticalPillButton(fld, selectedFolder == fld, { selectedFolder = fld }, accentColor = ScannerCyan)
+                    }
                 }
             }
             HorizontalDivider(color = TacticalBorder)
 
-            if (teams.isEmpty()) {
+            if (visibleTeams.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Image(
@@ -136,30 +197,41 @@ fun TeamsListScreen(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.size(196.dp).clip(RoundedCornerShape(20.dp))
                         )
-                        Text(stringResource(R.string.empty_teams_title), style = MaterialTheme.typography.headlineSmall)
                         Text(
-                            stringResource(R.string.empty_teams_subtitle),
+                            if (teams.isEmpty()) stringResource(R.string.empty_teams_title) else "No squads match filter",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            if (teams.isEmpty()) stringResource(R.string.empty_teams_subtitle) else "Clear Favorites or folder filter to view all squads.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateMuted,
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(4.dp))
-                        Button(
-                            onClick = { showCreateDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("teams_empty_create_button")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Create First Squad")
+                        if (teams.isEmpty()) {
+                            Button(
+                                onClick = { showCreateDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("teams_empty_create_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Create First Squad")
+                            }
                         }
                     }
                 }
             } else {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(teams, key = { it.id }) { team ->
-                        TeamSummaryCard(team, onClick = { onOpenTeam(team.id) }, onDelete = { onDeleteTeam(team.id) })
+                    items(visibleTeams, key = { it.id }) { team ->
+                        TeamSummaryCard(
+                            team = team,
+                            onClick = { onOpenTeam(team.id) },
+                            onDelete = { onDeleteTeam(team.id) },
+                            onDuplicate = { onDuplicateTeam(team) },
+                            onToggleFavorite = { onToggleFavorite(team) }
+                        )
                     }
                 }
             }
@@ -176,13 +248,49 @@ fun TeamsListScreen(
             onConfirm = { name, notes -> onCreateTeam(name, notes); showCreateDialog = false }
         )
     }
+
+    if (showImportDialog) {
+        var nameInput by remember { mutableStateOf("") }
+        var pasteInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = TacticalSurface,
+            title = { Text("Import Showdown Paste") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Squad Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = pasteInput,
+                        onValueChange = { pasteInput = it },
+                        label = { Text("Paste Pokémon Showdown team text") },
+                        minLines = 6,
+                        maxLines = 10,
+                        modifier = Modifier.fillMaxWidth().testTag("showdown_import_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onImportShowdown(pasteInput, nameInput.ifBlank { "Imported Squad" })
+                        showImportDialog = false
+                    },
+                    enabled = pasteInput.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson)
+                ) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Cancel", color = SlateMuted) } }
+        )
+    }
 }
 
 @Composable
 private fun TeamSummaryCard(
     team: TeamWithMembers,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onDuplicate: () -> Unit,
+    onToggleFavorite: () -> Unit
 ) {
     val avgLevel = if (team.members.isNotEmpty()) team.members.map { it.level }.average().toInt() else 0
     TacticalPanelCard(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("team_card_${team.id}")) {
@@ -193,14 +301,45 @@ private fun TeamSummaryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(team.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${team.members.size}/6 Pokémon" + if (avgLevel > 0) " · Avg Lv $avgLevel" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ScannerCyan
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${team.members.size}/6" + if (avgLevel > 0) " · Avg Lv $avgLevel" else "",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ScannerCyan
+                    )
+                    if (team.wins > 0 || team.losses > 0) {
+                        Text(
+                            "${team.wins}W-${team.losses}L",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TacticalEmerald
+                        )
+                    }
+                    if (team.folder.isNotBlank()) {
+                        Text(
+                            team.folder,
+                            fontSize = 10.sp,
+                            color = TacticalViolet,
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(TacticalViolet.copy(alpha = 0.12f)).padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.cd_delete_team), tint = SlateMuted)
+            Row {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        if (team.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Favorite team",
+                        tint = if (team.isFavorite) SensorCrimson else SlateMuted
+                    )
+                }
+                IconButton(onClick = onDuplicate) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate team", tint = SlateMuted)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.cd_delete_team), tint = SlateMuted)
+                }
             }
         }
         if (team.notes.isNotBlank()) {
@@ -245,13 +384,24 @@ fun TeamDetailScreen(
     onRemoveMember: (TeamMemberModel) -> Unit,
     onLoadTeamToArena: (BattleSideId) -> Unit,
     onLoadTeamToSpeed: () -> Unit,
+    onDuplicateMember: (TeamMemberModel) -> Unit = {},
+    onMoveMember: (Int, Int) -> Unit = { _, _ -> },
+    onUpdateTeamMeta: (String, List<String>, Boolean) -> Unit = { _, _, _ -> },
+    onUndoTeamChange: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
+    val clipboard = LocalClipboardManager.current
     var showRenameDialog by remember { mutableStateOf(false) }
     var showAddPokemonSheet by remember { mutableStateOf(false) }
-    val coverage = remember(team.members) { MainlineMechanics.analyzeTeamDefense(team.members) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var showMetaDialog by remember { mutableStateOf(false) }
+    var clause by remember { mutableStateOf(TeamRulesetClause.VGC_OPEN) }
+    val analysis = remember(team, clause) { TeamAnalyzer.analyze(team, clause) }
+    val coverage = analysis.defense
+    val showdownExport = remember(team) { ShowdownCodec.exportTeam(team) }
 
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
         Surface(color = TacticalSurface, shadowElevation = 1.dp) {
@@ -264,7 +414,10 @@ fun TeamDetailScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(team.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${team.members.size}/6 Members", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
+                    Text("${team.members.size}/6 · ${team.wins}W-${team.losses}L", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
+                }
+                IconButton(onClick = onUndoTeamChange) {
+                    Icon(Icons.Rounded.Undo, contentDescription = "Undo last change", tint = SlateMuted)
                 }
                 IconButton(onClick = onHealTeam, modifier = Modifier.testTag("team_heal_all")) {
                     Icon(Icons.Rounded.Healing, contentDescription = "Heal entire squad", tint = TacticalEmerald)
@@ -279,33 +432,40 @@ fun TeamDetailScreen(
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (team.members.isNotEmpty()) {
                 item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onLoadTeamToArena(BattleSideId.SIDE_A) },
-                            colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Blue Side", maxLines = 1)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onLoadTeamToArena(BattleSideId.SIDE_A) },
+                                colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Blue Side", maxLines = 1)
+                            }
+                            Button(
+                                onClick = { onLoadTeamToArena(BattleSideId.SIDE_B) },
+                                colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Red Side", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onLoadTeamToSpeed,
+                                border = BorderStroke(1.dp, TacticalAmber),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Speed", color = TacticalAmber, maxLines = 1)
+                            }
                         }
-                        Button(
-                            onClick = { onLoadTeamToArena(BattleSideId.SIDE_B) },
-                            colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Red Side", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onLoadTeamToSpeed,
-                            border = BorderStroke(1.dp, TacticalAmber),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Speed", color = TacticalAmber, maxLines = 1)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TacticalPillButton("Export Paste", false, { showExportDialog = true }, accentColor = ScannerCyan)
+                            TacticalPillButton("Share QR", false, { showQrDialog = true }, accentColor = TacticalViolet)
+                            TacticalPillButton("Folder/Tags", false, { showMetaDialog = true }, accentColor = TacticalEmerald)
                         }
                     }
                 }
@@ -326,9 +486,16 @@ fun TeamDetailScreen(
                 }
             }
 
-            items(team.members, key = { it.id }) { member ->
+            items(team.members.size, key = { team.members[it].id }) { idx ->
+                val member = team.members[idx]
                 TeamMemberCard(
                     member = member,
+                    roles = analysis.memberRoles[member.id].orEmpty(),
+                    canMoveUp = idx > 0,
+                    canMoveDown = idx < team.members.lastIndex,
+                    onMoveUp = { onMoveMember(idx, idx - 1) },
+                    onMoveDown = { onMoveMember(idx, idx + 1) },
+                    onDuplicate = { onDuplicateMember(member) },
                     onEdit = { onEditMember(member.id) },
                     onAdjustHp = { delta -> onAdjustHp(member, delta) },
                     onRemove = { onRemoveMember(member) }
@@ -336,9 +503,66 @@ fun TeamDetailScreen(
             }
 
             if (team.members.isNotEmpty()) {
+                // Legality Warnings & Ruleset Clause
+                item {
+                    TacticalPanelCard(modifier = Modifier.fillMaxWidth(), borderColor = if (analysis.legalityWarnings.isNotEmpty()) TacticalAmber else TacticalEmerald) {
+                        SectionEyebrow("Legality Check & Analysis", accent = if (analysis.legalityWarnings.isNotEmpty()) TacticalAmber else TacticalEmerald)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TeamRulesetClause.entries.forEach { c ->
+                                TacticalPillButton(c.label, clause == c, { clause = c }, accentColor = TacticalViolet, modifier = Modifier.weight(1f))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (analysis.legalityWarnings.isEmpty()) {
+                            Text("✓ Legal under ${clause.label}", style = MaterialTheme.typography.bodySmall, color = TacticalEmerald, fontWeight = FontWeight.Bold)
+                        } else {
+                            analysis.legalityWarnings.forEach { w ->
+                                Text("⚠ [${w.clause}] ${w.message}", style = MaterialTheme.typography.bodySmall, color = SensorCrimson)
+                            }
+                        }
+                    }
+                }
+
+                // Speed Order, Hazard Control, Missing Answers & Reasoned Suggestions
                 item {
                     TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
-                        SectionEyebrow("Defensive Coverage Scan", accent = TacticalEmerald)
+                        SectionEyebrow("Speed Tier & Hazard Control", accent = ScannerCyan)
+                        Spacer(Modifier.height(8.dp))
+                        analysis.speedOrder.forEachIndexed { idx, row ->
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${idx + 1}. ${row.name}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                Text("${row.speedStat} SPE (Scarf ${row.scarfSpeed})", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.5.sp, color = ScannerCyan)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Hazard Setters: ${analysis.hazardSetters.ifEmpty { listOf("None") }.joinToString()}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                        Text("Hazard Control: ${analysis.hazardRemovers.ifEmpty { listOf("None") }.joinToString()}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+
+                        if (analysis.suggestions.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("SUGGESTIONS", style = MaterialTheme.typography.labelSmall, color = TacticalViolet)
+                            Spacer(Modifier.height(4.dp))
+                            analysis.suggestions.forEach { s ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = TacticalPanel,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(s.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = TacticalViolet)
+                                        Text(s.reason, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Defensive Coverage Scan
+                item {
+                    TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
+                        SectionEyebrow("Defensive & Offensive Coverage", accent = TacticalEmerald)
                         Spacer(Modifier.height(10.dp))
                         val severeWeaknesses = PokeType.entries.filter { (coverage.weakCounts[it] ?: 0) >= 2 }
                         val strongResists = PokeType.entries.filter {
@@ -385,6 +609,10 @@ fun TeamDetailScreen(
                                 }
                             }
                         }
+
+                        Spacer(Modifier.height(12.dp))
+                        val coveredCount = PokeType.entries.count { (analysis.offensiveSuperEffectiveCounts[it] ?: 0) > 0 }
+                        Text("OFFENSIVE SE COVERAGE: $coveredCount / 18 TYPES", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
                     }
                 }
             }
@@ -398,6 +626,65 @@ fun TeamDetailScreen(
         }
     }
 
+    if (showMetaDialog) {
+        var folderInput by remember { mutableStateOf(team.folder) }
+        var tagsInput by remember { mutableStateOf(team.tags.joinToString(", ")) }
+        AlertDialog(
+            onDismissRequest = { showMetaDialog = false },
+            containerColor = TacticalSurface,
+            title = { Text("Folder & Tags") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = folderInput, onValueChange = { folderInput = it }, label = { Text("Folder (e.g. VGC, OU, Draft)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tagsInput, onValueChange = { tagsInput = it }, label = { Text("Tags (comma separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    onUpdateTeamMeta(folderInput.trim(), tags, team.isFavorite)
+                    showMetaDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showMetaDialog = false }) { Text("Cancel", color = SlateMuted) } }
+        )
+    }
+
+    if (showExportDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            containerColor = TacticalSurface,
+            title = { Text("Showdown Paste Export") },
+            text = {
+                OutlinedTextField(
+                    value = showdownExport,
+                    onValueChange = {},
+                    readOnly = true,
+                    minLines = 8,
+                    maxLines = 14,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    clipboard.setText(AnnotatedString(showdownExport))
+                    showExportDialog = false
+                }) { Text("Copy & Close") }
+            },
+            dismissButton = { TextButton(onClick = { showExportDialog = false }) { Text("Close", color = SlateMuted) } }
+        )
+    }
+
+    if (showQrDialog) {
+        val compactPayload = "DEXTACTICS:" + team.name.take(24) + "\n" + showdownExport
+        QrCodeDialog(
+            title = "Share Team QR",
+            payload = compactPayload,
+            caption = "Scan with any QR reader. Compacted to 270 bytes for reliable offline scanning.",
+            onDismiss = { showQrDialog = false }
+        )
+    }
+
     if (showAddPokemonSheet) {
         QuickPokemonPickerDialog("Add Pokémon to ${team.name}", allPokemon, { showAddPokemonSheet = false }) { id ->
             onAddPokemonById(id)
@@ -409,6 +696,12 @@ fun TeamDetailScreen(
 @Composable
 private fun TeamMemberCard(
     member: TeamMemberModel,
+    roles: List<String> = emptyList(),
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {},
+    onDuplicate: () -> Unit = {},
     onEdit: () -> Unit,
     onAdjustHp: (Int) -> Unit,
     onRemove: () -> Unit
@@ -439,20 +732,24 @@ private fun TeamMemberCard(
                         }
                     }
                 }
+                if (roles.isNotEmpty()) {
+                    Text(roles.joinToString(" · "), fontSize = 10.sp, color = TacticalEmerald, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (member.heldItemEnum != HeldItem.NONE) {
                     Text("Item: ${member.heldItemEnum.displayName}", style = MaterialTheme.typography.labelSmall, color = TacticalAmber)
                 }
             }
             Column {
                 IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = "Edit build", tint = ScannerCyan) }
+                IconButton(onClick = onDuplicate) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate member", tint = TacticalViolet) }
                 IconButton(onClick = onRemove) { Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = SlateMuted) }
             }
         }
-
-        Spacer(Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("HP", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-            Text("${member.clampedCurrentHp} / ${stats.hp}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onMoveUp, enabled = canMoveUp) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", tint = if (canMoveUp) ScannerCyan else SlateMuted.copy(alpha = 0.3f)) }
+            IconButton(onClick = onMoveDown, enabled = canMoveDown) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = if (canMoveDown) ScannerCyan else SlateMuted.copy(alpha = 0.3f)) }
+            Spacer(Modifier.weight(1f))
+            Text("HP ${member.clampedCurrentHp} / ${stats.hp}", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
         Spacer(Modifier.height(4.dp))
         TacticalHpBar(member.clampedCurrentHp, stats.hp, height = 10.dp)
