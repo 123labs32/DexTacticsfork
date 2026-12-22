@@ -6,42 +6,101 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.example.domain.AtlasArtStyle
 import com.example.domain.AtlasMapLayer
+import com.example.domain.AtlasRenderStats
 import com.example.domain.ChunkCoord
 import com.example.domain.ChunkGridMath
 import com.example.domain.DerivedLayerMap
+import com.example.domain.DsPixelChunkRasterizer
 import com.example.domain.LayerTileKind
 import com.example.domain.ResolvedPerfProfile
+import com.example.domain.TimeOfDay
 import com.example.domain.TtrpgBiome
 import com.example.domain.TtrpgPin
 import com.example.domain.TtrpgRegion
+import com.example.domain.WorldSeason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Byte-budgeted Chunked Tile Cache Renderer for Surface, Sky Routes, and Underground Tunnels.
  *
- * Cuts peak memory dramatically by rendering only visible 16x16-tile chunks on demand,
- * using opaque RGB_565 bitmaps in Eco/Balanced modes (50% RAM savings per chunk),
- * and preserving illustrated tabletop buildings/landmarks at close zoom.
+ * Performance engineering across ALL tiers:
+ * - Direct IntArray pixel-blit pipeline for Gen 4/5 DS Pixel Art (one Bitmap.setPixels() call per chunk,
+ *   ZERO drawPath/addRoundRect overhead on Android 6.0+!).
+ * - Recycled Bitmap pool & reusable IntArray scratch buffers (zero GC churn during continuous panning).
+ * - Strict byte budget down to 3.5 MB in Ultra Perf mode (RGB_565 16×16 DS texels = ~128 KB/chunk).
+ * - Live chunk build latency & reuse telemetry reported to AtlasRenderStats.
  */
 object ChunkedAtlasRenderer {
-    private const val DEFAULT_MAX_BYTES = 12 * 1024 * 1024
+    private const val DEFAULT_MAX_BYTES = 10 * 1024 * 1024
+    private const val MIN_BUDGET_BYTES = 2 * 1024 * 1024
+    private const val MAX_BUDGET_BYTES = 32 * 1024 * 1024
+    private const val MAX_POOL_BITMAPS = 10
 
-    private data class CachedChunk(val bitmap: ImageBitmap, val byteSize: Int)
+    private data class CachedChunk(val bitmap: ImageBitmap, val raw: Bitmap, val byteSize: Int)
 
     private var currentMaxBytes: Int = DEFAULT_MAX_BYTES
+    private val bitmapPoolLock = Any()
+    private val bitmapPool = ArrayDeque<Bitmap>(MAX_POOL_BITMAPS)
+    private val pixelBufPool = ArrayDeque<IntArray>(4)
+
     private val chunkCache = object : LruCache<String, CachedChunk>(DEFAULT_MAX_BYTES) {
         override fun sizeOf(key: String, value: CachedChunk): Int = value.byteSize
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: CachedChunk, newValue: CachedChunk?) {
+            if (evicted && newValue == null && !oldValue.raw.isRecycled && oldValue.raw.isMutable) {
+                synchronized(bitmapPoolLock) {
+                    if (bitmapPool.size < MAX_POOL_BITMAPS) {
+                        bitmapPool.addLast(oldValue.raw)
+                    }
+                }
+            }
+        }
     }
     private val landDistCache = object : LruCache<String, IntArray>(6) {}
 
+    private fun acquireBitmap(w: Int, h: Int, cfg: Bitmap.Config): Pair<Bitmap, Boolean> {
+        synchronized(bitmapPoolLock) {
+            val iter = bitmapPool.iterator()
+            while (iter.hasNext()) {
+                val cand = iter.next()
+                if (!cand.isRecycled && cand.isMutable && cand.width == w && cand.height == h && cand.config == cfg) {
+                    iter.remove()
+                    return cand to true
+                }
+            }
+        }
+        return Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), cfg) to false
+    }
+
+    private fun acquirePixelBuf(minSize: Int): IntArray {
+        synchronized(bitmapPoolLock) {
+            val iter = pixelBufPool.iterator()
+            while (iter.hasNext()) {
+                val buf = iter.next()
+                if (buf.size >= minSize) {
+                    iter.remove()
+                    return buf
+                }
+            }
+        }
+        return IntArray(minSize)
+    }
+
+    private fun releasePixelBuf(buf: IntArray) {
+        synchronized(bitmapPoolLock) {
+            if (pixelBufPool.size < 4) {
+                pixelBufPool.addLast(buf)
+            }
+        }
+    }
+
     fun applyBudget(maxBytes: Int) {
-        val target = maxBytes.coerceIn(4 * 1024 * 1024, 32 * 1024 * 1024)
+        val target = maxBytes.coerceIn(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
         if (target != currentMaxBytes) {
             currentMaxBytes = target
             chunkCache.resize(target)
@@ -51,13 +110,21 @@ object ChunkedAtlasRenderer {
     fun cacheUsageBytes(): Long = chunkCache.size().toLong()
 
     fun trimMemory() {
-        chunkCache.trimToSize((currentMaxBytes / 3).coerceAtLeast(2 * 1024 * 1024))
+        chunkCache.trimToSize((currentMaxBytes / 3).coerceAtLeast(1 * 1024 * 1024))
         landDistCache.evictAll()
+        synchronized(bitmapPoolLock) {
+            bitmapPool.clear()
+            pixelBufPool.clear()
+        }
     }
 
     fun clearAll() {
         chunkCache.evictAll()
         landDistCache.evictAll()
+        synchronized(bitmapPoolLock) {
+            bitmapPool.clear()
+            pixelBufPool.clear()
+        }
     }
 
     fun keyFor(
@@ -67,9 +134,19 @@ object ChunkedAtlasRenderer {
         lod: MapLod,
         pinCount: Int,
         darkTheme: Boolean,
-        rgb565: Boolean
-    ): String =
-        "chk_v2_${layer.code}_${lod.name}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
+        rgb565: Boolean,
+        artStyle: AtlasArtStyle = AtlasArtStyle.PIXEL_DS,
+        season: WorldSeason = WorldSeason.SPRING,
+        timeOfDay: TimeOfDay = TimeOfDay.DAY,
+        foamFrame: Int = 0
+    ): String {
+        val styleTag = if (artStyle == AtlasArtStyle.PIXEL_DS) {
+            "${artStyle.code}_${season.ordinal}_${timeOfDay.ordinal}_${foamFrame and 1}"
+        } else {
+            "${artStyle.code}_${lod.name}"
+        }
+        return "chk_v3_${styleTag}_${layer.code}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
+    }
 
     fun getIfCached(key: String): ImageBitmap? = chunkCache.get(key)?.bitmap
 
@@ -81,33 +158,110 @@ object ChunkedAtlasRenderer {
         coord: ChunkCoord,
         lod: MapLod,
         darkTheme: Boolean,
-        profile: ResolvedPerfProfile
+        profile: ResolvedPerfProfile,
+        artStyle: AtlasArtStyle = AtlasArtStyle.PIXEL_DS,
+        season: WorldSeason = WorldSeason.SPRING,
+        timeOfDay: TimeOfDay = TimeOfDay.DAY,
+        foamFrame: Int = 0
     ): ImageBitmap {
         applyBudget(profile.maxChunkCacheBytes)
         val rgb565 = profile.useRgb565Chunks
-        val key = keyFor(region, layer, coord, lod, pins.size, darkTheme, rgb565)
+        val key = keyFor(region, layer, coord, lod, pins.size, darkTheme, rgb565, artStyle, season, timeOfDay, foamFrame)
         chunkCache.get(key)?.let { return it.bitmap }
 
         return withContext(Dispatchers.Default) {
             chunkCache.get(key)?.let { return@withContext it.bitmap }
-            val tilePx = lod.tilePx.coerceAtMost(profile.maxTilePx)
+            val startNs = System.nanoTime()
             val bounds = ChunkGridMath.chunkBounds(coord, region.width, region.height, profile.chunkTileCount)
-            val bmpW = (bounds.tileWidth * tilePx).coerceAtLeast(1)
-            val bmpH = (bounds.tileHeight * tilePx).coerceAtLeast(1)
             val cfg = if (rgb565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-            val raw = Bitmap.createBitmap(bmpW, bmpH, cfg)
-            val canvas = Canvas(raw)
-            val sc = RegionBitmapRenderer.RenderScratch()
 
-            when (layer) {
-                AtlasMapLayer.SURFACE -> drawSurfaceChunk(canvas, region, pins, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
-                AtlasMapLayer.SKY -> if (derivedLayer != null) drawSkyChunk(canvas, derivedLayer, region.seed, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
-                AtlasMapLayer.UNDERGROUND -> if (derivedLayer != null) drawUndergroundChunk(canvas, derivedLayer, region.seed, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
+            val raw: Bitmap
+            val reused: Boolean
+            val bmpW: Int
+            val bmpH: Int
+
+            if (artStyle == AtlasArtStyle.PIXEL_DS) {
+                // Direct 16x16 DS pixel-blit path (zero drawPath, GPU nearest-neighbor scaled!)
+                bmpW = (bounds.tileWidth * DsPixelChunkRasterizer.TILE).coerceAtLeast(1)
+                bmpH = (bounds.tileHeight * DsPixelChunkRasterizer.TILE).coerceAtLeast(1)
+                val acquired = acquireBitmap(bmpW, bmpH, cfg)
+                raw = acquired.first
+                reused = acquired.second
+                val pxBuf = acquirePixelBuf(bmpW * bmpH)
+                try {
+                    when (layer) {
+                        AtlasMapLayer.SURFACE -> {
+                            val waterDist = getLandDist(region)
+                            DsPixelChunkRasterizer.rasterizeSurfaceChunk(
+                                out = pxBuf,
+                                region = region,
+                                waterDist = waterDist,
+                                pins = pins,
+                                sx = bounds.startX,
+                                sy = bounds.startY,
+                                ex = bounds.endX,
+                                ey = bounds.endY,
+                                season = season,
+                                timeOfDay = timeOfDay,
+                                darkTheme = darkTheme,
+                                foamFrame = if (profile.enableFoamFrames) foamFrame else 0,
+                                allowNightWindowGlow = profile.allowNightWindowGlow,
+                                drawProps = true,
+                                drawLandmarks = true
+                            )
+                        }
+                        AtlasMapLayer.SKY -> if (derivedLayer != null) {
+                            DsPixelChunkRasterizer.rasterizeSkyChunk(
+                                out = pxBuf,
+                                dl = derivedLayer,
+                                seed = region.seed,
+                                sx = bounds.startX,
+                                sy = bounds.startY,
+                                ex = bounds.endX,
+                                ey = bounds.endY,
+                                darkTheme = darkTheme,
+                                foamFrame = if (profile.enableFoamFrames) foamFrame else 0
+                            )
+                        }
+                        AtlasMapLayer.UNDERGROUND -> if (derivedLayer != null) {
+                            DsPixelChunkRasterizer.rasterizeUndergroundChunk(
+                                out = pxBuf,
+                                dl = derivedLayer,
+                                seed = region.seed,
+                                sx = bounds.startX,
+                                sy = bounds.startY,
+                                ex = bounds.endX,
+                                ey = bounds.endY,
+                                darkTheme = darkTheme
+                            )
+                        }
+                    }
+                    raw.setPixels(pxBuf, 0, bmpW, 0, 0, bmpW, bmpH)
+                } finally {
+                    releasePixelBuf(pxBuf)
+                }
+            } else {
+                // Classic vector Canvas path (now benefiting from bitmap pooling!)
+                val tilePx = lod.tilePx.coerceAtMost(profile.maxTilePx)
+                bmpW = (bounds.tileWidth * tilePx).coerceAtLeast(1)
+                bmpH = (bounds.tileHeight * tilePx).coerceAtLeast(1)
+                val acquired = acquireBitmap(bmpW, bmpH, cfg)
+                raw = acquired.first
+                reused = acquired.second
+                val canvas = Canvas(raw)
+                val sc = RegionBitmapRenderer.RenderScratch()
+
+                when (layer) {
+                    AtlasMapLayer.SURFACE -> drawSurfaceChunk(canvas, region, pins, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
+                    AtlasMapLayer.SKY -> if (derivedLayer != null) drawSkyChunk(canvas, derivedLayer, region.seed, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
+                    AtlasMapLayer.UNDERGROUND -> if (derivedLayer != null) drawUndergroundChunk(canvas, derivedLayer, region.seed, bounds.startX, bounds.startY, bounds.endX, bounds.endY, tilePx, lod, darkTheme, sc)
+                }
             }
 
             val img = raw.asImageBitmap()
             val bytes = bmpW * bmpH * if (rgb565) 2 else 4
-            chunkCache.put(key, CachedChunk(img, bytes))
+            chunkCache.put(key, CachedChunk(img, raw, bytes))
+            AtlasRenderStats.recordChunkBuild(System.nanoTime() - startNs, reused)
             img
         }
     }
@@ -145,6 +299,8 @@ object ChunkedAtlasRenderer {
         return d
     }
 
+    // --- Classic Vector Fallback Renderers (kept for users choosing Classic style) ---
+
     private fun drawSurfaceChunk(
         canvas: Canvas,
         region: TtrpgRegion,
@@ -172,7 +328,6 @@ object ChunkedAtlasRenderer {
         val shelfContour = if (darkTheme) Color.argb(72, 125, 211, 252) else Color.argb(95, 224, 242, 254)
         canvas.drawColor(abyssSea)
 
-        // Pass 1: 4-band Ocean bathymetry & shelf contours
         sc.strokePaint.color = shelfContour
         sc.strokePaint.strokeWidth = (1.6f * s).coerceAtLeast(0.8f)
         for (y in sy until ey) {
@@ -202,7 +357,6 @@ object ChunkedAtlasRenderer {
             }
         }
 
-        // Pass 2: Shoreline foam & coastal drop shadow
         val shoreRadius = t * 0.44f
         val coastShadow = Color.argb(if (darkTheme) 108 else 82, 4, 22, 44)
         for (y in sy until ey) {
@@ -230,7 +384,6 @@ object ChunkedAtlasRenderer {
             }
         }
 
-        // Pass 3: Land hillshade, soft neighbor-biome transitions, directional cliffs & biome props
         val landRadius = t * 0.36f
         val cliffShadowColor = Color.argb(if (darkTheme) 115 else 78, 15, 18, 28)
         val cliffRimColor = Color.argb(if (darkTheme) 45 else 72, 255, 250, 235)
@@ -268,43 +421,25 @@ object ChunkedAtlasRenderer {
                     canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
                 }
 
-                // Soft feathered edge blending between adjacent differing land biomes
                 if (lod != MapLod.LOW) {
                     fun blendEdge(nb: TtrpgBiome, x0: Float, y0: Float, x1: Float, y1: Float) {
                         val nc = if (darkTheme) nb.darkColorArgb.toInt() else nb.dayColorArgb.toInt()
                         sc.detailPaint.color = Color.argb(88, Color.red(nc), Color.green(nc), Color.blue(nc))
                         canvas.drawRect(x0, y0, x1, y1, sc.detailPaint)
                     }
-                    if (nL && nB != biome && nB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
-                        blendEdge(nB, left, top, left + t, top + featherStrip)
-                    }
-                    if (sL && sB != biome && sB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
-                        blendEdge(sB, left, top + t - featherStrip, left + t, top + t)
-                    }
-                    if (wL && wB != biome && wB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
-                        blendEdge(wB, left, top, left + featherStrip, top + t)
-                    }
-                    if (eL && eB != biome && eB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
-                        blendEdge(eB, left + t - featherStrip, top, left + t, top + t)
-                    }
+                    if (nL && nB != biome && nB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) blendEdge(nB, left, top, left + t, top + featherStrip)
+                    if (sL && sB != biome && sB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) blendEdge(sB, left, top + t - featherStrip, left + t, top + t)
+                    if (wL && wB != biome && wB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) blendEdge(wB, left, top, left + featherStrip, top + t)
+                    if (eL && eB != biome && eB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) blendEdge(eB, left + t - featherStrip, top, left + t, top + t)
                 }
 
-                // Sculpted cliff/ridge steps & sunlit top rims wherever elevation shifts sharply
                 val cliffThreshold = 12
                 sc.detailPaint.color = cliffShadowColor
-                if (sL && elev - southElev >= cliffThreshold) {
-                    canvas.drawRect(left, top + t - 4.2f * s, left + t, top + t + 0.5f, sc.detailPaint)
-                }
-                if (eL && elev - eastElev >= cliffThreshold) {
-                    canvas.drawRect(left + t - 3.6f * s, top, left + t + 0.5f, top + t, sc.detailPaint)
-                }
+                if (sL && elev - southElev >= cliffThreshold) canvas.drawRect(left, top + t - 4.2f * s, left + t, top + t + 0.5f, sc.detailPaint)
+                if (eL && elev - eastElev >= cliffThreshold) canvas.drawRect(left + t - 3.6f * s, top, left + t + 0.5f, top + t, sc.detailPaint)
                 sc.detailPaint.color = cliffRimColor
-                if (nL && elev - northElev >= cliffThreshold) {
-                    canvas.drawRect(left, top, left + t, top + 2.2f * s, sc.detailPaint)
-                }
-                if (wL && elev - westElev >= cliffThreshold) {
-                    canvas.drawRect(left, top, left + 2.2f * s, top + t, sc.detailPaint)
-                }
+                if (nL && elev - northElev >= cliffThreshold) canvas.drawRect(left, top, left + t, top + 2.2f * s, sc.detailPaint)
+                if (wL && elev - westElev >= cliffThreshold) canvas.drawRect(left, top, left + 2.2f * s, top + t, sc.detailPaint)
 
                 if (lod.drawProps) {
                     RegionBitmapRenderer.drawTileProp(canvas, biome, left, top, t, s, x, y, region.seed, darkTheme, sc)
@@ -312,7 +447,6 @@ object ChunkedAtlasRenderer {
             }
         }
 
-        // Pass 4: Rivers
         sc.riverPaint.color = if (darkTheme) Color.rgb(56, 158, 224) else Color.rgb(44, 162, 226)
         sc.riverHighlight.color = if (darkTheme) Color.argb(95, 186, 230, 253) else Color.argb(160, 224, 242, 254)
         for (y in sy until ey) {
@@ -324,26 +458,13 @@ object ChunkedAtlasRenderer {
                 val rw = (3.4f + r * 2.1f) * s
                 sc.riverPaint.strokeWidth = rw
                 sc.riverHighlight.strokeWidth = (rw * 0.34f).coerceAtLeast(0.8f)
-                if (x + 1 < w && (region.riverAt(x + 1, y) > 0 || region.biomeAt(x + 1, y).isWater)) {
-                    canvas.drawLine(cx, cy, cx + t, cy, sc.riverPaint)
-                    canvas.drawLine(cx, cy, cx + t, cy, sc.riverHighlight)
-                }
-                if (x > 0 && (region.riverAt(x - 1, y) > 0 || region.biomeAt(x - 1, y).isWater)) {
-                    canvas.drawLine(cx, cy, cx - t, cy, sc.riverPaint)
-                    canvas.drawLine(cx, cy, cx - t, cy, sc.riverHighlight)
-                }
-                if (y + 1 < h && (region.riverAt(x, y + 1) > 0 || region.biomeAt(x, y + 1).isWater)) {
-                    canvas.drawLine(cx, cy, cx, cy + t, sc.riverPaint)
-                    canvas.drawLine(cx, cy, cx, cy + t, sc.riverHighlight)
-                }
-                if (y > 0 && (region.riverAt(x, y - 1) > 0 || region.biomeAt(x, y - 1).isWater)) {
-                    canvas.drawLine(cx, cy, cx, cy - t, sc.riverPaint)
-                    canvas.drawLine(cx, cy, cx, cy - t, sc.riverHighlight)
-                }
+                if (x + 1 < w && (region.riverAt(x + 1, y) > 0 || region.biomeAt(x + 1, y).isWater)) { canvas.drawLine(cx, cy, cx + t, cy, sc.riverPaint); canvas.drawLine(cx, cy, cx + t, cy, sc.riverHighlight) }
+                if (x > 0 && (region.riverAt(x - 1, y) > 0 || region.biomeAt(x - 1, y).isWater)) { canvas.drawLine(cx, cy, cx - t, cy, sc.riverPaint); canvas.drawLine(cx, cy, cx - t, cy, sc.riverHighlight) }
+                if (y + 1 < h && (region.riverAt(x, y + 1) > 0 || region.biomeAt(x, y + 1).isWater)) { canvas.drawLine(cx, cy, cx, cy + t, sc.riverPaint); canvas.drawLine(cx, cy, cx, cy + t, sc.riverHighlight) }
+                if (y > 0 && (region.riverAt(x, y - 1) > 0 || region.biomeAt(x, y - 1).isWater)) { canvas.drawLine(cx, cy, cx, cy - t, sc.riverPaint); canvas.drawLine(cx, cy, cx, cy - t, sc.riverHighlight) }
             }
         }
 
-        // Pass 5: Roads & Bridges (draws outward links so chunk seams connect perfectly)
         sc.roadBg.color = if (darkTheme) Color.argb(210, 30, 24, 18) else Color.argb(185, 120, 78, 38)
         sc.roadBg.strokeWidth = (5.8f * s).coerceAtLeast(1.8f)
         sc.roadPaint.color = if (darkTheme) Color.rgb(248, 224, 166) else Color.rgb(255, 244, 210)
@@ -351,19 +472,20 @@ object ChunkedAtlasRenderer {
         sc.roadPaint.pathEffect = if (lod == MapLod.LOW) null else DashPathEffect(floatArrayOf(7f * s, 4f * s), 0f)
         sc.bridgePaint.color = if (darkTheme) Color.rgb(212, 160, 96) else Color.rgb(190, 134, 74)
         sc.bridgePaint.strokeWidth = (5.4f * s).coerceAtLeast(1.6f)
+        val dxArr = intArrayOf(1, -1, 0, 0)
+        val dyArr = intArrayOf(0, 0, 1, -1)
         for (y in sy until ey) {
             for (x in sx until ex) {
                 val r = region.roadAt(x, y)
                 if (r <= 0) continue
                 val cx = (x - sx) * t + t / 2f
                 val cy = (y - sy) * t + t / 2f
-                val dirs = arrayOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
-                for ((dx, dy) in dirs) {
-                    val nx = x + dx
-                    val ny = y + dy
+                for (di in 0..3) {
+                    val nx = x + dxArr[di]
+                    val ny = y + dyArr[di]
                     if (nx in 0 until w && ny in 0 until h && region.roadAt(nx, ny) > 0) {
-                        val exP = cx + dx * t
-                        val eyP = cy + dy * t
+                        val exP = cx + dxArr[di] * t
+                        val eyP = cy + dyArr[di] * t
                         canvas.drawLine(cx, cy, exP, eyP, if (r == 2 || region.roadAt(nx, ny) == 2) sc.bridgePaint else sc.roadBg)
                         canvas.drawLine(cx, cy, exP, eyP, sc.roadPaint)
                     }
@@ -371,31 +493,16 @@ object ChunkedAtlasRenderer {
             }
         }
 
-        // Pass 6: Illustrated tabletop miniature architecture (HIGH LOD)
         if (lod.drawBuildings) {
             pins.forEach { pin ->
                 if (pin.tileX in sx until ex && pin.tileY in sy until ey) {
-                    RegionBitmapRenderer.drawIllustratedLandmark(
-                        canvas, pin, (pin.tileX - sx) * t, (pin.tileY - sy) * t, t, s, darkTheme, sc
-                    )
+                    RegionBitmapRenderer.drawIllustratedLandmark(canvas, pin, (pin.tileX - sx) * t, (pin.tileY - sy) * t, t, s, darkTheme, sc)
                 }
             }
         }
     }
 
-    private fun drawSkyChunk(
-        canvas: Canvas,
-        dl: DerivedLayerMap,
-        seed: Long,
-        sx: Int,
-        sy: Int,
-        ex: Int,
-        ey: Int,
-        tilePx: Int,
-        lod: MapLod,
-        darkTheme: Boolean,
-        sc: RegionBitmapRenderer.RenderScratch
-    ) {
+    private fun drawSkyChunk(canvas: Canvas, dl: DerivedLayerMap, seed: Long, sx: Int, sy: Int, ex: Int, ey: Int, tilePx: Int, lod: MapLod, darkTheme: Boolean, sc: RegionBitmapRenderer.RenderScratch) {
         val t = tilePx.toFloat()
         val s = t / 28f
         canvas.drawColor(if (darkTheme) LayerTileKind.SKY_OPEN.darkColorArgb.toInt() else LayerTileKind.SKY_OPEN.dayColorArgb.toInt())
@@ -406,14 +513,9 @@ object ChunkedAtlasRenderer {
                 val left = (x - sx) * t
                 val top = (y - sy) * t
                 val n = RegionBitmapRenderer.hash(x, y, seed xor 0x51A7L)
-                sc.tilePaint.color = RegionBitmapRenderer.scaleBrightness(
-                    if (darkTheme) tk.darkColorArgb.toInt() else tk.dayColorArgb.toInt(),
-                    0.94f + n * 0.12f
-                )
+                sc.tilePaint.color = RegionBitmapRenderer.scaleBrightness(if (darkTheme) tk.darkColorArgb.toInt() else tk.dayColorArgb.toInt(), 0.94f + n * 0.12f)
                 when (tk) {
-                    LayerTileKind.SKY_OPEN -> {
-                        canvas.drawRect(left, top, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
-                    }
+                    LayerTileKind.SKY_OPEN -> canvas.drawRect(left, top, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
                     LayerTileKind.CLOUD_BANK -> {
                         canvas.drawCircle(left + t * 0.5f, top + t * 0.55f, t * 0.58f, sc.tilePaint)
                         if (lod.drawProps) {
@@ -430,7 +532,6 @@ object ChunkedAtlasRenderer {
                         sc.strokePaint.pathEffect = null
                     }
                     LayerTileKind.FLOATING_ISLAND -> {
-                        // Underside rock shadow
                         sc.detailPaint.color = if (darkTheme) Color.rgb(30, 41, 59) else Color.rgb(120, 113, 108)
                         rect.set(left + 1f * s, top + 5f * s, left + t - 1f * s, top + t + 2f * s)
                         canvas.drawRoundRect(rect, 5f * s, 5f * s, sc.detailPaint)
@@ -459,19 +560,7 @@ object ChunkedAtlasRenderer {
         }
     }
 
-    private fun drawUndergroundChunk(
-        canvas: Canvas,
-        dl: DerivedLayerMap,
-        seed: Long,
-        sx: Int,
-        sy: Int,
-        ex: Int,
-        ey: Int,
-        tilePx: Int,
-        lod: MapLod,
-        darkTheme: Boolean,
-        sc: RegionBitmapRenderer.RenderScratch
-    ) {
+    private fun drawUndergroundChunk(canvas: Canvas, dl: DerivedLayerMap, seed: Long, sx: Int, sy: Int, ex: Int, ey: Int, tilePx: Int, lod: MapLod, darkTheme: Boolean, sc: RegionBitmapRenderer.RenderScratch) {
         val t = tilePx.toFloat()
         val s = t / 28f
         canvas.drawColor(if (darkTheme) LayerTileKind.SOLID_ROCK.darkColorArgb.toInt() else LayerTileKind.SOLID_ROCK.dayColorArgb.toInt())
@@ -482,10 +571,7 @@ object ChunkedAtlasRenderer {
                 val left = (x - sx) * t
                 val top = (y - sy) * t
                 val n = RegionBitmapRenderer.hash(x, y, seed xor 0x3C47L)
-                sc.tilePaint.color = RegionBitmapRenderer.scaleBrightness(
-                    if (darkTheme) tk.darkColorArgb.toInt() else tk.dayColorArgb.toInt(),
-                    0.92f + n * 0.14f
-                )
+                sc.tilePaint.color = RegionBitmapRenderer.scaleBrightness(if (darkTheme) tk.darkColorArgb.toInt() else tk.dayColorArgb.toInt(), 0.92f + n * 0.14f)
                 canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
                 when (tk) {
                     LayerTileKind.TUNNEL_RAIL -> {

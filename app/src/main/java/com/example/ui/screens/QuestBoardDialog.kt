@@ -345,79 +345,115 @@ fun PerformanceProfileDialog(
     apiLevel: Int,
     onSelectMode: (PerfMode) -> Unit,
     onTrimNow: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    artStyle: com.example.domain.AtlasArtStyle = com.example.domain.AtlasArtStyle.PIXEL_DS,
+    onSelectArtStyle: (com.example.domain.AtlasArtStyle) -> Unit = {}
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = TacticalSurface, tonalElevation = 6.dp) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null, tint = TacticalEmerald)
-                        Text("Performance & Eco Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = IceWhite)
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = SlateMuted)
-                    }
-                }
-
-                PerfMode.entries.forEach { mode ->
-                    val active = selectedMode == mode
+    com.example.ui.components.FieldSheet(
+        title = "Atlas Style & Performance",
+        subtitle = "${artStyle.label} · ${resolved.effectiveTierName}",
+        accent = TacticalEmerald,
+        onDismiss = onDismiss
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Map Artwork Style", style = MaterialTheme.typography.labelMedium, color = SlateMuted, fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.example.domain.AtlasArtStyle.entries.forEach { style ->
+                    val active = artStyle == style
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (active) TacticalEmerald.copy(alpha = 0.14f) else TacticalPanel,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (active) ScannerCyan.copy(alpha = 0.16f) else TacticalPanel,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, if (active) TacticalEmerald else TacticalBorder, RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectMode(mode) }
+                            .weight(1f)
+                            .border(1.dp, if (active) ScannerCyan else TacticalBorder, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectArtStyle(style) }
+                            .testTag("atlas_style_${style.code}")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(mode.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (active) TacticalEmerald else IceWhite)
-                            val desc = when (mode) {
-                                PerfMode.AUTO -> "Adapts automatically for API $apiLevel, RAM & Battery Saver."
-                                PerfMode.FULL -> "ARGB_8888 chunks, 60fps pulses, full weather particles & prefetch."
-                                PerfMode.ECO -> "RGB_565 chunks (50% less RAM), 4 MB cap & gentle animation cadence."
-                            }
-                            Text(desc, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(style.shortLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (active) ScannerCyan else IceWhite)
+                            Text(
+                                if (style == com.example.domain.AtlasArtStyle.PIXEL_DS) "Crisp Gen 4/5 16×16 tiles" else "Smooth vector shapes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
+            }
 
-                Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            "Active Tier: ${resolved.effectiveTierName} · ${if (resolved.useRgb565Chunks) "RGB_565" else "ARGB_8888"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = ScannerCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Chunk Cache: ${PerformanceGovernor.formatMb(cacheBytes)} / ${PerformanceGovernor.formatMb(resolved.maxChunkCacheBytes.toLong())} · Particles ≤ ${resolved.weatherParticleCap}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = SlateLight
-                        )
-                        Text(
-                            "Android API $apiLevel · Anim Step ${resolved.animationIntervalMs}ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = SlateMuted
-                        )
+            Text("Performance Tier", style = MaterialTheme.typography.labelMedium, color = SlateMuted, fontWeight = FontWeight.Bold)
+            PerfMode.entries.forEach { mode ->
+                val active = selectedMode == mode
+                val tint = if (mode == PerfMode.ULTRA) TacticalAmber else TacticalEmerald
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (active) tint.copy(alpha = 0.15f) else TacticalPanel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, if (active) tint else TacticalBorder, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectMode(mode) }
+                        .testTag("atlas_perf_${mode.name.lowercase()}")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                        Text(mode.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (active) tint else IceWhite)
+                        val desc = when (mode) {
+                            PerfMode.AUTO -> "Adapts automatically for API $apiLevel, RAM & Battery Saver."
+                            PerfMode.FULL -> "ARGB_8888, 60fps pulses, animated foam, clouds & particles."
+                            PerfMode.ECO -> "RGB_565 (50% less RAM), 6 MB cap & ~7fps stepped cadence."
+                            PerfMode.ULTRA -> "Zero idle loop (0% CPU), 3.5 MB cap, RGB_565 & crisp 16px grid."
+                        }
+                        Text(desc, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                     }
                 }
+            }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onTrimNow, modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text("Trim Cache")
-                    }
-                    Button(onClick = onDismiss, modifier = Modifier.weight(1f).height(48.dp)) {
-                        Text("Done")
-                    }
+            com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "TIER: ${resolved.effectiveTierName} · ${resolved.displayRefreshHz}Hz · ${if (resolved.useRgb565Chunks) "RGB_565" else "ARGB_8888"} · ${if (artStyle == com.example.domain.AtlasArtStyle.PIXEL_DS) "NEAREST" else "LINEAR"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                        color = ScannerCyan,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "CACHE: ${PerformanceGovernor.formatMb(cacheBytes)} / ${PerformanceGovernor.formatMb(resolved.maxChunkCacheBytes.toLong())} · POOL: ${com.example.domain.AtlasRenderStats.poolReuses} · TRIMS: ${com.example.domain.AtlasRenderStats.trimEventCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                        color = SlateLight
+                    )
+                    Text(
+                        "GLOBE: ${com.example.domain.AtlasRenderStats.globeResolutionPx.takeIf { it > 0 } ?: resolved.globeResolutionPx}px / ${String.format("%.2f", com.example.domain.AtlasRenderStats.globeFrameMs)} ms · PREWARM: ${if (com.example.domain.AtlasRenderStats.prewarmComplete) "OK" else "..."}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                        color = SlateLight
+                    )
+                    Text(
+                        "LAST CHUNK: ${String.format("%.2f", com.example.domain.AtlasRenderStats.lastChunkBuildMs)} ms · IDLE: ${if (com.example.domain.AtlasRenderStats.isIdleLoopSleeping) "SLEEP 0%" else "${resolved.animationIntervalMs}ms"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                        color = SlateMuted
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onTrimNow,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Trim Cache")
+                }
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Done")
                 }
             }
         }

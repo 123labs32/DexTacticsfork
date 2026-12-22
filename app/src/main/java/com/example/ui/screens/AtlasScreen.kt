@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Delete
@@ -89,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -96,6 +98,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -108,7 +111,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.AtlasArtStyle
 import com.example.domain.AtlasMapLayer
+import com.example.domain.AtlasOverviewMode
+import com.example.domain.AtlasRenderStats
 import com.example.domain.ChunkCoord
 import com.example.domain.ChunkGridMath
 import com.example.domain.DerivedLayerMap
@@ -223,7 +229,10 @@ fun AtlasScreen(
     var gmView by remember { mutableStateOf(true) }
     var exportPendingJson by remember { mutableStateOf<String?>(null) }
     var worldClock by remember { mutableStateOf(WorldClockState()) }
-    var perfMode by remember { mutableStateOf(PerfMode.AUTO) }
+    var perfMode by remember { mutableStateOf(DevicePerfDetector.loadPerfMode(context)) }
+    var artStyle by remember { mutableStateOf(DevicePerfDetector.loadArtStyle(context)) }
+    var overviewMode by remember { mutableStateOf(DevicePerfDetector.loadOverviewMode(context)) }
+    var planetMigrationRev by remember { mutableIntStateOf(0) }
     val perfProfile = remember(perfMode) { DevicePerfDetector.resolveForDevice(context, perfMode) }
     val apiLevel = remember { android.os.Build.VERSION.SDK_INT }
 
@@ -280,10 +289,18 @@ fun AtlasScreen(
                     darkTheme = darkTheme,
                     shinyMode = shinyMode,
                     perfMode = perfMode,
+                    artStyle = artStyle,
                     perfProfile = perfProfile,
                     apiLevel = apiLevel,
                     allPokemon = allPokemon,
-                    onUpdatePerfMode = { perfMode = it },
+                    onUpdatePerfMode = {
+                        perfMode = it
+                        DevicePerfDetector.savePerfMode(context, it)
+                    },
+                    onUpdateArtStyle = {
+                        artStyle = it
+                        DevicePerfDetector.saveArtStyle(context, it)
+                    },
                     onUpdateClock = { worldClock = it },
                     onToggleGmView = { gmView = !gmView },
                     onBackToAtlas = { onSelectRegion(null) },
@@ -315,11 +332,26 @@ fun AtlasScreen(
                 )
             }
             activeWorld != null -> {
+                val isPlanetMigrated = remember(activeWorld.id, planetMigrationRev) {
+                    DevicePerfDetector.isWorldPlanetMigrated(context, activeWorld.id)
+                }
                 WorldAtlasOverview(
                     world = activeWorld,
                     clock = worldClock,
                     gmView = gmView,
                     darkTheme = darkTheme,
+                    perfProfile = perfProfile,
+                    overviewMode = overviewMode,
+                    isMigratedLegacy = isPlanetMigrated,
+                    onUpdateOverviewMode = { next ->
+                        overviewMode = next
+                        DevicePerfDetector.saveOverviewMode(context, next)
+                    },
+                    onMigrateToPlanet = {
+                        DevicePerfDetector.markWorldPlanetMigrated(context, activeWorld.id)
+                        planetMigrationRev++
+                        onShowMessage("World synced to planetary latitude belts!")
+                    },
                     onUpdateClock = { worldClock = it },
                     onSyncWeatherToArena = { w ->
                         onSyncWeatherToArena(w)
@@ -492,6 +524,11 @@ private fun WorldAtlasOverview(
     clock: WorldClockState,
     gmView: Boolean,
     darkTheme: Boolean,
+    perfProfile: ResolvedPerfProfile,
+    overviewMode: AtlasOverviewMode,
+    isMigratedLegacy: Boolean,
+    onUpdateOverviewMode: (AtlasOverviewMode) -> Unit,
+    onMigrateToPlanet: () -> Unit,
     onUpdateClock: (WorldClockState) -> Unit,
     onSyncWeatherToArena: (RegionWeather) -> Unit,
     onToggleGmView: () -> Unit,
@@ -501,10 +538,12 @@ private fun WorldAtlasOverview(
 ) {
     var showClockDialog by remember { mutableStateOf(false) }
     var previews by remember(world.id, darkTheme) { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
-    LaunchedEffect(world.id, darkTheme) {
-        previews = buildMap {
-            world.regions.forEach { r ->
-                put(r.id, RegionBitmapRenderer.renderPreviewCached(r, darkTheme))
+    LaunchedEffect(world.id, darkTheme, overviewMode) {
+        if (overviewMode == AtlasOverviewMode.FLAT) {
+            previews = buildMap {
+                world.regions.forEach { r ->
+                    put(r.id, RegionBitmapRenderer.renderPreviewCached(r, darkTheme))
+                }
             }
         }
     }
@@ -523,7 +562,17 @@ private fun WorldAtlasOverview(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(world.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${world.regions.size} regions · ${clock.formattedClock}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                Text("${world.regions.size} regions · ${clock.formattedClock} · ${overviewMode.shortLabel}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+            }
+            IconButton(
+                onClick = { onUpdateOverviewMode(overviewMode.next()) },
+                modifier = Modifier.testTag("atlas_overview_mode_toggle")
+            ) {
+                Icon(
+                    if (overviewMode == AtlasOverviewMode.GLOBE) Icons.Rounded.Map else Icons.Rounded.Public,
+                    contentDescription = if (overviewMode == AtlasOverviewMode.GLOBE) "Switch to Flat Chart" else "Switch to 3D Globe",
+                    tint = ScannerCyan
+                )
             }
             IconButton(onClick = onToggleGmView) {
                 Icon(if (gmView) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Toggle GM view", tint = if (gmView) TacticalAmber else SlateMuted)
@@ -533,116 +582,154 @@ private fun WorldAtlasOverview(
             }
         }
 
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .border(1.5.dp, TacticalBorder, RoundedCornerShape(22.dp))
-                .background(
-                    Brush.verticalGradient(
-                        if (darkTheme) listOf(Color(0xFF091B30), Color(0xFF103156), Color(0xFF0A203A))
-                        else listOf(Color(0xFF165A92), Color(0xFF2282B8), Color(0xFF155184))
-                    )
-                )
-        ) {
-            val wPx = constraints.maxWidth.toFloat()
-            val hPx = constraints.maxHeight.toFloat()
-
-            // Isolated animated ocean links & sailing ferries canvas (no parent recomposition!)
-            OverviewLinksOverlay(world = world, clock = clock)
-
-            // Real transparent miniature island previews with weather chip
-            val nodeCardBg = if (darkTheme) Color(0xEE111827) else Color(0xF6FFFFFF)
-            world.regions.forEach { region ->
-                val pinCount = world.pins.count { it.regionId == region.id && (gmView || it.discovered) }
-                val secretCount = world.pins.count { it.regionId == region.id && it.category.secretByDefault }
-                val regionWeather = WorldSimulationEngine.weatherForRegion(region, clock.hour, clock.dayCount, clock.lockedWeather)
-                val cx = (region.atlasX * wPx).roundToInt()
-                val cy = (region.atlasY * hPx).roundToInt()
-                val previewBmp = previews[region.id]
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                (cx - 145).coerceIn(10, (wPx - 295).toInt().coerceAtLeast(10)),
-                                (cy - 120).coerceIn(10, (hPx - 220).toInt().coerceAtLeast(10))
-                            )
-                        }
-                        .width(156.dp)
-                        .clickable { onOpenRegion(region.id) }
-                        .testTag("atlas_region_node_${region.orderIndex}")
-                ) {
-                    if (previewBmp != null) {
-                        Image(
-                            bitmap = previewBmp,
-                            contentDescription = "${region.name} island preview",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().height(78.dp)
+        if (overviewMode == AtlasOverviewMode.GLOBE) {
+            PlanetGlobeOverview(
+                world = world,
+                clock = clock,
+                darkTheme = darkTheme,
+                perfProfile = perfProfile,
+                isMigratedLegacy = isMigratedLegacy,
+                onMigrateToPlanet = onMigrateToPlanet,
+                onOpenRegion = onOpenRegion,
+                onSwitchToFlat = { onUpdateOverviewMode(AtlasOverviewMode.FLAT) },
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(12.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.5.dp, TacticalBorder, RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            if (darkTheme) listOf(Color(0xFF091B30), Color(0xFF103156), Color(0xFF0A203A))
+                            else listOf(Color(0xFF165A92), Color(0xFF2282B8), Color(0xFF155184))
                         )
-                    } else {
-                        Spacer(Modifier.height(72.dp))
-                    }
-                    Surface(
-                        color = nodeCardBg,
-                        shadowElevation = 6.dp,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, TacticalBorder, RoundedCornerShape(14.dp))
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(region.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TacticalEmerald.copy(alpha = 0.16f)).padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text("${region.exploredPercent()}%", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = TacticalEmerald, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "Lv ${region.minLevel}–${region.maxLevel}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ScannerCyan,
-                                    fontWeight = FontWeight.SemiBold
+                    )
+            ) {
+                val wPx = constraints.maxWidth.toFloat()
+                val hPx = constraints.maxHeight.toFloat()
+
+                // Isolated animated ocean links & sailing ferries canvas (no parent recomposition!)
+                OverviewLinksOverlay(world = world, clock = clock, enableLiveLoop = perfProfile.enableLiveLoop)
+
+                // Real transparent miniature island previews with weather chip
+                val nodeCardBg = if (darkTheme) Color(0xEE111827) else Color(0xF6FFFFFF)
+                world.regions.forEach { region ->
+                    val pinCount = world.pins.count { it.regionId == region.id && (gmView || it.discovered) }
+                    val secretCount = world.pins.count { it.regionId == region.id && it.category.secretByDefault }
+                    val regionWeather = WorldSimulationEngine.weatherForRegion(region, clock.hour, clock.dayCount, clock.lockedWeather)
+                    val cx = (region.atlasX * wPx).roundToInt()
+                    val cy = (region.atlasY * hPx).roundToInt()
+                    val previewBmp = previews[region.id]
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (cx - 145).coerceIn(10, (wPx - 295).toInt().coerceAtLeast(10)),
+                                    (cy - 120).coerceIn(10, (hPx - 220).toInt().coerceAtLeast(10))
                                 )
-                                Text(regionWeather.shortCode, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = TacticalAmber, fontWeight = FontWeight.Bold)
                             }
-                            Text(
-                                "$pinCount POIs · ${region.routeLabels.size} Rts${if (gmView && secretCount > 0) " · $secretCount ★" else ""}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted,
-                                fontSize = 10.sp
+                            .width(156.dp)
+                            .clickable { onOpenRegion(region.id) }
+                            .testTag("atlas_region_node_${region.orderIndex}")
+                    ) {
+                        if (previewBmp != null) {
+                            Image(
+                                bitmap = previewBmp,
+                                contentDescription = "${region.name} island preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().height(78.dp)
                             )
+                        } else {
+                            Spacer(Modifier.height(72.dp))
+                        }
+                        Surface(
+                            color = nodeCardBg,
+                            shadowElevation = 6.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, TacticalBorder, RoundedCornerShape(14.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(region.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Box(
+                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TacticalEmerald.copy(alpha = 0.16f)).padding(horizontal = 5.dp, vertical = 1.dp)
+                                    ) {
+                                        Text("${region.exploredPercent()}%", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = TacticalEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Lv ${region.minLevel}–${region.maxLevel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ScannerCyan,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(regionWeather.shortCode, style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = TacticalAmber, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    "$pinCount POIs · ${region.routeLabels.size} Rts${if (gmView && secretCount > 0) " · $secretCount ★" else ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
                         }
                     }
                 }
+
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = TacticalSurface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .border(1.dp, ScannerCyan.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onUpdateOverviewMode(AtlasOverviewMode.GLOBE) }
+                            .testTag("atlas_flat_to_globe_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.Public, contentDescription = "3D Globe view", tint = ScannerCyan, modifier = Modifier.size(16.dp))
+                            Text("Globe", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = ScannerCyan)
+                        }
+                    }
+                    WorldClockWeatherPill(
+                        clock = clock,
+                        weather = firstWeather,
+                        onClick = { showClockDialog = true }
+                    )
+                }
+
+                // Ambient time-of-day wash
+                if (clock.timeOfDay.tintAlpha > 0f) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .background(Color(clock.timeOfDay.tintArgb).copy(alpha = clock.timeOfDay.tintAlpha * 0.55f))
+                    )
+                }
             }
 
-            WorldClockWeatherPill(
-                clock = clock,
-                weather = firstWeather,
-                onClick = { showClockDialog = true },
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-            )
-
-            // Ambient time-of-day wash
-            if (clock.timeOfDay.tintAlpha > 0f) {
-                Box(
-                    modifier = Modifier.fillMaxSize()
-                        .background(Color(clock.timeOfDay.tintArgb).copy(alpha = clock.timeOfDay.tintAlpha * 0.55f))
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().background(TacticalSurface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            world.regions.forEach { region ->
-                OutlinedButton(onClick = { onOpenRegion(region.id) }, modifier = Modifier.height(48.dp)) {
-                    Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${region.name} (${region.exploredPercent()}%)", maxLines = 1)
+            Row(
+                modifier = Modifier.fillMaxWidth().background(TacticalSurface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                world.regions.forEach { region ->
+                    OutlinedButton(onClick = { onOpenRegion(region.id) }, modifier = Modifier.height(48.dp)) {
+                        Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("${region.name} (${region.exploredPercent()}%)", maxLines = 1)
+                    }
                 }
             }
         }
@@ -659,25 +746,44 @@ private fun WorldAtlasOverview(
     }
 }
 
-/** Isolated animation-only leaf composable so overview island nodes never recompose per frame. */
+/** Isolated GPU-layered animation leaf composable with zero per-frame allocations. */
 @Composable
-private fun OverviewLinksOverlay(world: TtrpgWorld, clock: WorldClockState) {
-    val pulse = rememberInfiniteTransition(label = "atlas_ovr_anim")
-    val animPhase by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
-        label = "ferry_phase"
-    )
-    val dashPhase by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 48f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
-        label = "dash_phase"
-    )
+private fun OverviewLinksOverlay(
+    world: TtrpgWorld,
+    clock: WorldClockState,
+    enableLiveLoop: Boolean = true
+) {
+    val animPhase: Float
+    val dashSlot: Int
+    if (enableLiveLoop) {
+        val pulse = rememberInfiniteTransition(label = "atlas_ovr_anim")
+        val p by pulse.animateFloat(
+            initialValue = 0f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
+            label = "ferry_phase"
+        )
+        val d by pulse.animateFloat(
+            initialValue = 0f,
+            targetValue = 8f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
+            label = "dash_slot"
+        )
+        animPhase = p
+        dashSlot = d.toInt() and 7
+    } else {
+        animPhase = 0.25f
+        dashSlot = 0
+    }
     val regionById = remember(world.regions) { world.regions.associateBy { it.id } }
+    // Pre-baked 8-slot PathEffect ring buffer (zero native PathEffect allocations per frame!)
+    val dashRing = remember {
+        Array(8) { i -> PathEffect.dashPathEffect(floatArrayOf(14f, 10f), -(i * 3f)) }
+    }
+    // Single reusable ferry hull Path (zero Path allocations per ferry per frame!)
+    val scratchHull = remember { Path() }
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(modifier = Modifier.fillMaxSize().graphicsLayer()) {
         val gridColor = Color.White.copy(alpha = 0.08f)
         for (i in 1..5) {
             val x = size.width * (i / 6f)
@@ -691,7 +797,7 @@ private fun OverviewLinksOverlay(world: TtrpgWorld, clock: WorldClockState) {
         drawLine(Color.White.copy(alpha = 0.45f), Offset(cr.x, cr.y - 26f), Offset(cr.x, cr.y + 26f), 2.2f)
         drawLine(Color.White.copy(alpha = 0.45f), Offset(cr.x - 26f, cr.y), Offset(cr.x + 26f, cr.y), 2.2f)
 
-        val dash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), -dashPhase)
+        val dash = dashRing[dashSlot]
         world.links.forEach { link ->
             val a = regionById[link.fromRegionId] ?: return@forEach
             val b = regionById[link.toRegionId] ?: return@forEach
@@ -704,21 +810,20 @@ private fun OverviewLinksOverlay(world: TtrpgWorld, clock: WorldClockState) {
             )
         }
 
-        // Animated sailing ferry boats along overview sea lanes
+        // Animated sailing ferry boats along overview sea lanes (reusing scratchHull)
         val ferries = WorldSimulationEngine.computeOverviewFerries(world, clock.hour, animPhase)
         ferries.forEach { v ->
             val fx = v.curX * size.width
             val fy = v.curY * size.height
             rotate(degrees = v.headingDeg, pivot = Offset(fx, fy)) {
-                val hull = Path().apply {
-                    moveTo(fx + 10f, fy)
-                    lineTo(fx - 7f, fy - 5f)
-                    lineTo(fx - 9f, fy)
-                    lineTo(fx - 7f, fy + 5f)
-                    close()
-                }
-                drawPath(hull, Color.White)
-                drawPath(hull, Color(0xFF0284C7), style = Stroke(2f))
+                scratchHull.reset()
+                scratchHull.moveTo(fx + 10f, fy)
+                scratchHull.lineTo(fx - 7f, fy - 5f)
+                scratchHull.lineTo(fx - 9f, fy)
+                scratchHull.lineTo(fx - 7f, fy + 5f)
+                scratchHull.close()
+                drawPath(scratchHull, Color.White)
+                drawPath(scratchHull, Color(0xFF0284C7), style = Stroke(2f))
                 drawCircle(Color(0xFFE11D48), 2.6f, Offset(fx - 1f, fy))
             }
         }
@@ -734,10 +839,12 @@ private fun RegionMapExplorer(
     darkTheme: Boolean,
     shinyMode: Boolean,
     perfMode: PerfMode,
+    artStyle: AtlasArtStyle = AtlasArtStyle.PIXEL_DS,
     perfProfile: ResolvedPerfProfile,
     apiLevel: Int,
     allPokemon: List<PokemonSummary>,
     onUpdatePerfMode: (PerfMode) -> Unit,
+    onUpdateArtStyle: (AtlasArtStyle) -> Unit = {},
     onUpdateClock: (WorldClockState) -> Unit,
     onToggleGmView: () -> Unit,
     onBackToAtlas: () -> Unit,
@@ -807,12 +914,31 @@ private fun RegionMapExplorer(
     var visibleChunkCoords by remember(region.id) { mutableStateOf<List<ChunkCoord>>(emptyList()) }
     val inFlightChunkKeys = remember(region.id, region.seed, activeLayer, darkTheme) { HashSet<String>() }
     val liveActorPhase = remember(region.id) { mutableFloatStateOf(0f) }
+    var activeSeason by remember(region.id) { mutableStateOf(com.example.domain.WorldSeason.forDay(clock.dayCount)) }
 
-    LaunchedEffect(region.id, region.seed, activeLayer, activeDerivedLayer, activeLod, darkTheme, perfProfile, visibleChunkCoords, regionPins.size) {
+    val foamEnabled = artStyle == AtlasArtStyle.PIXEL_DS && perfProfile.enableFoamFrames && perfProfile.enableLiveLoop
+    var foamFrame by remember(region.id) { mutableIntStateOf(0) }
+    LaunchedEffect(foamEnabled) {
+        if (!foamEnabled) {
+            foamFrame = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(1_150L)
+            foamFrame = foamFrame xor 1
+        }
+    }
+
+    LaunchedEffect(region.id, region.seed, activeLayer, activeDerivedLayer, activeLod, darkTheme, perfProfile, visibleChunkCoords, regionPins.size, artStyle, activeSeason, clock.timeOfDay, foamFrame) {
         if (visibleChunkCoords.isEmpty()) return@LaunchedEffect
         val rgb565 = perfProfile.useRgb565Chunks
         for (cc in visibleChunkCoords) {
-            val key = ChunkedAtlasRenderer.keyFor(region, activeLayer, cc, activeLod, regionPins.size, darkTheme, rgb565)
+            val key = ChunkedAtlasRenderer.keyFor(
+                region = region, layer = activeLayer, coord = cc, lod = activeLod,
+                pinCount = regionPins.size, darkTheme = darkTheme, rgb565 = rgb565,
+                artStyle = artStyle, season = activeSeason, timeOfDay = clock.timeOfDay,
+                foamFrame = if (foamEnabled) foamFrame else 0
+            )
             if (ChunkedAtlasRenderer.getIfCached(key) != null || !inFlightChunkKeys.add(key)) continue
             val dlSnapshot = activeDerivedLayer
             val layerSnapshot = activeLayer
@@ -820,6 +946,10 @@ private fun RegionMapExplorer(
             val darkSnapshot = darkTheme
             val profileSnapshot = perfProfile
             val pinsSnapshot = regionPins
+            val styleSnapshot = artStyle
+            val seasonSnapshot = activeSeason
+            val todSnapshot = clock.timeOfDay
+            val foamSnapshot = if (foamEnabled) foamFrame else 0
             streamScope.launch {
                 try {
                     ChunkedAtlasRenderer.renderChunkCached(
@@ -830,7 +960,11 @@ private fun RegionMapExplorer(
                         coord = cc,
                         lod = lodSnapshot,
                         darkTheme = darkSnapshot,
-                        profile = profileSnapshot
+                        profile = profileSnapshot,
+                        artStyle = styleSnapshot,
+                        season = seasonSnapshot,
+                        timeOfDay = todSnapshot,
+                        foamFrame = foamSnapshot
                     )
                     chunkRevision++
                 } finally {
@@ -905,7 +1039,6 @@ private fun RegionMapExplorer(
     var fogBrushRadius by remember { mutableIntStateOf(2) }
     var showDirectory by remember { mutableStateOf(false) }
     var showClockDialog by remember { mutableStateOf(false) }
-    var activeSeason by remember(region.id) { mutableStateOf(com.example.domain.WorldSeason.forDay(clock.dayCount)) }
     var showSpeciesFinder by remember { mutableStateOf(false) }
     var finderPokemon by remember(region.id) { mutableStateOf<PokemonSummary?>(null) }
     val finderHit = remember(finderPokemon, region.id, regionPins, ecologyMap, activeRoamersForAlerts) {
@@ -1131,7 +1264,17 @@ private fun RegionMapExplorer(
                         onClick = { showOverflowMenu = false; scale = 1f; pan = Offset.Zero }
                     )
                     DropdownMenuItem(
-                        text = { Text("Performance: ${perfProfile.effectiveTierName}") },
+                        text = { Text("Style: ${artStyle.shortLabel} (tap to toggle)") },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ScannerCyan) },
+                        onClick = {
+                            val next = artStyle.next()
+                            onUpdateArtStyle(next)
+                            onShowMessage("Map style: ${next.label}")
+                            showOverflowMenu = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Perf & Style: ${perfProfile.effectiveTierName}") },
                         leadingIcon = { Icon(Icons.Rounded.Speed, contentDescription = null, tint = TacticalEmerald) },
                         onClick = { showOverflowMenu = false; showPerfDialog = true }
                     )
@@ -1407,22 +1550,42 @@ private fun RegionMapExplorer(
                         }
                     }
             ) {
+                val imgFilter = if (artStyle == AtlasArtStyle.PIXEL_DS) FilterQuality.None else FilterQuality.Low
                 // Opaque full-region base guarantees ZERO cutoff or blank boxes anywhere on screen
                 if (activeLayer == AtlasMapLayer.SURFACE) {
                     fallbackBitmap?.let { bmp ->
                         drawImage(
                             image = bmp,
                             dstOffset = IntOffset(imgLeft.roundToInt(), imgTop.roundToInt()),
-                            dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+                            dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = imgFilter
                         )
                     }
                 }
                 // Edge-snapped chunk blits from byte-budgeted LRU cache (zero 1px seams!)
                 if (chunkRevision >= 0) {
                     val rgb565 = perfProfile.useRgb565Chunks
+                    val activeFoam = if (foamEnabled) foamFrame else 0
                     for (cc in neededChunks) {
-                        val key = ChunkedAtlasRenderer.keyFor(region, activeLayer, cc, activeLod, regionPins.size, darkTheme, rgb565)
-                        val chunkImg = ChunkedAtlasRenderer.getIfCached(key) ?: continue
+                        val key = ChunkedAtlasRenderer.keyFor(
+                            region = region, layer = activeLayer, coord = cc, lod = activeLod,
+                            pinCount = regionPins.size, darkTheme = darkTheme, rgb565 = rgb565,
+                            artStyle = artStyle, season = activeSeason, timeOfDay = clock.timeOfDay,
+                            foamFrame = activeFoam
+                        )
+                        // Fallback to frame 0 during brief 2-frame foam transitions so no chunk flickers!
+                        val chunkImg = ChunkedAtlasRenderer.getIfCached(key)
+                            ?: (if (activeFoam == 1) {
+                                ChunkedAtlasRenderer.getIfCached(
+                                    ChunkedAtlasRenderer.keyFor(
+                                        region = region, layer = activeLayer, coord = cc, lod = activeLod,
+                                        pinCount = regionPins.size, darkTheme = darkTheme, rgb565 = rgb565,
+                                        artStyle = artStyle, season = activeSeason, timeOfDay = clock.timeOfDay,
+                                        foamFrame = 0
+                                    )
+                                )
+                            } else null)
+                            ?: continue
                         val b = ChunkGridMath.chunkBounds(cc, region.width, region.height, perfProfile.chunkTileCount)
                         val dstX = (imgLeft + b.startX * tileW).roundToInt()
                         val dstY = (imgTop + b.startY * tileH).roundToInt()
@@ -1431,7 +1594,8 @@ private fun RegionMapExplorer(
                         drawImage(
                             image = chunkImg,
                             dstOffset = IntOffset(dstX, dstY),
-                            dstSize = IntSize((dstRight - dstX).coerceAtLeast(1), (dstBottom - dstY).coerceAtLeast(1))
+                            dstSize = IntSize((dstRight - dstX).coerceAtLeast(1), (dstBottom - dstY).coerceAtLeast(1)),
+                            filterQuality = imgFilter
                         )
                     }
                 }
@@ -1440,7 +1604,8 @@ private fun RegionMapExplorer(
                     drawImage(
                         image = pooledFog.imageBitmap,
                         dstOffset = IntOffset(imgLeft.roundToInt(), imgTop.roundToInt()),
-                        dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1))
+                        dstSize = IntSize(drawW.roundToInt().coerceAtLeast(1), drawH.roundToInt().coerceAtLeast(1)),
+                        filterQuality = imgFilter
                     )
                 }
             }
@@ -1474,12 +1639,14 @@ private fun RegionMapExplorer(
                 allPokemon = allPokemon,
                 liveActorPhaseOut = liveActorPhase,
                 activeSeason = activeSeason,
-                finderHit = finderHit
+                finderHit = finderHit,
+                artStyle = artStyle
             )
 
-            // Floating HUD Bottom-Left: Cartographic Compass Rose + Dynamic Scale Bar
+            // Floating HUD Bottom-Left: Pixel Compass Rose + Dynamic Scale Bar
             CompassRoseAndScaleBar(
                 tileScreenPx = tileW,
+                artStyle = artStyle,
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 74.dp)
             )
 
@@ -1818,6 +1985,11 @@ private fun RegionMapExplorer(
             resolved = perfProfile,
             cacheBytes = ChunkedAtlasRenderer.cacheUsageBytes(),
             apiLevel = apiLevel,
+            artStyle = artStyle,
+            onSelectArtStyle = {
+                onUpdateArtStyle(it)
+                onShowMessage("Map style: ${it.label}")
+            },
             onSelectMode = {
                 onUpdatePerfMode(it)
                 onShowMessage("Performance mode: ${it.shortLabel}")
@@ -2120,23 +2292,31 @@ private fun RegionLiveOverlay(
     allPokemon: List<PokemonSummary>,
     liveActorPhaseOut: androidx.compose.runtime.MutableFloatState,
     activeSeason: com.example.domain.WorldSeason = com.example.domain.WorldSeason.SPRING,
-    finderHit: com.example.domain.SpeciesFinderHit? = null
+    finderHit: com.example.domain.SpeciesFinderHit? = null,
+    artStyle: AtlasArtStyle = AtlasArtStyle.PIXEL_DS
 ) {
-    // Auto-throttled animation ticker (60fps Full / ~15fps Balanced / ~7fps Eco Lite!)
+    // Demand-gated ticker: 0% idle CPU in Ultra Perf mode!
     var animClockMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(perfProfile.animationIntervalMs) {
+    val shouldTick = perfProfile.enableLiveLoop && perfProfile.animationIntervalMs > 0L
+    LaunchedEffect(shouldTick, perfProfile.animationIntervalMs) {
+        AtlasRenderStats.isIdleLoopSleeping = !shouldTick
+        if (!shouldTick) return@LaunchedEffect
         val step = perfProfile.animationIntervalMs.coerceAtLeast(16L)
         while (true) {
             delay(step)
             animClockMs += step
         }
     }
-    val beaconPhase = (animClockMs % 1800L) / 1800f
-    val actorPhase = (animClockMs % 18000L) / 9000f
+    val beaconPhase = if (shouldTick) (animClockMs % 1800L) / 1800f else 0f
+    val actorPhase = if (shouldTick) (animClockMs % 18000L) / 9000f else 0f
     liveActorPhaseOut.floatValue = actorPhase
-    val routeDash = remember(beaconPhase) {
-        PathEffect.dashPathEffect(floatArrayOf(12f, 8f), -beaconPhase * 40f)
+    // Pre-baked PathEffect ring buffer: ZERO native allocations per frame across all tiers!
+    val routeDashRing = remember {
+        Array(8) { i ->
+            PathEffect.dashPathEffect(floatArrayOf(12f, 8f), -(i * 5f))
+        }
     }
+    val routeDash = routeDashRing[(beaconPhase * 8f).toInt() and 7]
     val rulerDash = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f) }
     val roamerPathDash = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
     val scratchPath = remember { Path() }
@@ -2191,22 +2371,37 @@ private fun RegionLiveOverlay(
             }
         }
 
-        // 1. Subtle Season, Time-of-Day & Weather atmospheric wash (Surface only)
+        // 1. Subtle atmospheric wash (Pixel DS already bakes real Season & Time palettes directly into sprites!)
         if (activeLayer == AtlasMapLayer.SURFACE && perfProfile.enableAmbientFx) {
-            if (activeSeason.terrainTintArgb != 0L) {
-                drawRect(Color(activeSeason.terrainTintArgb))
-            }
-            if (clock.timeOfDay.tintAlpha > 0f) {
-                drawRect(Color(clock.timeOfDay.tintArgb).copy(alpha = clock.timeOfDay.tintAlpha))
+            if (artStyle != AtlasArtStyle.PIXEL_DS) {
+                if (activeSeason.terrainTintArgb != 0L) {
+                    drawRect(Color(activeSeason.terrainTintArgb))
+                }
+                if (clock.timeOfDay.tintAlpha > 0f) {
+                    drawRect(Color(clock.timeOfDay.tintArgb).copy(alpha = clock.timeOfDay.tintAlpha))
+                }
             }
             if (weather.tintAlpha > 0f) {
                 drawRect(Color(weather.tintArgb).copy(alpha = weather.tintAlpha))
+            }
+            // Drifting DS pixel cloud shadows gliding across the landscape
+            if (artStyle == AtlasArtStyle.PIXEL_DS && perfProfile.enableCloudShadows) {
+                val shadowCol = Color(0xFF0E1D33).copy(alpha = 0.08f)
+                val drift = (actorPhase * size.width * 1.4f)
+                for (ci in 0 until 3) {
+                    val cw = (110f + ci * 42f)
+                    val ch = (42f + ci * 14f)
+                    val cx = ((ci * 260f + drift) % (size.width + cw)) - cw
+                    val cy = 90f + ci * (size.height * 0.28f)
+                    drawRect(shadowCol, Offset(cx, cy), androidx.compose.ui.geometry.Size(cw, ch))
+                    drawRect(shadowCol, Offset(cx + 18f, cy - 12f), androidx.compose.ui.geometry.Size(cw * 0.65f, 12f))
+                }
             }
         }
 
         // 1b. Species & Zone Finder highlight beacons
         if (activeLayer == AtlasMapLayer.SURFACE && finderHit != null && !finderHit.isEmpty) {
-            val pulse = 1f + 0.18f * kotlin.math.sin(beaconPhase * 6.28f).toFloat()
+            val pulse = if (shouldTick) 1f + 0.18f * kotlin.math.sin(beaconPhase * 6.28f).toFloat() else 1f
             finderHit.matchingZones.forEach { z ->
                 val cx = imgLeft + (z.centroidX + 0.5f) * tileW
                 val cy = imgTop + (z.centroidY + 0.5f) * tileH
@@ -2220,28 +2415,43 @@ private fun RegionLiveOverlay(
             }
         }
 
-        // 2. Capped weather particles (respects Eco Lite & older phones!)
+        // 2. Capped weather particles (crisp pixel blocks in Pixel DS mode; 0 in Ultra Perf!)
         val maxP = perfProfile.weatherParticleCap
         if (activeLayer == AtlasMapLayer.SURFACE && maxP > 0) {
             if (weather == RegionWeather.RAIN || weather == RegionWeather.STORM) {
-                val dropColor = Color(0xFFBAE6FD).copy(alpha = if (weather == RegionWeather.STORM) 0.45f else 0.30f)
+                val dropColor = Color(0xFFBAE6FD).copy(alpha = if (weather == RegionWeather.STORM) 0.55f else 0.36f)
                 val count = (if (weather == RegionWeather.STORM) maxP else (maxP * 2) / 3).coerceAtLeast(1)
                 for (i in 0 until count) {
                     val fx = (((i * 73f + beaconPhase * 220f) % size.width))
                     val fy = (((i * 117f + beaconPhase * 520f) % size.height))
-                    drawLine(dropColor, Offset(fx, fy), Offset(fx - 8f, fy + 22f), strokeWidth = 1.6f)
+                    if (artStyle == AtlasArtStyle.PIXEL_DS) {
+                        // Crisp stepped pixel rain dash
+                        drawRect(dropColor, Offset(fx, fy), androidx.compose.ui.geometry.Size(3f, 8f))
+                        drawRect(dropColor, Offset(fx - 3f, fy + 8f), androidx.compose.ui.geometry.Size(3f, 8f))
+                    } else {
+                        drawLine(dropColor, Offset(fx, fy), Offset(fx - 8f, fy + 22f), strokeWidth = 1.6f)
+                    }
                 }
             } else if (weather == RegionWeather.SNOW) {
                 for (i in 0 until maxP) {
                     val fx = (((i * 91f + beaconPhase * 80f) % size.width))
                     val fy = (((i * 133f + beaconPhase * 240f) % size.height))
-                    drawCircle(Color.White.copy(alpha = 0.55f), 2.5f, Offset(fx, fy))
+                    if (artStyle == AtlasArtStyle.PIXEL_DS) {
+                        val sz = if ((i and 1) == 0) 5f else 3f
+                        drawRect(Color.White.copy(alpha = 0.72f), Offset(fx, fy), androidx.compose.ui.geometry.Size(sz, sz))
+                    } else {
+                        drawCircle(Color.White.copy(alpha = 0.55f), 2.5f, Offset(fx, fy))
+                    }
                 }
             } else if (weather == RegionWeather.SAND) {
                 for (i in 0 until (maxP / 2).coerceAtLeast(1)) {
                     val fx = (((i * 107f + beaconPhase * 380f) % size.width))
                     val fy = (((i * 89f + beaconPhase * 40f) % size.height))
-                    drawLine(Color(0xFFFDE68A).copy(alpha = 0.32f), Offset(fx, fy), Offset(fx + 26f, fy + 3f), strokeWidth = 2f)
+                    if (artStyle == AtlasArtStyle.PIXEL_DS) {
+                        drawRect(Color(0xFFFDE68A).copy(alpha = 0.42f), Offset(fx, fy), androidx.compose.ui.geometry.Size(14f, 3f))
+                    } else {
+                        drawLine(Color(0xFFFDE68A).copy(alpha = 0.32f), Offset(fx, fy), Offset(fx + 26f, fy + 3f), strokeWidth = 2f)
+                    }
                 }
             }
         }
@@ -2407,10 +2617,11 @@ private fun RegionLiveOverlay(
                 if (px < -80f || px > size.width + 80f || py < -80f || py > size.height + 80f) return@forEach
 
                 val pinColor = Color(pin.category.colorArgb)
-                val isBuildingLod = scale >= 2.35f && pin.category in setOf(
-                    TtrpgPinCategory.GYM, TtrpgPinCategory.LEAGUE, TtrpgPinCategory.CITY,
-                    TtrpgPinCategory.TOWN, TtrpgPinCategory.DUNGEON, TtrpgPinCategory.SHRINE
-                )
+                val isBuildingLod = (artStyle == AtlasArtStyle.PIXEL_DS && scale >= 1.25f) ||
+                    (scale >= 2.35f && pin.category in setOf(
+                        TtrpgPinCategory.GYM, TtrpgPinCategory.LEAGUE, TtrpgPinCategory.CITY,
+                        TtrpgPinCategory.TOWN, TtrpgPinCategory.DUNGEON, TtrpgPinCategory.SHRINE
+                    ))
                 val radius = (11f + (scale - 1f) * 2.0f).coerceIn(11f, 20f)
                 if (pin.category == TtrpgPinCategory.SHRINE || pin.category == TtrpgPinCategory.ROAMING) {
                     drawCircle(pinColor.copy(alpha = (1f - beaconPhase) * 0.65f), radius + beaconPhase * 22f, Offset(px, py), style = Stroke(3f))

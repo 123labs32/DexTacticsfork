@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -501,7 +502,8 @@ fun LivingActorDialog(
 @Composable
 fun CompassRoseAndScaleBar(
     tileScreenPx: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artStyle: com.example.domain.AtlasArtStyle = com.example.domain.AtlasArtStyle.PIXEL_DS
 ) {
     val kmPerTile = 8.0f
     val targetKm = when {
@@ -510,33 +512,63 @@ fun CompassRoseAndScaleBar(
         else -> 40
     }
     val barPx = ((targetKm / kmPerTile) * tileScreenPx).coerceIn(36f, 110f)
+    val pixelCompass = androidx.compose.runtime.remember {
+        val g = com.example.domain.DsPixelSpriteAtlas.COMPASS_ROSE
+        val ramp = com.example.domain.DsPixelPalettes.biomeRamp(
+            com.example.domain.TtrpgBiome.MOUNTAIN_PEAK,
+            com.example.domain.WorldSeason.SUMMER,
+            darkTheme = false,
+            timeOfDay = com.example.domain.TimeOfDay.DAY
+        )
+        val px = IntArray(com.example.domain.DsPixelSpriteAtlas.PIXELS)
+        for (i in px.indices) {
+            val c = g.codes[i]
+            if (c != 0.toByte()) {
+                px[i] = com.example.domain.DsPixelSpriteAtlas.resolvePixel(
+                    c, ramp, com.example.domain.TimeOfDay.DAY, allowNightWindowGlow = false,
+                    darkTheme = false, season = com.example.domain.WorldSeason.SUMMER
+                )
+            }
+        }
+        android.graphics.Bitmap.createBitmap(px, 16, 16, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(TacticalSurface.copy(alpha = 0.88f))
+            .background(TacticalSurface.copy(alpha = 0.90f))
             .border(1.dp, TacticalBorder, RoundedCornerShape(6.dp))
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        androidx.compose.foundation.Canvas(modifier = Modifier.size(20.dp)) {
-            val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-            val r = size.minDimension * 0.46f
-            drawCircle(color = androidx.compose.ui.graphics.Color(0xFF6E6758), radius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
-            val north = androidx.compose.ui.graphics.Path().apply {
-                moveTo(c.x, c.y - r)
-                lineTo(c.x - r * 0.3f, c.y)
-                lineTo(c.x + r * 0.3f, c.y)
-                close()
+        if (artStyle == com.example.domain.AtlasArtStyle.PIXEL_DS) {
+            androidx.compose.foundation.Canvas(modifier = Modifier.size(22.dp)) {
+                drawImage(
+                    image = pixelCompass,
+                    dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None
+                )
             }
-            val south = androidx.compose.ui.graphics.Path().apply {
-                moveTo(c.x, c.y + r)
-                lineTo(c.x - r * 0.3f, c.y)
-                lineTo(c.x + r * 0.3f, c.y)
-                close()
+        } else {
+            androidx.compose.foundation.Canvas(modifier = Modifier.size(20.dp)) {
+                val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                val r = size.minDimension * 0.46f
+                drawCircle(color = androidx.compose.ui.graphics.Color(0xFF6E6758), radius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
+                val north = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(c.x, c.y - r)
+                    lineTo(c.x - r * 0.3f, c.y)
+                    lineTo(c.x + r * 0.3f, c.y)
+                    close()
+                }
+                val south = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(c.x, c.y + r)
+                    lineTo(c.x - r * 0.3f, c.y)
+                    lineTo(c.x + r * 0.3f, c.y)
+                    close()
+                }
+                drawPath(north, androidx.compose.ui.graphics.Color(0xFFC83232))
+                drawPath(south, androidx.compose.ui.graphics.Color(0xFF6E6758))
             }
-            drawPath(north, androidx.compose.ui.graphics.Color(0xFFC83232))
-            drawPath(south, androidx.compose.ui.graphics.Color(0xFF6E6758))
         }
         Column(horizontalAlignment = Alignment.Start) {
             Text(
