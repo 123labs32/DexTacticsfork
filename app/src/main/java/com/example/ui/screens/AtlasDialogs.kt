@@ -1,0 +1,559 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.domain.EncounterSlot
+import com.example.domain.PokeType
+import com.example.domain.RegionSizePreset
+import com.example.domain.RolledEncounter
+import com.example.domain.TtrpgBiome
+import com.example.domain.TtrpgPin
+import com.example.domain.TtrpgPinCategory
+import com.example.domain.TtrpgRegion
+import com.example.domain.TtrpgWorldConfig
+import com.example.domain.artworkUrlFor
+import com.example.ui.components.PokemonArtwork
+import com.example.ui.components.TypeBadge
+import com.example.ui.theme.DarkInk
+import com.example.ui.theme.IceWhite
+import com.example.ui.theme.ScannerCyan
+import com.example.ui.theme.SensorCrimson
+import com.example.ui.theme.SlateLight
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalBorder
+import com.example.ui.theme.TacticalEmerald
+import com.example.ui.theme.TacticalPanel
+import com.example.ui.theme.TacticalSurface
+import kotlin.random.Random
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GenerateWorldDialog(
+    onDismiss: () -> Unit,
+    onGenerate: (TtrpgWorldConfig) -> Unit
+) {
+    var name by remember { mutableStateOf("Aetherion Atlas") }
+    var seedText by remember { mutableStateOf((100000L..999999L).random().toString()) }
+    var regionCount by remember { mutableIntStateOf(3) }
+    var sizePreset by remember { mutableStateOf(RegionSizePreset.STANDARD) }
+    var allowedGens by remember { mutableStateOf((1..9).toSet()) }
+    var shrineDensity by remember { mutableIntStateOf(2) }
+    var roamingCount by remember { mutableIntStateOf(2) }
+    var includeUrban by remember { mutableStateOf(true) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
+            color = TacticalSurface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Generate World Atlas", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = IceWhite)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close dialog", tint = SlateMuted)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("World Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("atlas_world_name_input")
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = seedText,
+                        onValueChange = { v -> seedText = v.filter { it.isDigit() || it == '-' }.take(12) },
+                        label = { Text("World Seed") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { seedText = Random.nextLong(10000L, 9999999L).toString() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Randomize seed", tint = ScannerCyan)
+                    }
+                }
+
+                Column {
+                    Text("Linked Regions: $regionCount", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                    Slider(
+                        value = regionCount.toFloat(),
+                        onValueChange = { regionCount = it.toInt() },
+                        valueRange = 2f..6f,
+                        steps = 3
+                    )
+                }
+
+                Text("Region Size", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RegionSizePreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = sizePreset == preset,
+                            onClick = { sizePreset = preset },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Pokémon Generations", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                    TextButton(onClick = { allowedGens = if (allowedGens.size == 9) setOf(1, 2, 3) else (1..9).toSet() }) {
+                        Text(if (allowedGens.size == 9) "Classic 1–3" else "All 1–9")
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    (1..9).forEach { gen ->
+                        val active = gen in allowedGens
+                        FilterChip(
+                            selected = active,
+                            onClick = {
+                                val next = if (active) allowedGens - gen else allowedGens + gen
+                                if (next.isNotEmpty()) allowedGens = next
+                            },
+                            label = { Text("G$gen") }
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Shrines / Region: $shrineDensity", style = MaterialTheme.typography.labelMedium, color = SlateLight)
+                        Slider(value = shrineDensity.toFloat(), onValueChange = { shrineDensity = it.toInt() }, valueRange = 1f..4f, steps = 2)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Roamers / Region: $roamingCount", style = MaterialTheme.typography.labelMedium, color = SlateLight)
+                        Slider(value = roamingCount.toFloat(), onValueChange = { roamingCount = it.toInt() }, valueRange = 0f..4f, steps = 3)
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Urban City Districts", style = MaterialTheme.typography.bodyMedium, color = IceWhite, fontWeight = FontWeight.SemiBold)
+                        Text("Paint city tiles around major hubs for urban spawns", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                    }
+                    Switch(checked = includeUrban, onCheckedChange = { includeUrban = it })
+                }
+
+                Button(
+                    onClick = {
+                        val parsedSeed = seedText.toLongOrNull() ?: Random.nextLong(10000L, 9999999L)
+                        onGenerate(
+                            TtrpgWorldConfig(
+                                worldName = name.trim().ifBlank { "Aetherion Atlas" },
+                                seed = parsedSeed,
+                                regionCount = regionCount,
+                                sizePreset = sizePreset,
+                                allowedGenerations = allowedGens,
+                                shrineDensity = shrineDensity,
+                                roamingPerRegion = roamingCount,
+                                includeUrban = includeUrban
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("atlas_confirm_generate_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk)
+                ) {
+                    Icon(Icons.Rounded.Explore, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Forge World Atlas", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TileInspectorDialog(
+    region: TtrpgRegion,
+    tileX: Int,
+    tileY: Int,
+    table: List<EncounterSlot>,
+    lastRoll: RolledEncounter?,
+    shinyMode: Boolean,
+    onRoll: () -> Unit,
+    onDropPinHere: () -> Unit,
+    onOpenDossier: (Int) -> Unit,
+    onSendToArena: (Int, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val biome = region.biomeAt(tileX, tileY)
+    val elev = region.elevationAt(tileX, tileY)
+    val hasRiver = region.riverAt(tileX, tileY) > 0
+    val hasRoad = region.roadAt(tileX, tileY) > 0
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
+            color = TacticalSurface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
+                                .background(Color(biome.dayColorArgb))
+                                .border(1.dp, TacticalBorder, RoundedCornerShape(10.dp))
+                        )
+                        Column {
+                            Text(biome.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = IceWhite)
+                            Text(
+                                "(${tileX}, ${tileY}) · Elev ${elev}m · ${biome.habitat.displayName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close inspector", tint = SlateMuted)
+                    }
+                }
+
+                Text(biome.description, style = MaterialTheme.typography.bodySmall, color = SlateLight)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InfoPill("Move ×${biome.moveCost}")
+                    if (hasRiver) InfoPill("Fresh River")
+                    if (hasRoad) InfoPill(if (biome.isWater) "Ferry / Bridge" else "Marked Route")
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onRoll,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("atlas_roll_encounter_btn"),
+                        colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk)
+                    ) {
+                        Icon(Icons.Rounded.Casino, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Roll Wild", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onDropPinHere,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("+ Pin")
+                    }
+                }
+
+                AnimatedVisibility(visible = lastRoll != null, enter = fadeIn() + scaleIn(initialScale = 0.92f)) {
+                    lastRoll?.let { roll ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (roll.isShiny) Color(0xFFFEF3C7) else TacticalPanel
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    PokemonArtwork(
+                                        url = artworkUrlFor(roll.pokemonId, roll.isShiny || shinyMode),
+                                        contentDescription = roll.displayName,
+                                        size = 56.dp
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "${roll.displayName}  Lv.${roll.level}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = IceWhite
+                                            )
+                                            if (roll.isShiny) {
+                                                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny", tint = TacticalAmber, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        Text("${roll.rarityLabel} · Gen ${roll.generation}${if (roll.isShiny) " · SHINY!" else ""}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                            roll.types.forEach { TypeBadge(it, compact = true) }
+                                        }
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { onOpenDossier(roll.pokemonId) }, modifier = Modifier.weight(1f).height(48.dp)) {
+                                        Text("Dossier")
+                                    }
+                                    Button(
+                                        onClick = { onSendToArena(roll.pokemonId, roll.level) },
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = DarkInk)
+                                    ) {
+                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Battle")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = TacticalBorder)
+                Text("Habitat Encounter Table", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                table.forEach { slot ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onOpenDossier(slot.pokemonId) }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PokemonArtwork(url = artworkUrlFor(slot.pokemonId, shinyMode), contentDescription = slot.displayName, size = 34.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(slot.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = IceWhite)
+                            Text("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        }
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    when (slot.rarityLabel) {
+                                        "Secret" -> TacticalAmber.copy(alpha = 0.2f)
+                                        "Rare" -> SensorCrimson.copy(alpha = 0.14f)
+                                        "Uncommon" -> ScannerCyan.copy(alpha = 0.14f)
+                                        else -> TacticalPanel
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                slot.rarityLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (slot.rarityLabel) {
+                                    "Secret" -> TacticalAmber
+                                    "Rare" -> SensorCrimson
+                                    "Uncommon" -> ScannerCyan
+                                    else -> SlateLight
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PinEditorDialog(
+    initialPin: TtrpgPin,
+    isNew: Boolean,
+    onSave: (TtrpgPin) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onOpenPokemon: (Int) -> Unit,
+    onBattlePokemon: (Int, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by remember(initialPin.id) { mutableStateOf(initialPin.title) }
+    var category by remember(initialPin.id) { mutableStateOf(initialPin.category) }
+    var specialty by remember(initialPin.id) { mutableStateOf(initialPin.specialtyType) }
+    var level by remember(initialPin.id) { mutableIntStateOf(initialPin.recommendedLevel) }
+    var note by remember(initialPin.id) { mutableStateOf(initialPin.note) }
+    var discovered by remember(initialPin.id) { mutableStateOf(initialPin.discovered) }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
+            color = TacticalSurface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier.size(28.dp).clip(CircleShape).background(Color(category.colorArgb)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(category.code.take(1), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Text(if (isNew) "New Map Pin" else "Edit Location", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = IceWhite)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = SlateMuted)
+                    }
+                }
+
+                if (initialPin.linkedPokemonIds.isNotEmpty()) {
+                    val linkedId = initialPin.linkedPokemonIds.first()
+                    Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            PokemonArtwork(url = artworkUrlFor(linkedId, false), contentDescription = "Linked Pokémon", size = 48.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Featured Encounter #$linkedId", style = MaterialTheme.typography.labelLarge, color = IceWhite, fontWeight = FontWeight.Bold)
+                                Text("Recommended Lv.$level", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            }
+                            TextButton(onClick = { onOpenPokemon(linkedId) }) { Text("Dex") }
+                            TextButton(onClick = { onBattlePokemon(linkedId, level) }) { Text("Fight", color = SensorCrimson) }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Category", style = MaterialTheme.typography.labelMedium, color = SlateLight)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TtrpgPinCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label) }
+                        )
+                    }
+                }
+
+                Column {
+                    Text("Recommended Level: Lv.$level", style = MaterialTheme.typography.labelMedium, color = SlateLight)
+                    Slider(value = level.toFloat(), onValueChange = { level = it.toInt() }, valueRange = 1f..100f)
+                }
+
+                if (category == TtrpgPinCategory.GYM) {
+                    Text("Gym Type", style = MaterialTheme.typography.labelMedium, color = SlateLight)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PokeType.entries.forEach { t ->
+                            FilterChip(selected = specialty == t, onClick = { specialty = t }, label = { Text(t.displayName) })
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("GM / Campaign Notes") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(if (discovered) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = null, tint = if (discovered) TacticalEmerald else TacticalAmber)
+                        Text(if (discovered) "Visible to Players" else "Hidden (GM Secret)", style = MaterialTheme.typography.bodyMedium, color = IceWhite)
+                    }
+                    Switch(checked = discovered, onCheckedChange = { discovered = it })
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onDelete != null && !isNew) {
+                        IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete pin", tint = SensorCrimson)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            onSave(
+                                initialPin.copy(
+                                    title = title.trim().ifBlank { category.label },
+                                    category = category,
+                                    specialtyType = specialty,
+                                    recommendedLevel = level,
+                                    note = note.trim(),
+                                    discovered = discovered
+                                )
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk)
+                    ) {
+                        Text("Save Pin", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoPill(label: String) {
+    Box(
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(TacticalPanel).padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = SlateLight, fontWeight = FontWeight.SemiBold)
+    }
+}

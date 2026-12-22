@@ -204,4 +204,50 @@ interface DexDao {
 
     @Query("DELETE FROM battle_logs")
     suspend fun clearBattleLogs()
+
+    // TTRPG World Atlas
+    @Query("SELECT * FROM ttrpg_worlds ORDER BY updatedAt DESC")
+    fun observeTtrpgWorlds(): Flow<List<TtrpgWorldEntity>>
+
+    @Query("SELECT * FROM ttrpg_regions ORDER BY worldId ASC, orderIndex ASC")
+    fun observeAllTtrpgRegions(): Flow<List<TtrpgRegionEntity>>
+
+    @Query("SELECT * FROM ttrpg_pins ORDER BY regionId ASC, id ASC")
+    fun observeAllTtrpgPins(): Flow<List<TtrpgPinEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTtrpgWorld(world: TtrpgWorldEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTtrpgRegions(regions: List<TtrpgRegionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTtrpgPins(pins: List<TtrpgPinEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTtrpgPin(pin: TtrpgPinEntity)
+
+    @Query("DELETE FROM ttrpg_pins WHERE id = :pinId")
+    suspend fun deleteTtrpgPin(pinId: String)
+
+    @Query("DELETE FROM ttrpg_worlds WHERE id = :worldId")
+    suspend fun deleteTtrpgWorld(worldId: String)
+
+    @Query("UPDATE ttrpg_worlds SET gmNotes = :notes, updatedAt = :timestamp WHERE id = :worldId")
+    suspend fun updateTtrpgWorldNotes(worldId: String, notes: String, timestamp: Long = System.currentTimeMillis())
+
+    @Query("UPDATE ttrpg_worlds SET updatedAt = :timestamp WHERE id = :worldId")
+    suspend fun touchTtrpgWorld(worldId: String, timestamp: Long = System.currentTimeMillis())
+
+    @Transaction
+    suspend fun saveWorldGraph(
+        world: TtrpgWorldEntity,
+        regions: List<TtrpgRegionEntity>,
+        pins: List<TtrpgPinEntity>
+    ) {
+        upsertTtrpgWorld(world)
+        upsertTtrpgRegions(regions)
+        upsertTtrpgPins(pins)
+    }
 }
+

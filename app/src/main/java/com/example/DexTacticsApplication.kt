@@ -16,6 +16,7 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
         val imageOkHttp = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
             .build()
 
         return ImageLoader.Builder(this)
@@ -29,13 +30,13 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "sprite_disk_cache"))
-                    .maxSizeBytes(100L * 1024L * 1024L) // 100 MB offline sprite cache
+                    .maxSizeBytes(150L * 1024L * 1024L) // 150 MB offline sprite cache
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .respectCacheHeaders(false) // PokéAPI sprite URLs are effectively immutable
-            .crossfade(160)
+            .crossfade(140)
             .allowHardware(true)
             .build()
     }

@@ -20,9 +20,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TeamEntity::class,
         TeamMemberEntity::class,
         BattleReplayEntity::class,
-        BattleLogEntity::class
+        BattleLogEntity::class,
+        TtrpgWorldEntity::class,
+        TtrpgRegionEntity::class,
+        TtrpgPinEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class DexDatabase : RoomDatabase() {
@@ -69,6 +72,76 @@ abstract class DexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ttrpg_worlds` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `seed` INTEGER NOT NULL,
+                        `sizePresetName` TEXT NOT NULL,
+                        `allowedGensCsv` TEXT NOT NULL,
+                        `linksSerialized` TEXT NOT NULL,
+                        `gmNotes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_worlds_updatedAt` ON `ttrpg_worlds` (`updatedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ttrpg_regions` (
+                        `id` TEXT NOT NULL,
+                        `worldId` TEXT NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `seed` INTEGER NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `climateName` TEXT NOT NULL,
+                        `minLevel` INTEGER NOT NULL,
+                        `maxLevel` INTEGER NOT NULL,
+                        `atlasX` REAL NOT NULL,
+                        `atlasY` REAL NOT NULL,
+                        `biomesEncoded` TEXT NOT NULL,
+                        `elevationsEncoded` TEXT NOT NULL,
+                        `riversEncoded` TEXT NOT NULL,
+                        `roadsEncoded` TEXT NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`worldId`) REFERENCES `ttrpg_worlds`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_regions_worldId` ON `ttrpg_regions` (`worldId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ttrpg_pins` (
+                        `id` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `tileX` INTEGER NOT NULL,
+                        `tileY` INTEGER NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `specialtyTypeApi` TEXT NOT NULL,
+                        `recommendedLevel` INTEGER NOT NULL,
+                        `linkedPokemonIdsCsv` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `discovered` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`regionId`) REFERENCES `ttrpg_regions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_regionId` ON `ttrpg_pins` (`regionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_categoryName` ON `ttrpg_pins` (`categoryName`)")
+            }
+        }
+
         fun getInstance(context: Context): DexDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -76,10 +149,11 @@ abstract class DexDatabase : RoomDatabase() {
                     DexDatabase::class.java,
                     "dextactics.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
         }
     }
 }
+

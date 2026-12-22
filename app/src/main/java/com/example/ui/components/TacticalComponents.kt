@@ -2,11 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,14 +31,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.domain.MainlineMechanics
 import com.example.domain.MajorStatus
 import com.example.domain.PokeType
@@ -68,10 +75,25 @@ fun TacticalPanelCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (onClick != null && pressed) 0.98f else 1f,
+        animationSpec = spring(stiffness = 520f, dampingRatio = 0.72f),
+        label = "card_press_scale"
+    )
     Surface(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .then(
-                if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier
+                if (onClick != null) {
+                    Modifier
+                        .clip(shape)
+                        .clickable(interactionSource = interactionSource, indication = androidx.compose.material3.ripple(), onClick = onClick)
+                } else Modifier
             ),
         shape = shape,
         color = backgroundColor,
@@ -380,8 +402,14 @@ fun TacticalHpBar(
     val frac = (currentHp.toFloat() / safeMax).coerceIn(0f, 1f)
     val animatedFrac by animateFloatAsState(
         targetValue = frac,
-        animationSpec = spring(stiffness = 280f),
+        animationSpec = spring(stiffness = 320f, dampingRatio = 0.85f),
         label = "hp_bar"
+    )
+    // Delayed damage drain ghost trail (Pokémon-style settle trail on HP drop)
+    val trailFrac by animateFloatAsState(
+        targetValue = frac,
+        animationSpec = if (frac < animatedFrac) tween(durationMillis = 520, delayMillis = 160) else tween(durationMillis = 160),
+        label = "hp_trail"
     )
     val barColor = when {
         frac > 0.5f -> TacticalEmerald
@@ -418,6 +446,14 @@ fun TacticalHpBar(
                     .background(barColor)
             )
         } else {
+            if (trailFrac > animatedFrac + 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(trailFrac)
+                        .background(TacticalAmber.copy(alpha = 0.72f))
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -436,6 +472,20 @@ fun PokemonArtwork(
     modifier: Modifier = Modifier,
     accentColor: Color = ScannerCyan
 ) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val bucketPx = remember(size, density) {
+        with(density) { (size.toPx() * 1.1f).toInt().coerceIn(48, 512) }
+    }
+    val imageRequest = remember(url, bucketPx) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(bucketPx, bucketPx)
+            .precision(Precision.INEXACT)
+            .memoryCacheKey("${url}_$bucketPx")
+            .crossfade(120)
+            .build()
+    }
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -454,10 +504,7 @@ fun PokemonArtwork(
             )
         }
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(url)
-                .crossfade(true)
-                .build(),
+            model = imageRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Fit,
             modifier = Modifier

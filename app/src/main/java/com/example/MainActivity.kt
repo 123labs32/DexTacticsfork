@@ -6,7 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,11 +31,13 @@ import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.rounded.CatchingPokemon
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -56,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.DexTacticsViewModel
 import com.example.ui.MainTab
 import com.example.ui.SubScreen
+import com.example.ui.screens.AtlasScreen
 import com.example.ui.screens.BattleScreen
 import com.example.ui.screens.PokedexScreen
 import com.example.ui.screens.PokemonDossierScreen
@@ -109,6 +119,7 @@ private val navDestinations = listOf(
     NavDestination(MainTab.POKEDEX, Icons.Rounded.CatchingPokemon, Icons.Outlined.CatchingPokemon, "nav_pokedex"),
     NavDestination(MainTab.TEAMS, Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_teams"),
     NavDestination(MainTab.BATTLE, Icons.Rounded.LocalFireDepartment, Icons.Outlined.LocalFireDepartment, "nav_battle"),
+    NavDestination(MainTab.ATLAS, Icons.Rounded.Public, Icons.Outlined.Public, "nav_atlas"),
     NavDestination(MainTab.TOOLS, Icons.Rounded.CompareArrows, Icons.Outlined.CompareArrows, "nav_tools"),
     NavDestination(MainTab.TYPES, Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_types")
 )
@@ -156,6 +167,10 @@ fun DexTacticsApp(
     val battleReplays by viewModel.battleReplays.collectAsStateWithLifecycle()
     val allCachedMoves by viewModel.allCachedMoves.collectAsStateWithLifecycle()
     val pendingArenaEditor by viewModel.pendingArenaEditor.collectAsStateWithLifecycle()
+    val ttrpgWorlds by viewModel.ttrpgWorlds.collectAsStateWithLifecycle()
+    val activeWorldId by viewModel.activeWorldId.collectAsStateWithLifecycle()
+    val activeRegionId by viewModel.activeRegionId.collectAsStateWithLifecycle()
+    val isGeneratingWorld by viewModel.isGeneratingWorld.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -214,8 +229,22 @@ fun DexTacticsApp(
                     VerticalDivider(color = TacticalBorder)
                 }
 
+                val tabStateHolder = rememberSaveableStateHolder()
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Crossfade(targetState = Pair(currentTab, subScreen), label = "main_nav_crossfade") { (tab, sub) ->
+                    AnimatedContent(
+                        targetState = Pair(currentTab, subScreen),
+                        transitionSpec = {
+                            val enteringSub = targetState.second != SubScreen.None && initialState.second == SubScreen.None
+                            val exitingSub = targetState.second == SubScreen.None && initialState.second != SubScreen.None
+                            when {
+                                enteringSub -> (slideInHorizontally(tween(220)) { it / 6 } + fadeIn(tween(180))) togetherWith fadeOut(tween(120))
+                                exitingSub -> fadeIn(tween(140)) togetherWith (slideOutHorizontally(tween(180)) { it / 6 } + fadeOut(tween(140)))
+                                else -> fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                            }
+                        },
+                        label = "main_nav_transition"
+                    ) { (tab, sub) ->
+                        tabStateHolder.SaveableStateProvider(key = if (sub == SubScreen.None) "tab_${tab.name}" else "sub_${sub.hashCode()}") {
                         when (sub) {
                             is SubScreen.PokemonDossier -> {
                                 PokemonDossierScreen(
@@ -369,6 +398,26 @@ fun DexTacticsApp(
                                     onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam
                                 )
 
+                                MainTab.ATLAS -> AtlasScreen(
+                                    worlds = ttrpgWorlds,
+                                    activeWorldId = activeWorldId,
+                                    activeRegionId = activeRegionId,
+                                    isGenerating = isGeneratingWorld,
+                                    allPokemon = allPokemon,
+                                    darkTheme = darkTheme,
+                                    shinyMode = shinyMode,
+                                    onSelectWorld = viewModel::selectAtlasWorld,
+                                    onSelectRegion = viewModel::selectAtlasRegion,
+                                    onGenerateWorld = viewModel::generateTtrpgWorld,
+                                    onDeleteWorld = viewModel::deleteTtrpgWorld,
+                                    onImportWorldJson = viewModel::importTtrpgWorldJson,
+                                    onUpsertPin = viewModel::upsertTtrpgPin,
+                                    onDeletePin = viewModel::deleteTtrpgPin,
+                                    onOpenPokemonDossier = viewModel::openPokemonDossier,
+                                    onSendEncounterToArena = viewModel::sendEncounterToArena,
+                                    onShowMessage = viewModel::showToastMessage
+                                )
+
                                 MainTab.TOOLS -> ToolsScreen(
                                     activeTab = toolsTab,
                                     onSelectTab = viewModel::selectToolsTab,
@@ -430,6 +479,7 @@ fun DexTacticsApp(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
@@ -455,7 +505,7 @@ private fun DaylightBottomNav(
                     selected = selected,
                     onClick = { onSelectTab(dest.tab) },
                     icon = { Icon(if (selected) dest.selectedIcon else dest.unselectedIcon, contentDescription = dest.tab.label) },
-                    label = { Text(dest.tab.label) },
+                    label = { Text(dest.tab.label, maxLines = 1, softWrap = false) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = if (dest.tab == MainTab.BATTLE) SensorCrimson else ScannerCyan,
                         selectedTextColor = if (dest.tab == MainTab.BATTLE) SensorCrimson else ScannerCyan,

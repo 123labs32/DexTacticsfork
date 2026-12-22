@@ -1375,6 +1375,11 @@ private fun BattleStageUnitPlate(
     onOpenGm: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val flashAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (kotlin.math.abs(offsetX) > 2f) 0.45f else 0f,
+        animationSpec = tween(durationMillis = 80),
+        label = "unit_hit_flash"
+    )
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color.White.copy(alpha = 0.92f),
@@ -1389,6 +1394,7 @@ private fun BattleStageUnitPlate(
         } else {
             val stageChips = unit.statStageChips()
             val volatileChips = unit.volatileChips()
+            Box {
             Column(modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp).alpha(if (unit.isFainted) 0.35f else 1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1442,6 +1448,14 @@ private fun BattleStageUnitPlate(
                         }
                     }
                 }
+            }
+            if (flashAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.White.copy(alpha = flashAlpha))
+                )
+            }
             }
         }
     }

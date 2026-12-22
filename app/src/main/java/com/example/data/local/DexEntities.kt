@@ -207,3 +207,77 @@ data class BattleLogEntity(
     val effectiveness: Double,
     val wasCrit: Boolean
 )
+
+@Entity(
+    tableName = "ttrpg_worlds",
+    indices = [Index("updatedAt")]
+)
+data class TtrpgWorldEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val seed: Long,
+    val sizePresetName: String,
+    val allowedGensCsv: String,
+    val linksSerialized: String,
+    val gmNotes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ttrpg_regions",
+    foreignKeys = [
+        ForeignKey(
+            entity = TtrpgWorldEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["worldId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("worldId")]
+)
+data class TtrpgRegionEntity(
+    @PrimaryKey val id: String,
+    val worldId: String,
+    val orderIndex: Int,
+    val name: String,
+    val seed: Long,
+    val width: Int,
+    val height: Int,
+    val climateName: String,
+    val minLevel: Int,
+    val maxLevel: Int,
+    val atlasX: Float,
+    val atlasY: Float,
+    val biomesEncoded: String,
+    val elevationsEncoded: String,
+    val riversEncoded: String,
+    val roadsEncoded: String
+)
+
+@Entity(
+    tableName = "ttrpg_pins",
+    foreignKeys = [
+        ForeignKey(
+            entity = TtrpgRegionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["regionId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("regionId"), Index("categoryName")]
+)
+data class TtrpgPinEntity(
+    @PrimaryKey val id: String,
+    val regionId: String,
+    val tileX: Int,
+    val tileY: Int,
+    val categoryName: String,
+    val title: String,
+    val specialtyTypeApi: String = "",
+    val recommendedLevel: Int = 10,
+    val linkedPokemonIdsCsv: String = "",
+    val note: String = "",
+    val discovered: Boolean = true
+)
+

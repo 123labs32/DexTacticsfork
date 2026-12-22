@@ -56,7 +56,12 @@ import com.example.domain.StatsBlock
 import com.example.domain.TeamMemberModel
 import com.example.domain.TeamWithMembers
 import com.example.domain.Terrain
+import com.example.domain.TtrpgPin
+import com.example.domain.TtrpgWorld
+import com.example.domain.TtrpgWorldConfig
 import com.example.domain.Weather
+import com.example.domain.WorldAtlasCodec
+import com.example.domain.WorldAtlasGenerator
 import com.example.domain.artworkUrlFor
 import com.example.domain.toDisplayTitle
 import com.example.ui.components.ConfiguredUnitSpec
@@ -79,6 +84,7 @@ enum class MainTab(val label: String) {
     POKEDEX("Dex"),
     TEAMS("Teams"),
     BATTLE("Battle"),
+    ATLAS("Atlas"),
     TOOLS("Tools"),
     TYPES("Types")
 }
@@ -207,6 +213,16 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _colorBlindTypes = MutableStateFlow(false)
     val colorBlindTypes: StateFlow<Boolean> = _colorBlindTypes.asStateFlow()
+
+    // TTRPG World Atlas State
+    val ttrpgWorlds: StateFlow<List<TtrpgWorld>> = repository.ttrpgWorlds
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _activeWorldId = MutableStateFlow<String?>(null)
+    val activeWorldId: StateFlow<String?> = _activeWorldId.asStateFlow()
+    private val _activeRegionId = MutableStateFlow<String?>(null)
+    val activeRegionId: StateFlow<String?> = _activeRegionId.asStateFlow()
+    private val _isGeneratingWorld = MutableStateFlow(false)
+    val isGeneratingWorld: StateFlow<Boolean> = _isGeneratingWorld.asStateFlow()
 
     private val syncPrefs = application.getSharedPreferences("dextactics_sync_prefs", Context.MODE_PRIVATE)
     private var fullSyncJob: Job? = null
@@ -1717,4 +1733,85 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
     fun clearDefenderTypes() { _defenderType1.value = null; _defenderType2.value = null }
+
+    // TTRPG World Atlas Actions
+    fun selectAtlasWorld(worldId: String?) {
+        _activeWorldId.value = worldId
+        _activeRegionId.value = null
+    }
+
+    fun selectAtlasRegion(regionId: String?) {
+        _activeRegionId.value = regionId
+    }
+
+    fun showToastMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun generateTtrpgWorld(config: TtrpgWorldConfig) {
+        if (_isGeneratingWorld.value) return
+        viewModelScope.launch {
+            _isGeneratingWorld.value = true
+            try {
+                val snapshot = allPokemonIndex.value
+                val world = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    WorldAtlasGenerator.generateWorld(config, snapshot)
+                }
+                repository.saveTtrpgWorld(world)
+                _activeWorldId.value = world.id
+                _activeRegionId.value = null
+                _snackbarMessage.value = "Forged \"${world.name}\" (${world.regions.size} regions)"
+            } catch (e: Exception) {
+                _snackbarMessage.value = "World generation failed: ${e.message}"
+            } finally {
+                _isGeneratingWorld.value = false
+            }
+        }
+    }
+
+    fun deleteTtrpgWorld(worldId: String) {
+        viewModelScope.launch {
+            repository.deleteTtrpgWorld(worldId)
+            if (_activeWorldId.value == worldId) {
+                _activeWorldId.value = null
+                _activeRegionId.value = null
+            }
+            _snackbarMessage.value = "World deleted"
+        }
+    }
+
+    fun importTtrpgWorldJson(json: String) {
+        viewModelScope.launch {
+            WorldAtlasCodec.importWorld(json)
+                .onSuccess { world ->
+                    repository.saveTtrpgWorld(world)
+                    _activeWorldId.value = world.id
+                    _activeRegionId.value = null
+                    _snackbarMessage.value = "Imported \"${world.name}\""
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = "Invalid atlas file: ${err.message}"
+                }
+        }
+    }
+
+    fun upsertTtrpgPin(worldId: String, pin: TtrpgPin) {
+        viewModelScope.launch {
+            repository.upsertTtrpgPin(worldId, pin)
+        }
+    }
+
+    fun deleteTtrpgPin(worldId: String, pinId: String) {
+        viewModelScope.launch {
+            repository.deleteTtrpgPin(worldId, pinId)
+            _snackbarMessage.value = "Pin removed"
+        }
+    }
+
+    fun sendEncounterToArena(pokemonId: Int, wildLevel: Int) {
+        _currentTab.value = MainTab.BATTLE
+        openArenaAddSetup(BattleSideId.SIDE_B, pokemonId, trainerIndex = 0)
+        _snackbarMessage.value = "Wild encounter Lv.$wildLevel loaded for Side B"
+    }
 }
+

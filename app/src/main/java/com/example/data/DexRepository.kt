@@ -12,6 +12,9 @@ import com.example.data.local.PokemonIndexEntity
 import com.example.data.local.PokemonUserMetaEntity
 import com.example.data.local.TeamEntity
 import com.example.data.local.TeamMemberEntity
+import com.example.data.local.TtrpgPinEntity
+import com.example.data.local.TtrpgRegionEntity
+import com.example.data.local.TtrpgWorldEntity
 import com.example.data.remote.ChainLinkDto
 import com.example.data.remote.EvolutionDetailDto
 import com.example.data.remote.PokeApiService
@@ -39,6 +42,14 @@ import com.example.domain.StatStageChange
 import com.example.domain.StatsBlock
 import com.example.domain.TeamMemberModel
 import com.example.domain.TeamWithMembers
+import com.example.domain.GridLayerCodec
+import com.example.domain.RegionClimateBias
+import com.example.domain.RegionSizePreset
+import com.example.domain.TtrpgPin
+import com.example.domain.TtrpgPinCategory
+import com.example.domain.TtrpgRegion
+import com.example.domain.TtrpgRegionLink
+import com.example.domain.TtrpgWorld
 import com.example.domain.toDisplayTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -153,6 +164,35 @@ class DexRepository(
                 turnCount = r.turnCount,
                 createdAt = r.createdAt,
                 events = deserializeEvents(r.eventsSerialized)
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+
+    val ttrpgWorlds: Flow<List<TtrpgWorld>> = combine(
+        dao.observeTtrpgWorlds(),
+        dao.observeAllTtrpgRegions(),
+        dao.observeAllTtrpgPins()
+    ) { worlds, allRegions, allPins ->
+        val regionsByWorld = allRegions.groupBy { it.worldId }
+        val pinsByRegion = allPins.groupBy { it.regionId }
+        worlds.map { w ->
+            val rEntities = regionsByWorld[w.id].orEmpty()
+            val regions = rEntities.map { it.toDomain() }
+            val pins = rEntities.flatMap { r -> pinsByRegion[r.id].orEmpty().map { it.toDomain() } }
+            TtrpgWorld(
+                id = w.id,
+                name = w.name,
+                seed = w.seed,
+                sizePreset = runCatching { RegionSizePreset.valueOf(w.sizePresetName) }
+                    .getOrDefault(RegionSizePreset.STANDARD),
+                allowedGenerations = w.allowedGensCsv.split(',')
+                    .mapNotNull { it.trim().toIntOrNull() }.toSet().ifEmpty { (1..9).toSet() },
+                gmNotes = w.gmNotes,
+                createdAt = w.createdAt,
+                updatedAt = w.updatedAt,
+                regions = regions,
+                links = deserializeLinks(w.linksSerialized),
+                pins = pins
             )
         }
     }.flowOn(Dispatchers.Default)
@@ -1085,4 +1125,127 @@ class DexRepository(
         "wo-chien" -> "Wo-Chien"
         else -> raw.toDisplayTitle()
     }
+
+    // TTRPG World Atlas Persistence
+    suspend fun saveTtrpgWorld(world: TtrpgWorld) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val worldEntity = TtrpgWorldEntity(
+            id = world.id,
+            name = world.name.trim().ifBlank { "Untitled World" },
+            seed = world.seed,
+            sizePresetName = world.sizePreset.name,
+            allowedGensCsv = world.allowedGenerations.sorted().joinToString(","),
+            linksSerialized = serializeLinks(world.links),
+            gmNotes = world.gmNotes,
+            createdAt = world.createdAt,
+            updatedAt = now
+        )
+        val regionEntities = world.regions.map { r ->
+            TtrpgRegionEntity(
+                id = r.id,
+                worldId = world.id,
+                orderIndex = r.orderIndex,
+                name = r.name,
+                seed = r.seed,
+                width = r.width,
+                height = r.height,
+                climateName = r.climate.name,
+                minLevel = r.minLevel,
+                maxLevel = r.maxLevel,
+                atlasX = r.atlasX,
+                atlasY = r.atlasY,
+                biomesEncoded = GridLayerCodec.encode(r.biomes),
+                elevationsEncoded = GridLayerCodec.encode(r.elevations),
+                riversEncoded = GridLayerCodec.encode(r.rivers),
+                roadsEncoded = GridLayerCodec.encode(r.roads)
+            )
+        }
+        val pinEntities = world.pins.map { it.toEntity() }
+        dao.saveWorldGraph(worldEntity, regionEntities, pinEntities)
+    }
+
+    suspend fun deleteTtrpgWorld(worldId: String) = withContext(Dispatchers.IO) {
+        dao.deleteTtrpgWorld(worldId)
+    }
+
+    suspend fun updateTtrpgWorldNotes(worldId: String, notes: String) = withContext(Dispatchers.IO) {
+        dao.updateTtrpgWorldNotes(worldId, notes.trim())
+    }
+
+    suspend fun upsertTtrpgPin(worldId: String, pin: TtrpgPin) = withContext(Dispatchers.IO) {
+        dao.upsertTtrpgPin(pin.toEntity())
+        dao.touchTtrpgWorld(worldId)
+    }
+
+    suspend fun deleteTtrpgPin(worldId: String, pinId: String) = withContext(Dispatchers.IO) {
+        dao.deleteTtrpgPin(pinId)
+        dao.touchTtrpgWorld(worldId)
+    }
+
+    private fun serializeLinks(links: List<TtrpgRegionLink>): String =
+        links.joinToString(";;") { l ->
+            "${l.fromRegionId}|${l.toRegionId}|${l.linkType.replace("|", "/")}"
+        }
+
+    private fun deserializeLinks(raw: String): List<TtrpgRegionLink> =
+        raw.split(";;").filter { it.isNotBlank() }.mapNotNull { seg ->
+            val p = seg.split('|')
+            if (p.size < 3) null else TtrpgRegionLink(p[0], p[1], p[2])
+        }
+
+    private fun TtrpgRegionEntity.toDomain(): TtrpgRegion {
+        val size = width * height
+        return TtrpgRegion(
+            id = id,
+            worldId = worldId,
+            orderIndex = orderIndex,
+            name = name,
+            seed = seed,
+            width = width,
+            height = height,
+            climate = runCatching { RegionClimateBias.valueOf(climateName) }
+                .getOrDefault(RegionClimateBias.TEMPERATE),
+            minLevel = minLevel,
+            maxLevel = maxLevel,
+            atlasX = atlasX,
+            atlasY = atlasY,
+            biomes = GridLayerCodec.decode(biomesEncoded, size),
+            elevations = GridLayerCodec.decode(elevationsEncoded, size),
+            rivers = GridLayerCodec.decode(riversEncoded, size),
+            roads = GridLayerCodec.decode(roadsEncoded, size)
+        )
+    }
+
+    private fun TtrpgPinEntity.toDomain(): TtrpgPin {
+        val cat = runCatching { TtrpgPinCategory.valueOf(categoryName) }
+            .getOrDefault(TtrpgPinCategory.GM_NOTE)
+        return TtrpgPin(
+            id = id,
+            regionId = regionId,
+            tileX = tileX,
+            tileY = tileY,
+            category = cat,
+            title = title,
+            specialtyType = PokeType.fromApi(specialtyTypeApi),
+            recommendedLevel = recommendedLevel,
+            linkedPokemonIds = linkedPokemonIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull() },
+            note = note,
+            discovered = discovered
+        )
+    }
+
+    private fun TtrpgPin.toEntity(): TtrpgPinEntity = TtrpgPinEntity(
+        id = id,
+        regionId = regionId,
+        tileX = tileX,
+        tileY = tileY,
+        categoryName = category.name,
+        title = title.trim().ifBlank { category.label },
+        specialtyTypeApi = specialtyType?.apiName ?: "",
+        recommendedLevel = recommendedLevel.coerceIn(1, 100),
+        linkedPokemonIdsCsv = linkedPokemonIds.joinToString(","),
+        note = note.trim(),
+        discovered = discovered
+    )
 }
+
