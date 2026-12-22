@@ -41,7 +41,7 @@ object ChunkedAtlasRenderer {
     private val landDistCache = object : LruCache<String, IntArray>(6) {}
 
     fun applyBudget(maxBytes: Int) {
-        val target = maxBytes.coerceIn(2 * 1024 * 1024, 24 * 1024 * 1024)
+        val target = maxBytes.coerceIn(4 * 1024 * 1024, 32 * 1024 * 1024)
         if (target != currentMaxBytes) {
             currentMaxBytes = target
             chunkCache.resize(target)
@@ -51,7 +51,7 @@ object ChunkedAtlasRenderer {
     fun cacheUsageBytes(): Long = chunkCache.size().toLong()
 
     fun trimMemory() {
-        chunkCache.trimToSize((currentMaxBytes / 3).coerceAtLeast(1024 * 1024))
+        chunkCache.trimToSize((currentMaxBytes / 3).coerceAtLeast(2 * 1024 * 1024))
         landDistCache.evictAll()
     }
 
@@ -69,7 +69,7 @@ object ChunkedAtlasRenderer {
         darkTheme: Boolean,
         rgb565: Boolean
     ): String =
-        "chk_${layer.code}_${lod.name}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
+        "chk_v2_${layer.code}_${lod.name}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
 
     fun getIfCached(key: String): ImageBitmap? = chunkCache.get(key)?.bitmap
 
@@ -164,16 +164,17 @@ object ChunkedAtlasRenderer {
         val s = t / 28f
         val waterDist = getLandDist(region)
 
+        val abyssSea = if (darkTheme) Color.rgb(6, 20, 42) else Color.rgb(14, 60, 110)
         val deepSea = if (darkTheme) Color.rgb(10, 29, 54) else Color.rgb(20, 80, 136)
         val midSea = if (darkTheme) Color.rgb(17, 56, 94) else Color.rgb(34, 126, 178)
-        val shallowSea = if (darkTheme) Color.rgb(28, 92, 138) else Color.rgb(72, 182, 218)
-        val foamColor = if (darkTheme) Color.argb(165, 186, 230, 253) else Color.argb(232, 244, 252, 255)
-        val shelfContour = if (darkTheme) Color.argb(60, 125, 211, 252) else Color.argb(80, 224, 242, 254)
-        canvas.drawColor(deepSea)
+        val shallowSea = if (darkTheme) Color.rgb(30, 98, 146) else Color.rgb(74, 186, 222)
+        val foamColor = if (darkTheme) Color.argb(175, 186, 230, 253) else Color.argb(238, 244, 252, 255)
+        val shelfContour = if (darkTheme) Color.argb(72, 125, 211, 252) else Color.argb(95, 224, 242, 254)
+        canvas.drawColor(abyssSea)
 
-        // Pass 1: Ocean bathymetry
+        // Pass 1: 4-band Ocean bathymetry & shelf contours
         sc.strokePaint.color = shelfContour
-        sc.strokePaint.strokeWidth = (1.8f * s).coerceAtLeast(0.8f)
+        sc.strokePaint.strokeWidth = (1.6f * s).coerceAtLeast(0.8f)
         for (y in sy until ey) {
             for (x in sx until ex) {
                 val biome = region.biomeAt(x, y)
@@ -184,14 +185,16 @@ object ChunkedAtlasRenderer {
                     biome == TtrpgBiome.FRESHWATER_LAKE -> if (darkTheme) biome.darkColorArgb.toInt() else biome.dayColorArgb.toInt()
                     d == 1 -> shallowSea
                     d == 2 -> midSea
-                    else -> deepSea
+                    d == 3 -> deepSea
+                    else -> abyssSea
                 }
                 canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
-                if (d == 1 && lod != MapLod.LOW) {
-                    if (y > 0 && waterDist[(y - 1) * w + x] >= 2) canvas.drawLine(left, top + 2f * s, left + t, top + 2f * s, sc.strokePaint)
-                    if (y < h - 1 && waterDist[(y + 1) * w + x] >= 2) canvas.drawLine(left, top + t - 2f * s, left + t, top + t - 2f * s, sc.strokePaint)
-                    if (x > 0 && waterDist[y * w + (x - 1)] >= 2) canvas.drawLine(left + 2f * s, top, left + 2f * s, top + t, sc.strokePaint)
-                    if (x < w - 1 && waterDist[y * w + (x + 1)] >= 2) canvas.drawLine(left + t - 2f * s, top, left + t - 2f * s, top + t, sc.strokePaint)
+                if ((d == 1 || d == 2) && lod != MapLod.LOW) {
+                    val nextD = d + 1
+                    if (y > 0 && waterDist[(y - 1) * w + x] >= nextD) canvas.drawLine(left, top + 2f * s, left + t, top + 2f * s, sc.strokePaint)
+                    if (y < h - 1 && waterDist[(y + 1) * w + x] >= nextD) canvas.drawLine(left, top + t - 2f * s, left + t, top + t - 2f * s, sc.strokePaint)
+                    if (x > 0 && waterDist[y * w + (x - 1)] >= nextD) canvas.drawLine(left + 2f * s, top, left + 2f * s, top + t, sc.strokePaint)
+                    if (x < w - 1 && waterDist[y * w + (x + 1)] >= nextD) canvas.drawLine(left + t - 2f * s, top, left + t - 2f * s, top + t, sc.strokePaint)
                 }
                 if (lod.drawProps && biome.isWater) {
                     RegionBitmapRenderer.drawTileProp(canvas, biome, left, top, t, s, x, y, region.seed, darkTheme, sc)
@@ -199,9 +202,9 @@ object ChunkedAtlasRenderer {
             }
         }
 
-        // Pass 2: Shoreline foam & drop shadow
-        val shoreRadius = t * 0.42f
-        val coastShadow = Color.argb(if (darkTheme) 94 else 70, 6, 26, 48)
+        // Pass 2: Shoreline foam & coastal drop shadow
+        val shoreRadius = t * 0.44f
+        val coastShadow = Color.argb(if (darkTheme) 108 else 82, 4, 22, 44)
         for (y in sy until ey) {
             for (x in sx until ex) {
                 if (region.biomeAt(x, y).isWater) continue
@@ -214,21 +217,24 @@ object ChunkedAtlasRenderer {
                 RegionBitmapRenderer.fillCornerRadii(sc.radii, !nL && !wL, !nL && !eL, !sL && !eL, !sL && !wL, shoreRadius)
                 if (!sL) {
                     sc.tilePaint.color = coastShadow
-                    sc.rect.set(left - 1f * s, top + 2f * s, left + t + 1f * s, top + t + 5f * s)
+                    sc.rect.set(left - 1.2f * s, top + 2.4f * s, left + t + 1.2f * s, top + t + 6f * s)
                     sc.path.reset(); sc.path.addRoundRect(sc.rect, sc.radii, Path.Direction.CW)
                     canvas.drawPath(sc.path, sc.tilePaint)
                 }
                 if (!nL || !sL || !wL || !eL) {
                     sc.tilePaint.color = foamColor
-                    sc.rect.set(left - 2.6f * s, top - 2.6f * s, left + t + 2.6f * s, top + t + 2.6f * s)
+                    sc.rect.set(left - 2.8f * s, top - 2.8f * s, left + t + 2.8f * s, top + t + 2.8f * s)
                     sc.path.reset(); sc.path.addRoundRect(sc.rect, sc.radii, Path.Direction.CW)
                     canvas.drawPath(sc.path, sc.tilePaint)
                 }
             }
         }
 
-        // Pass 3: Land hillshade + biome props
+        // Pass 3: Land hillshade, soft neighbor-biome transitions, directional cliffs & biome props
         val landRadius = t * 0.36f
+        val cliffShadowColor = Color.argb(if (darkTheme) 115 else 78, 15, 18, 28)
+        val cliffRimColor = Color.argb(if (darkTheme) 45 else 72, 255, 250, 235)
+        val featherStrip = (t * 0.24f).coerceAtLeast(1.5f)
         for (y in sy until ey) {
             for (x in sx until ex) {
                 val biome = region.biomeAt(x, y)
@@ -239,14 +245,20 @@ object ChunkedAtlasRenderer {
                 val baseColor = if (darkTheme) biome.darkColorArgb.toInt() else biome.dayColorArgb.toInt()
                 val eastElev = region.elevationAt((x + 1).coerceAtMost(w - 1), y)
                 val southElev = region.elevationAt(x, (y + 1).coerceAtMost(h - 1))
-                val slope = ((elev - eastElev) + (elev - southElev)) * 0.0045f
-                val shade = (1f + slope.coerceIn(-0.15f, 0.15f) + ((RegionBitmapRenderer.hash(x, y, region.seed) - 0.5f) * 0.05f))
+                val westElev = region.elevationAt((x - 1).coerceAtLeast(0), y)
+                val northElev = region.elevationAt(x, (y - 1).coerceAtLeast(0))
+                val slope = ((elev - eastElev) + (elev - southElev)) * 0.0052f
+                val shade = (1f + slope.coerceIn(-0.18f, 0.18f) + ((RegionBitmapRenderer.hash(x, y, region.seed) - 0.5f) * 0.055f))
                 sc.tilePaint.color = RegionBitmapRenderer.scaleBrightness(baseColor, shade)
 
-                val nL = !region.biomeAt(x, y - 1).isWater
-                val sL = !region.biomeAt(x, y + 1).isWater
-                val wL = !region.biomeAt(x - 1, y).isWater
-                val eL = !region.biomeAt(x + 1, y).isWater
+                val nB = region.biomeAt(x, y - 1)
+                val sB = region.biomeAt(x, y + 1)
+                val wB = region.biomeAt(x - 1, y)
+                val eB = region.biomeAt(x + 1, y)
+                val nL = !nB.isWater
+                val sL = !sB.isWater
+                val wL = !wB.isWater
+                val eL = !eB.isWater
                 if (!nL || !sL || !wL || !eL) {
                     RegionBitmapRenderer.fillCornerRadii(sc.radii, !nL && !wL, !nL && !eL, !sL && !eL, !sL && !wL, landRadius)
                     sc.rect.set(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f)
@@ -255,6 +267,45 @@ object ChunkedAtlasRenderer {
                 } else {
                     canvas.drawRect(left - 0.5f, top - 0.5f, left + t + 0.5f, top + t + 0.5f, sc.tilePaint)
                 }
+
+                // Soft feathered edge blending between adjacent differing land biomes
+                if (lod != MapLod.LOW) {
+                    fun blendEdge(nb: TtrpgBiome, x0: Float, y0: Float, x1: Float, y1: Float) {
+                        val nc = if (darkTheme) nb.darkColorArgb.toInt() else nb.dayColorArgb.toInt()
+                        sc.detailPaint.color = Color.argb(88, Color.red(nc), Color.green(nc), Color.blue(nc))
+                        canvas.drawRect(x0, y0, x1, y1, sc.detailPaint)
+                    }
+                    if (nL && nB != biome && nB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
+                        blendEdge(nB, left, top, left + t, top + featherStrip)
+                    }
+                    if (sL && sB != biome && sB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
+                        blendEdge(sB, left, top + t - featherStrip, left + t, top + t)
+                    }
+                    if (wL && wB != biome && wB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
+                        blendEdge(wB, left, top, left + featherStrip, top + t)
+                    }
+                    if (eL && eB != biome && eB != TtrpgBiome.URBAN_METRO && biome != TtrpgBiome.URBAN_METRO) {
+                        blendEdge(eB, left + t - featherStrip, top, left + t, top + t)
+                    }
+                }
+
+                // Sculpted cliff/ridge steps & sunlit top rims wherever elevation shifts sharply
+                val cliffThreshold = 12
+                sc.detailPaint.color = cliffShadowColor
+                if (sL && elev - southElev >= cliffThreshold) {
+                    canvas.drawRect(left, top + t - 4.2f * s, left + t, top + t + 0.5f, sc.detailPaint)
+                }
+                if (eL && elev - eastElev >= cliffThreshold) {
+                    canvas.drawRect(left + t - 3.6f * s, top, left + t + 0.5f, top + t, sc.detailPaint)
+                }
+                sc.detailPaint.color = cliffRimColor
+                if (nL && elev - northElev >= cliffThreshold) {
+                    canvas.drawRect(left, top, left + t, top + 2.2f * s, sc.detailPaint)
+                }
+                if (wL && elev - westElev >= cliffThreshold) {
+                    canvas.drawRect(left, top, left + 2.2f * s, top + t, sc.detailPaint)
+                }
+
                 if (lod.drawProps) {
                     RegionBitmapRenderer.drawTileProp(canvas, biome, left, top, t, s, x, y, region.seed, darkTheme, sc)
                 }

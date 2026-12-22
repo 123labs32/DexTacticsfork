@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -149,24 +150,46 @@ fun PokedexScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            text = "Pokédex",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(ScannerCyan)
+                                        .border(2.dp, TacticalBorder, androidx.compose.foundation.shape.CircleShape)
+                                )
+                                Box(Modifier.size(4.5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(SensorCrimson))
+                                Box(Modifier.size(4.5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(TacticalAmber))
+                                Box(Modifier.size(4.5.dp).clip(androidx.compose.foundation.shape.CircleShape).background(TacticalEmerald))
+                            }
+                            Text(
+                                text = "Pokédex",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "${pokemonList.size} / $totalIndexedCount",
-                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                                fontSize = 11.5.sp,
                                 color = SlateMuted
                             )
                             Text("·", color = SlateMuted)
                             Text(
                                 text = "$cachedCount offline",
-                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                                fontSize = 11.5.sp,
                                 color = TacticalEmerald
                             )
                         }

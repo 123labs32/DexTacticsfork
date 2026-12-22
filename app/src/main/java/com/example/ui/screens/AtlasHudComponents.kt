@@ -45,6 +45,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -367,77 +371,122 @@ fun LivingActorDialog(
     onOpenDossier: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = TacticalSurface, tonalElevation = 6.dp) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (actor) {
-                    is LivingActorInspection.Ferry -> {
-                        val v = actor.vessel
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.DirectionsBoat, contentDescription = null, tint = ScannerCyan)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(v.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = IceWhite)
-                                Text("${v.fromName} → ${v.toName}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+    val sheetTitle = when (actor) {
+        is LivingActorInspection.Ferry -> actor.vessel.label
+        is LivingActorInspection.Roamer -> actor.roamer.displayName
+        is LivingActorInspection.Outbreak -> "${actor.outbreak.displayName} Outbreak"
+    }
+    val sheetAccent = when (actor) {
+        is LivingActorInspection.Ferry -> ScannerCyan
+        is LivingActorInspection.Roamer -> TacticalAmber
+        is LivingActorInspection.Outbreak -> TacticalEmerald
+    }
+    com.example.ui.components.FieldSheet(
+        title = sheetTitle,
+        accent = sheetAccent,
+        onDismiss = onDismiss
+    ) {
+        Column(modifier = Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (actor) {
+                is LivingActorInspection.Ferry -> {
+                    val v = actor.vessel
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.DirectionsBoat, contentDescription = null, tint = ScannerCyan)
+                        Text("${v.fromName} → ${v.toName}", style = MaterialTheme.typography.titleSmall, color = IceWhite)
+                    }
+                    Text(
+                        "Currently ${(v.progress * 100).roundToInt()}% along crossing. Board to sail your Party directly to ${v.toName}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateLight
+                    )
+                    Button(
+                        onClick = { onBoardFerry(v.destTileX, v.destTileY); onDismiss() },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk)
+                    ) {
+                        Text("Board Ferry to ${v.toName}", fontWeight = FontWeight.Bold)
+                    }
+                }
+                is LivingActorInspection.Roamer -> {
+                    val r = actor.roamer
+                    val weathersTxt = r.preferredWeathers.joinToString(" / ") { it.label }.ifBlank { "Any" }
+                    val timesTxt = r.preferredTimes.joinToString(" / ") { it.label }.ifBlank { "Any" }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PokemonArtwork(url = artworkUrlFor(r.speciesId, shinyMode), contentDescription = r.displayName, size = 60.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${r.epithet} · Lv.${r.level}", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                r.types.forEach { TypeBadge(it, compact = true) }
                             }
-                            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close", tint = SlateMuted) }
                         }
-                        Text(
-                            "Currently ${(v.progress * 100).roundToInt()}% along crossing. Board to sail your Party directly to ${v.toName}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateLight
-                        )
+                    }
+                    com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    r.activityLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (r.isPeakActivity) TacticalAmber else if (r.isBoosted) TacticalEmerald else ScannerCyan
+                                )
+                                Text(
+                                    "Speed ${String.format("%.2f", r.speedMultiplier)}× · ${r.domain.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateLight,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Text(
+                                "Weather affinity: $weathersTxt${if (r.isWeatherActive) " (ACTIVE)" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (r.isWeatherActive) TacticalEmerald else SlateLight
+                            )
+                            Text(
+                                "Time window: $timesTxt${if (r.isTimeActive) " (ACTIVE)" else ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (r.isTimeActive) TacticalEmerald else SlateLight
+                            )
+                            Text(
+                                "Last sighted in ${r.zoneName.ifBlank { r.habitatLabel }} (${r.tileX}, ${r.tileY})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { onOpenDossier(r.speciesId); onDismiss() }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
                         Button(
-                            onClick = { onBoardFerry(v.destTileX, v.destTileY); onDismiss() },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk)
+                            onClick = { onSendToArena(r.speciesId, r.level, weather); onDismiss() },
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = DarkInk)
                         ) {
-                            Text("Board Ferry to ${v.toName}", fontWeight = FontWeight.Bold)
+                            Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Battle", fontWeight = FontWeight.Bold)
                         }
                     }
-                    is LivingActorInspection.Roamer -> {
-                        val r = actor.roamer
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PokemonArtwork(url = artworkUrlFor(r.speciesId, shinyMode), contentDescription = r.displayName, size = 56.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(r.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = TacticalAmber)
-                                Text("Roaming Legendary · Lv.${r.level}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { r.types.forEach { TypeBadge(it) } }
-                            }
-                        }
-                        Text("Spotted crossing ${r.habitatLabel} near (${r.tileX}, ${r.tileY}). Active weather: ${weather.label}.", style = MaterialTheme.typography.bodySmall, color = SlateLight)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { onOpenDossier(r.speciesId); onDismiss() }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
-                            Button(
-                                onClick = { onSendToArena(r.speciesId, r.level, weather); onDismiss() },
-                                modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = Color.White)
-                            ) {
-                                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Battle", fontWeight = FontWeight.Bold)
-                            }
+                }
+                is LivingActorInspection.Outbreak -> {
+                    val ob = actor.outbreak
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PokemonArtwork(url = artworkUrlFor(ob.speciesId, shinyMode), contentDescription = ob.displayName, size = 56.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Lv.${ob.level} · ${ob.shinyMultiplier}× Shiny · ${ob.remainingHours}h left", style = MaterialTheme.typography.labelSmall, color = TacticalAmber, fontFamily = FontFamily.Monospace)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { ob.types.forEach { TypeBadge(it) } }
                         }
                     }
-                    is LivingActorInspection.Outbreak -> {
-                        val ob = actor.outbreak
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PokemonArtwork(url = artworkUrlFor(ob.speciesId, shinyMode), contentDescription = ob.displayName, size = 56.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${ob.displayName} Outbreak!", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = TacticalEmerald)
-                                Text("Lv.${ob.level} · ${ob.shinyMultiplier}× Shiny · ${ob.remainingHours}h left", style = MaterialTheme.typography.labelSmall, color = TacticalAmber, fontFamily = FontFamily.Monospace)
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { ob.types.forEach { TypeBadge(it) } }
-                            }
-                        }
-                        Text("Mass sighting inside ${ob.biomeName} (${ob.tileX}, ${ob.tileY}). Weather: ${weather.label}.", style = MaterialTheme.typography.bodySmall, color = SlateLight)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { onOpenDossier(ob.speciesId); onDismiss() }, modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
-                            Button(
-                                onClick = { onSendToArena(ob.speciesId, ob.level, weather); onDismiss() },
-                                modifier = Modifier.weight(1f).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk)
-                            ) {
-                                Text("Battle", fontWeight = FontWeight.Bold)
-                            }
+                    Text("Mass sighting inside ${ob.biomeName} (${ob.tileX}, ${ob.tileY}). Weather: ${weather.label}.", style = MaterialTheme.typography.bodySmall, color = SlateLight)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { onOpenDossier(ob.speciesId); onDismiss() }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
+                        Button(
+                            onClick = { onSendToArena(ob.speciesId, ob.level, weather); onDismiss() },
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk)
+                        ) {
+                            Text("Battle", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -445,3 +494,125 @@ fun LivingActorDialog(
         }
     }
 }
+
+/**
+ * Compact cartographic Compass Rose + dynamic distance Scale Bar drawn directly on Canvas.
+ */
+@Composable
+fun CompassRoseAndScaleBar(
+    tileScreenPx: Float,
+    modifier: Modifier = Modifier
+) {
+    val kmPerTile = 8.0f
+    val targetKm = when {
+        tileScreenPx * 5f >= 120f -> 10
+        tileScreenPx * 5f >= 60f -> 25
+        else -> 40
+    }
+    val barPx = ((targetKm / kmPerTile) * tileScreenPx).coerceIn(36f, 110f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(TacticalSurface.copy(alpha = 0.88f))
+            .border(1.dp, TacticalBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.size(20.dp)) {
+            val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+            val r = size.minDimension * 0.46f
+            drawCircle(color = androidx.compose.ui.graphics.Color(0xFF6E6758), radius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
+            val north = androidx.compose.ui.graphics.Path().apply {
+                moveTo(c.x, c.y - r)
+                lineTo(c.x - r * 0.3f, c.y)
+                lineTo(c.x + r * 0.3f, c.y)
+                close()
+            }
+            val south = androidx.compose.ui.graphics.Path().apply {
+                moveTo(c.x, c.y + r)
+                lineTo(c.x - r * 0.3f, c.y)
+                lineTo(c.x + r * 0.3f, c.y)
+                close()
+            }
+            drawPath(north, androidx.compose.ui.graphics.Color(0xFFC83232))
+            drawPath(south, androidx.compose.ui.graphics.Color(0xFF6E6758))
+        }
+        Column(horizontalAlignment = Alignment.Start) {
+            Text(
+                text = "N · ${targetKm} km",
+                fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
+                fontSize = 9.5.sp,
+                color = IceWhite,
+                maxLines = 1
+            )
+            Box(
+                modifier = Modifier
+                    .width((barPx / androidx.compose.ui.platform.LocalDensity.current.density).dp)
+                    .height(3.dp)
+                    .background(IceWhite)
+            )
+        }
+    }
+}
+
+/**
+ * Species & Zone Finder bottom sheet: search any Pokemon and highlight matching habitat zones,
+ * shrine pins, or active roamers directly on the Atlas map canvas.
+ */
+@Composable
+fun SpeciesFinderSheet(
+    allPokemon: List<com.example.domain.PokemonSummary>,
+    activeHitName: String?,
+    activeHitCount: Int,
+    shinyMode: Boolean,
+    onSelectSpecies: (com.example.domain.PokemonSummary) -> Unit,
+    onClearFilter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(allPokemon, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) allPokemon.take(40)
+        else allPokemon.filter {
+            it.displayName.lowercase().contains(q) || it.id.toString() == q
+        }.take(40)
+    }
+    com.example.ui.components.FieldSheet(
+        title = "Species & Zone Finder",
+        subtitle = if (activeHitName != null) "Showing $activeHitCount hit${if (activeHitCount == 1) "" else "s"} for $activeHitName" else "Highlight habitats, shrines & roamers",
+        accent = ScannerCyan,
+        onDismiss = onDismiss
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search Pokemon name or #ID") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            if (activeHitName != null) {
+                OutlinedButton(onClick = { onClearFilter(); onDismiss() }, shape = RoundedCornerShape(6.dp)) {
+                    Text("Clear")
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.height(320.dp)) {
+            items(matches.size, key = { matches[it].id }) { idx ->
+                val p = matches[idx]
+                com.example.ui.components.LedgerRow(
+                    title = p.displayName,
+                    subtitle = "#${p.id.toString().padStart(3, '0')}",
+                    leading = { PokemonArtwork(artworkUrlFor(p.id, shinyMode), p.displayName, 34.dp) },
+                    onClick = {
+                        onSelectSpecies(p)
+                        onDismiss()
+                    }
+                )
+            }
+        }
+    }
+}
+

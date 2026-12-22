@@ -90,6 +90,21 @@ data class FerryVessel(
     val destTileY: Int = 0
 )
 
+enum class RoamerDomain(val label: String) {
+    LAND("Overland Trails"),
+    WATER("Ocean Currents"),
+    HIGHLAND("Highland Ridges"),
+    SKY("High Skies")
+}
+
+data class RoamerProfile(
+    val domain: RoamerDomain,
+    val speedMultiplier: Float,
+    val preferredWeathers: Set<RegionWeather>,
+    val preferredTimes: Set<TimeOfDay>,
+    val epithet: String
+)
+
 data class RoamingActor(
     val id: String,
     val speciesId: Int,
@@ -101,7 +116,36 @@ data class RoamingActor(
     val tileY: Int,
     val level: Int,
     val habitatLabel: String,
-    val trail: List<Pair<Float, Float>>
+    val trail: List<Pair<Float, Float>>,
+    val pathWaypoints: List<Pair<Float, Float>> = emptyList(),
+    val domain: RoamerDomain = RoamerDomain.LAND,
+    val speedMultiplier: Float = 1.0f,
+    val preferredWeathers: Set<RegionWeather> = emptySet(),
+    val preferredTimes: Set<TimeOfDay> = emptySet(),
+    val isWeatherActive: Boolean = false,
+    val isTimeActive: Boolean = false,
+    val zoneName: String = "",
+    val epithet: String = "Wandering Legend"
+) {
+    val isBoosted: Boolean get() = isWeatherActive || isTimeActive
+    val isPeakActivity: Boolean get() = isWeatherActive && isTimeActive
+    val activityLabel: String
+        get() = when {
+            isPeakActivity -> "PEAK ACTIVITY"
+            isWeatherActive -> "WEATHER MATCH"
+            isTimeActive -> "TIME MATCH"
+            else -> "ROAMING"
+        }
+}
+
+data class RoamerAlert(
+    val roamerId: String,
+    val speciesId: Int,
+    val displayName: String,
+    val tileX: Int,
+    val tileY: Int,
+    val reason: String,
+    val isPeak: Boolean
 )
 
 data class MassOutbreak(
@@ -279,13 +323,162 @@ object WorldSimulationEngine {
         return vessels
     }
 
-    /** Generates 1–2 wandering legendary actors drifting smoothly along habitat loops. */
+    private val waypointLock = Any()
+    private val waypointCache = LinkedHashMap<String, List<Pair<Float, Float>>>(16, 0.75f, true)
+
+    fun clearRoamerCache() {
+        synchronized(waypointLock) { waypointCache.clear() }
+    }
+
+    /** Authentic per-species domain, speed, and weather/time affinity table. */
+    fun profileForRoamer(speciesId: Int, types: List<PokeType>): RoamerProfile = when (speciesId) {
+        144 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.00f, setOf(RegionWeather.SNOW, RegionWeather.MIST), setOf(TimeOfDay.DAWN, TimeOfDay.NIGHT), "Frostwing Sentinel")
+        145 -> RoamerProfile(RoamerDomain.SKY, 1.38f, setOf(RegionWeather.STORM, RegionWeather.RAIN), setOf(TimeOfDay.DUSK, TimeOfDay.DAY), "Thundercloud Strider")
+        146 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.24f, setOf(RegionWeather.SUN, RegionWeather.CLEAR), setOf(TimeOfDay.DAY, TimeOfDay.DAWN), "Solar Crest Phoenix")
+        243 -> RoamerProfile(RoamerDomain.LAND, 1.48f, setOf(RegionWeather.STORM, RegionWeather.RAIN), setOf(TimeOfDay.DAY, TimeOfDay.DUSK), "Thunderhead Sprinter")
+        244 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.22f, setOf(RegionWeather.SUN, RegionWeather.SAND), setOf(TimeOfDay.DAY), "Volcanic Runner")
+        245 -> RoamerProfile(RoamerDomain.WATER, 1.18f, setOf(RegionWeather.RAIN, RegionWeather.MIST), setOf(TimeOfDay.DAWN, TimeOfDay.NIGHT), "North Wind Purifier")
+        380 -> RoamerProfile(RoamerDomain.SKY, 1.46f, setOf(RegionWeather.CLEAR, RegionWeather.MIST), setOf(TimeOfDay.DAWN, TimeOfDay.DAY), "Eon Sky Dancer")
+        381 -> RoamerProfile(RoamerDomain.SKY, 1.55f, setOf(RegionWeather.CLEAR, RegionWeather.SUN), setOf(TimeOfDay.DAY, TimeOfDay.DUSK), "Jetstream Voyager")
+        481 -> RoamerProfile(RoamerDomain.WATER, 1.10f, setOf(RegionWeather.MIST, RegionWeather.CLEAR), setOf(TimeOfDay.DAWN, TimeOfDay.DUSK), "Lakebound Spirit")
+        488 -> RoamerProfile(RoamerDomain.SKY, 0.96f, setOf(RegionWeather.MIST, RegionWeather.CLEAR), setOf(TimeOfDay.NIGHT, TimeOfDay.DUSK), "Lunar Wing Guardian")
+        641 -> RoamerProfile(RoamerDomain.SKY, 1.40f, setOf(RegionWeather.STORM, RegionWeather.RAIN), setOf(TimeOfDay.DAY), "Gale Force Nomad")
+        642 -> RoamerProfile(RoamerDomain.SKY, 1.42f, setOf(RegionWeather.STORM), setOf(TimeOfDay.DUSK, TimeOfDay.NIGHT), "Lightning Herald")
+        645 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.12f, setOf(RegionWeather.SAND, RegionWeather.SUN), setOf(TimeOfDay.DAY, TimeOfDay.DUSK), "Harvest Ridge Lord")
+        894 -> RoamerProfile(RoamerDomain.LAND, 1.68f, setOf(RegionWeather.STORM, RegionWeather.CLEAR), setOf(TimeOfDay.DAY), "Surge Phantom")
+        895 -> RoamerProfile(RoamerDomain.HIGHLAND, 0.92f, setOf(RegionWeather.MIST, RegionWeather.STORM), setOf(TimeOfDay.NIGHT), "Ancient Wyrm Core")
+        1001 -> RoamerProfile(RoamerDomain.LAND, 0.84f, setOf(RegionWeather.RAIN, RegionWeather.MIST), setOf(TimeOfDay.DUSK, TimeOfDay.NIGHT), "Withering Tablet")
+        1002 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.35f, setOf(RegionWeather.SNOW, RegionWeather.MIST), setOf(TimeOfDay.NIGHT, TimeOfDay.DAWN), "Ruinous Snowblade")
+        1003 -> RoamerProfile(RoamerDomain.HIGHLAND, 0.78f, setOf(RegionWeather.SAND, RegionWeather.MIST), setOf(TimeOfDay.NIGHT), "Chasm Vessel")
+        1004 -> RoamerProfile(RoamerDomain.HIGHLAND, 1.16f, setOf(RegionWeather.SUN, RegionWeather.SAND), setOf(TimeOfDay.DUSK, TimeOfDay.NIGHT), "Ember Bead Spirit")
+        else -> {
+            val domain = when {
+                PokeType.WATER in types -> RoamerDomain.WATER
+                PokeType.FLYING in types -> RoamerDomain.SKY
+                PokeType.ROCK in types || PokeType.ICE in types || PokeType.FIRE in types -> RoamerDomain.HIGHLAND
+                else -> RoamerDomain.LAND
+            }
+            val weathers = when {
+                PokeType.WATER in types -> setOf(RegionWeather.RAIN, RegionWeather.MIST)
+                PokeType.ELECTRIC in types -> setOf(RegionWeather.STORM, RegionWeather.RAIN)
+                PokeType.FIRE in types -> setOf(RegionWeather.SUN)
+                PokeType.ICE in types -> setOf(RegionWeather.SNOW)
+                PokeType.ROCK in types || PokeType.GROUND in types -> setOf(RegionWeather.SAND)
+                else -> setOf(RegionWeather.CLEAR, RegionWeather.MIST)
+            }
+            val times = if (PokeType.DARK in types || PokeType.GHOST in types) setOf(TimeOfDay.NIGHT, TimeOfDay.DUSK) else setOf(TimeOfDay.DAY, TimeOfDay.DAWN)
+            RoamerProfile(domain, 1.05f, weathers, times, "Wandering Legend")
+        }
+    }
+
+    private fun tileMatchesDomain(region: TtrpgRegion, x: Int, y: Int, domain: RoamerDomain): Boolean {
+        val b = region.biomeAt(x, y)
+        return when (domain) {
+            RoamerDomain.WATER -> b.isWater || b == TtrpgBiome.BEACH_COAST || b == TtrpgBiome.FRESHWATER_LAKE || b == TtrpgBiome.SWAMP_MARSH
+            RoamerDomain.HIGHLAND -> !b.isWater && (b in setOf(
+                TtrpgBiome.HIGHLAND_HILLS, TtrpgBiome.MOUNTAIN_PEAK, TtrpgBiome.SNOW_ALPINE,
+                TtrpgBiome.VOLCANIC_CALDERA, TtrpgBiome.BADLANDS_CANYON, TtrpgBiome.VICTORY_PASS,
+                TtrpgBiome.TUNDRA, TtrpgBiome.ANCIENT_RUINS
+            ) || region.elevationAt(x, y) >= 50)
+            RoamerDomain.LAND -> !b.isWater && b != TtrpgBiome.URBAN_METRO && b != TtrpgBiome.HARBOR_PIER
+            RoamerDomain.SKY -> true
+        }
+    }
+
+    private fun getOrBuildWaypoints(
+        region: TtrpgRegion,
+        speciesId: Int,
+        domain: RoamerDomain,
+        slotIndex: Int
+    ): List<Pair<Float, Float>> {
+        val key = "${region.id}_${region.seed}_${speciesId}_${domain.name}_$slotIndex"
+        synchronized(waypointLock) {
+            waypointCache[key]?.let { return it }
+        }
+        val w = region.width.coerceAtLeast(4)
+        val h = region.height.coerceAtLeast(4)
+        val candidates = ArrayList<Pair<Int, Int>>()
+        val step = if (w * h > 2800) 3 else 2
+        for (y in 2 until h - 2 step step) {
+            for (x in 2 until w - 2 step step) {
+                if (tileMatchesDomain(region, x, y, domain)) candidates.add(x to y)
+            }
+        }
+        // Fallback if domain is scarce (e.g. arid map with little water)
+        if (candidates.size < 4) {
+            candidates.clear()
+            for (y in 2 until h - 2 step step) {
+                for (x in 2 until w - 2 step step) {
+                    val b = region.biomeAt(x, y)
+                    val ok = if (domain == RoamerDomain.WATER) b.isWater || b == TtrpgBiome.BEACH_COAST else !b.isWater
+                    if (ok) candidates.add(x to y)
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            candidates.add(w / 2 to h / 2)
+        }
+
+        var rng = BattleRngState(region.seed xor (speciesId.toLong() * 0x517CC1B727220A95L) xor (slotIndex * 9973L))
+        val targetPoints = (if (w >= 60) 7 else 5).coerceAtMost(candidates.size)
+        val chosen = ArrayList<Pair<Int, Int>>(targetPoints)
+        val (firstIdx, n1) = rng.nextInt(candidates.size)
+        rng = n1
+        chosen.add(candidates[firstIdx])
+
+        // Pick well-spaced connected habitat waypoints (minimum spacing, capped max jump)
+        val minDistSq = (w * 0.14f) * (w * 0.14f)
+        val maxDistSq = (w * 0.48f) * (w * 0.48f)
+        repeat(targetPoints - 1) {
+            val prev = chosen.last()
+            val good = candidates.filter { cand ->
+                val dx = (cand.first - prev.first).toFloat()
+                val dy = (cand.second - prev.second).toFloat()
+                val d2 = dx * dx + dy * dy
+                d2 in minDistSq..maxDistSq && chosen.none { it == cand }
+            }.ifEmpty {
+                candidates.filter { cand -> chosen.none { it == cand } }
+            }
+            if (good.isEmpty()) return@repeat
+            val (pick, next) = rng.nextInt(good.size)
+            rng = next
+            chosen.add(good[pick])
+        }
+
+        val floatPts = chosen.map { (x, y) -> (x + 0.5f) to (y + 0.5f) }
+        synchronized(waypointLock) {
+            waypointCache[key] = floatPts
+            while (waypointCache.size > 24) {
+                waypointCache.remove(waypointCache.entries.iterator().next().key)
+            }
+        }
+        return floatPts
+    }
+
+    private fun sampleClosedPath(pts: List<Pair<Float, Float>>, uRaw: Float): Pair<Float, Float> {
+        if (pts.isEmpty()) return 0.5f to 0.5f
+        if (pts.size == 1) return pts[0]
+        val u = ((uRaw % 1f) + 1f) % 1f
+        val scaled = u * pts.size
+        val idx = scaled.toInt().coerceIn(0, pts.size - 1)
+        val next = (idx + 1) % pts.size
+        val f = scaled - idx
+        // Smoothstep easing gently curves speed at waypoints without snapping
+        val s = f * f * (3f - 2f * f)
+        val a = pts[idx]
+        val b = pts[next]
+        return (a.first + (b.first - a.first) * s) to (a.second + (b.second - a.second) * s)
+    }
+
+    /** Generates 2–3 authentic roaming legendaries moving along real habitat-matched waypoint loops. */
     fun computeRoamers(
         world: TtrpgWorld,
         region: TtrpgRegion,
         clockHour: Int,
         animPhase: Float,
-        allPokemon: List<PokemonSummary>
+        allPokemon: List<PokemonSummary>,
+        activeWeather: RegionWeather = RegionWeather.CLEAR,
+        ecologyMap: RegionEcologyMap? = null
     ): List<RoamingActor> {
         val pool = if (allPokemon.size >= 40) allPokemon else emptyList()
         val roamerPool = pool.filter { it.id in PokemonEcologyEngine.roamingIconicIds && PokemonEcologyEngine.generationOf(it.id) in world.allowedGenerations }
@@ -294,50 +487,91 @@ object WorldSimulationEngine {
                     PokemonSummary(243, "raikou", "Raikou", listOf(PokeType.ELECTRIC), bst = 580),
                     PokemonSummary(244, "entei", "Entei", listOf(PokeType.FIRE), bst = 580),
                     PokemonSummary(245, "suicune", "Suicune", listOf(PokeType.WATER), bst = 580),
+                    PokemonSummary(144, "articuno", "Articuno", listOf(PokeType.ICE, PokeType.FLYING), bst = 580),
+                    PokemonSummary(145, "zapdos", "Zapdos", listOf(PokeType.ELECTRIC, PokeType.FLYING), bst = 580),
                     PokemonSummary(380, "latias", "Latias", listOf(PokeType.DRAGON, PokeType.PSYCHIC), bst = 600),
                     PokemonSummary(381, "latios", "Latios", listOf(PokeType.DRAGON, PokeType.PSYCHIC), bst = 600)
                 )
             }
-        val count = if (region.width >= 60) 2 else 1
+        val count = when {
+            region.width >= 72 -> 3
+            region.width >= 52 -> 2
+            else -> 1
+        }.coerceAtMost(roamerPool.size)
+        val tod = TimeOfDay.fromHour(clockHour)
         var rng = BattleRngState(region.seed xor 0x5A17L)
+        val pickedIds = HashSet<Int>()
         val result = ArrayList<RoamingActor>(count)
+
         for (i in 0 until count) {
-            val (pickIdx, n1) = rng.nextInt(roamerPool.size)
-            val (rxBase, n2) = rng.nextInt((region.width - 10).coerceAtLeast(1))
-            val (ryBase, n3) = rng.nextInt((region.height - 10).coerceAtLeast(1))
-            rng = n3
-            val species = roamerPool[pickIdx]
-            val centerX = (5 + rxBase).toFloat()
-            val centerY = (5 + ryBase).toFloat()
-            val radX = (region.width * 0.14f).coerceIn(4f, 10f)
-            val radY = (region.height * 0.14f).coerceIn(3f, 8f)
-            val angle = ((clockHour * 0.38f) + (animPhase * 2f * PI.toFloat()) + i * 2.1f)
-            val cx = (centerX + cos(angle) * radX).coerceIn(1.5f, region.width - 1.5f)
-            val cy = (centerY + sin(angle * 0.9f) * radY).coerceIn(1.5f, region.height - 1.5f)
-            val trail = (1..5).map { step ->
-                val a = angle - step * 0.22f
-                (centerX + cos(a) * radX).coerceIn(1.5f, region.width - 1.5f) to
-                    (centerY + sin(a * 0.9f) * radY).coerceIn(1.5f, region.height - 1.5f)
-            }
+            val available = roamerPool.filter { it.id !in pickedIds }.ifEmpty { roamerPool }
+            val (pickIdx, n1) = rng.nextInt(available.size)
+            rng = n1
+            val species = available[pickIdx]
+            pickedIds.add(species.id)
+            val profile = profileForRoamer(species.id, species.types)
+            val waypoints = getOrBuildWaypoints(region, species.id, profile.domain, i)
+
+            val weatherActive = activeWeather in profile.preferredWeathers
+            val timeActive = tod in profile.preferredTimes
+            val effectiveSpeed = profile.speedMultiplier * (if (weatherActive) 1.25f else 1f) * (if (timeActive) 1.12f else 1f)
+            val baseU = (clockHour * 0.045f * effectiveSpeed) + (animPhase * 0.5f * effectiveSpeed) + i * 0.31f
+            val (cx, cy) = sampleClosedPath(waypoints, baseU)
+            val trail = (1..6).map { step -> sampleClosedPath(waypoints, baseU - step * 0.022f) }
+
             val tx = cx.toInt().coerceIn(0, region.width - 1)
             val ty = cy.toInt().coerceIn(0, region.height - 1)
             val biome = region.biomeAt(tx, ty)
+            val zoneName = ecologyMap?.zoneAt(tx, ty)?.name ?: biome.displayName
             result += RoamingActor(
-                id = "roamer_${region.id}_$i",
+                id = "roamer_${region.id}_${species.id}",
                 speciesId = species.id,
                 displayName = species.displayName,
                 types = species.types,
-                curX = cx,
-                curY = cy,
+                curX = cx.coerceIn(0.6f, region.width - 0.6f),
+                curY = cy.coerceIn(0.6f, region.height - 0.6f),
                 tileX = tx,
                 tileY = ty,
-                level = (region.maxLevel + 5).coerceIn(40, 75),
+                level = (region.maxLevel + 5).coerceIn(45, 80),
                 habitatLabel = biome.displayName,
-                trail = trail
+                trail = trail,
+                pathWaypoints = waypoints,
+                domain = profile.domain,
+                speedMultiplier = profile.speedMultiplier,
+                preferredWeathers = profile.preferredWeathers,
+                preferredTimes = profile.preferredTimes,
+                isWeatherActive = weatherActive,
+                isTimeActive = timeActive,
+                zoneName = zoneName,
+                epithet = profile.epithet
             )
         }
         return result
     }
+
+    /** Identifies live roamer sighting alerts when weather/time aligns or the party draws close. */
+    fun computeRoamerAlerts(
+        roamers: List<RoamingActor>,
+        partyX: Int,
+        partyY: Int
+    ): List<RoamerAlert> = roamers.mapNotNull { r ->
+        val dist = kotlin.math.abs(r.tileX - partyX) + kotlin.math.abs(r.tileY - partyY)
+        val reason = when {
+            dist <= 8 -> "Nearby (${dist} tiles)"
+            r.isPeakActivity -> "Peak weather & time"
+            r.isWeatherActive -> "Weather boost active"
+            else -> null
+        } ?: return@mapNotNull null
+        RoamerAlert(
+            roamerId = r.id,
+            speciesId = r.speciesId,
+            displayName = r.displayName,
+            tileX = r.tileX,
+            tileY = r.tileY,
+            reason = reason,
+            isPeak = r.isPeakActivity || dist <= 8
+        )
+    }.sortedByDescending { it.isPeak }
 
     /** Generates 2–3 rotating Mass Outbreaks per region every 6 in-game hours. */
     fun computeOutbreaks(

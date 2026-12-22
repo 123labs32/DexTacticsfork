@@ -23,9 +23,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BattleLogEntity::class,
         TtrpgWorldEntity::class,
         TtrpgRegionEntity::class,
-        TtrpgPinEntity::class
+        TtrpgPinEntity::class,
+        PcBoxEntity::class,
+        TrainerProfileEntity::class,
+        ExpeditionLogEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class DexDatabase : RoomDatabase() {
@@ -159,6 +162,64 @@ abstract class DexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pc_box_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `pokemonId` INTEGER NOT NULL,
+                        `speciesName` TEXT NOT NULL,
+                        `nickname` TEXT NOT NULL,
+                        `level` INTEGER NOT NULL,
+                        `isShiny` INTEGER NOT NULL,
+                        `ballName` TEXT NOT NULL,
+                        `caughtLocation` TEXT NOT NULL,
+                        `boxName` TEXT NOT NULL,
+                        `loyalty` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `caughtAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pc_box_entries_boxName` ON `pc_box_entries` (`boxName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pc_box_entries_pokemonId` ON `pc_box_entries` (`pokemonId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trainer_profile` (
+                        `id` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `pokeDollars` INTEGER NOT NULL,
+                        `earnedBadgesCsv` TEXT NOT NULL,
+                        `bagSerialized` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `expedition_log` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `worldId` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `dayNumber` INTEGER NOT NULL,
+                        `seasonName` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `tileX` INTEGER NOT NULL,
+                        `tileY` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expedition_log_createdAt` ON `expedition_log` (`createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expedition_log_worldId` ON `expedition_log` (`worldId`)")
+            }
+        }
+
         fun getInstance(context: Context): DexDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -166,7 +227,7 @@ abstract class DexDatabase : RoomDatabase() {
                     DexDatabase::class.java,
                     "dextactics.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build()
                     .also { INSTANCE = it }
             }

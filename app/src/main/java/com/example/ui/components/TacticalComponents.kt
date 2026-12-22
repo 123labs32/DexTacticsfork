@@ -74,12 +74,12 @@ fun TacticalPanelCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(10.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && pressed) 0.98f else 1f,
-        animationSpec = spring(stiffness = 520f, dampingRatio = 0.72f),
+        targetValue = if (onClick != null && pressed) 0.985f else 1f,
+        animationSpec = spring(stiffness = 520f, dampingRatio = 0.78f),
         label = "card_press_scale"
     )
     Surface(
@@ -98,10 +98,10 @@ fun TacticalPanelCard(
         shape = shape,
         color = backgroundColor,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 2.dp
+        shadowElevation = 0.5.dp
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(14.dp),
             content = content
         )
     }
@@ -121,14 +121,15 @@ fun SectionEyebrow(
     ) {
         Box(
             modifier = Modifier
-                .width(3.5.dp)
-                .height(14.dp)
-                .background(accent, RoundedCornerShape(2.dp))
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent)
+                .border(1.dp, accent.copy(alpha = 0.35f), CircleShape)
         )
         Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -186,10 +187,10 @@ fun TypeBadge(
     ) {
         Text(
             text = display,
-            fontFamily = JetBrainsMonoFontFamily,
+            fontFamily = com.example.ui.theme.IbmPlexSansFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = if (compact) 10.sp else 11.sp,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.4.sp,
             color = Color.White,
             maxLines = 1
         )
@@ -220,10 +221,10 @@ fun SelectableTypeChip(
     ) {
         Text(
             text = if (compact) type.shortName else type.displayName.uppercase(),
-            fontFamily = JetBrainsMonoFontFamily,
+            fontFamily = com.example.ui.theme.IbmPlexSansFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,
-            letterSpacing = 0.4.sp,
+            letterSpacing = 0.35.sp,
             color = if (selected) Color.White else type.color,
             maxLines = 1
         )
@@ -253,7 +254,7 @@ fun StatusBadge(
     ) {
         Text(
             text = status.code,
-            fontFamily = JetBrainsMonoFontFamily,
+            fontFamily = com.example.ui.theme.IbmPlexSansFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 9.5.sp,
             color = Color.White
@@ -268,30 +269,31 @@ fun MultiplierPill(
 ) {
     val bg: Color
     val fg: Color
+    val palette = com.example.ui.theme.LocalDexColors.current
     when {
         multiplier == 0.0 -> {
-            bg = Color(0xFFE2E8F0)
-            fg = Color(0xFF475569)
+            bg = palette.panelHigh
+            fg = palette.inkSecondary
         }
         multiplier >= 4.0 -> {
-            bg = Color(0xFFFEE2E2)
-            fg = Color(0xFFBE123C)
+            bg = palette.crimsonContainer
+            fg = palette.crimson
         }
         multiplier >= 2.0 -> {
-            bg = Color(0xFFFEF3C7)
-            fg = Color(0xFFB45309)
+            bg = palette.amberContainer
+            fg = palette.amber
         }
         multiplier <= 0.25 -> {
-            bg = Color(0xFFD1FAE5)
-            fg = Color(0xFF047857)
+            bg = palette.emeraldContainer
+            fg = palette.emerald
         }
         multiplier <= 0.5 -> {
-            bg = Color(0xFFDBEAFE)
-            fg = Color(0xFF1D4ED8)
+            bg = palette.cyanContainer
+            fg = palette.cyan
         }
         else -> {
-            bg = TacticalPanel
-            fg = SlateMuted
+            bg = palette.panel
+            fg = palette.inkMuted
         }
     }
     Box(
@@ -525,12 +527,12 @@ fun TacticalPillButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(if (selected) accentColor else TacticalSurface)
             .border(
                 width = 1.dp,
                 color = if (selected) accentColor else TacticalBorder,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(6.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -540,7 +542,7 @@ fun TacticalPillButton(
             text = text,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) com.example.ui.theme.DarkInk else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
         )
     }

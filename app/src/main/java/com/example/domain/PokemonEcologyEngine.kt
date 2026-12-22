@@ -137,9 +137,94 @@ object PokemonEcologyEngine {
         return filtered.ifEmpty { base }
     }
 
+    internal fun usableNonLegendaryPool(allPokemon: List<PokemonSummary>, allowedGens: Set<Int>): List<PokemonSummary> {
+        val base = usablePool(allPokemon, allowedGens)
+        val nonLeg = base.filter { it.id !in legendaryAndMythicalIds }
+        return nonLeg.ifEmpty { builtInFallbackRoster.filter { it.id !in legendaryAndMythicalIds } }
+    }
+
+    /**
+     * Builds a coherent encounter table from a tile's connected [HabitatZone] roster.
+     * Nearby tiles in the same zone share the same core Common/Uncommon/Rare species,
+     * with gentle weather/time weight shifts and an optional single border spillover ("Nearby")
+     * from an adjacent compatible zone. STRICTLY zero Legendaries or Mythicals.
+     */
+    fun buildZoneEncounterTable(
+        zone: HabitatZone,
+        borderNeighbor: HabitatZone?,
+        regionMinLevel: Int,
+        regionMaxLevel: Int,
+        tileDifficulty: Float,
+        timeOfDay: TimeOfDay = TimeOfDay.DAY,
+        weather: RegionWeather = RegionWeather.CLEAR,
+        activeOutbreak: MassOutbreak? = null
+    ): List<EncounterSlot> {
+        val span = (regionMaxLevel - regionMinLevel).coerceAtLeast(4)
+        val centerLv = (regionMinLevel + span * tileDifficulty.coerceIn(0f, 1f)).toInt()
+        val lvLow = (centerLv - 4).coerceAtLeast(1)
+        val lvHigh = (centerLv + 4).coerceAtMost(100)
+
+        val nightBoost = when (timeOfDay) {
+            TimeOfDay.NIGHT, TimeOfDay.DUSK -> setOf(PokeType.GHOST, PokeType.DARK, PokeType.PSYCHIC, PokeType.FAIRY)
+            TimeOfDay.DAWN -> setOf(PokeType.FLYING, PokeType.BUG, PokeType.GRASS, PokeType.NORMAL)
+            TimeOfDay.DAY -> emptySet()
+        }
+        val weatherBoost = weather.boostedTypes
+
+        fun weightMod(p: PokemonSummary, baseWeight: Int): Int {
+            var w = baseWeight
+            if (p.types.any { it in nightBoost }) w += 4
+            if (p.types.any { it in weatherBoost }) w += 6
+            return w.coerceAtLeast(1)
+        }
+
+        val used = HashSet<Int>()
+        val result = ArrayList<EncounterSlot>(10)
+
+        if (activeOutbreak != null && activeOutbreak.speciesId !in legendaryAndMythicalIds) {
+            used.add(activeOutbreak.speciesId)
+            result.add(
+                EncounterSlot(
+                    pokemonId = activeOutbreak.speciesId,
+                    displayName = activeOutbreak.displayName,
+                    types = activeOutbreak.types,
+                    rarityLabel = "Outbreak",
+                    weight = 44,
+                    minLevel = (activeOutbreak.level - 2).coerceAtLeast(1),
+                    maxLevel = (activeOutbreak.level + 2).coerceAtMost(100),
+                    generation = generationOf(activeOutbreak.speciesId)
+                )
+            )
+        }
+
+        zone.commonRoster.forEach { p ->
+            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
+            result.add(EncounterSlot(p.id, p.displayName, p.types, "Common", weightMod(p, 22), lvLow, (lvLow + 4).coerceAtMost(lvHigh), generationOf(p.id)))
+        }
+        zone.uncommonRoster.forEach { p ->
+            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
+            result.add(EncounterSlot(p.id, p.displayName, p.types, "Uncommon", weightMod(p, 13), (lvLow + 1).coerceAtMost(lvHigh), lvHigh, generationOf(p.id)))
+        }
+        zone.rareRoster.forEach { p ->
+            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
+            result.add(EncounterSlot(p.id, p.displayName, p.types, "Rare", weightMod(p, 6), centerLv.coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id)))
+        }
+
+        // Organic spillover: at zone borders, 1 common species from the neighboring compatible zone drifts in
+        if (borderNeighbor != null) {
+            val stray = borderNeighbor.commonRoster.firstOrNull { it.id !in used && it.id !in legendaryAndMythicalIds }
+            if (stray != null) {
+                used.add(stray.id)
+                result.add(EncounterSlot(stray.id, stray.displayName, stray.types, "Nearby", weightMod(stray, 8), lvLow, lvHigh, generationOf(stray.id)))
+            }
+        }
+        return result
+    }
+
     /**
      * Builds a deterministic, level-scaled, biome-matched encounter table for any tile on a region map.
-     * Ensures Common / Uncommon / Rare / Secret slots pull intelligently from across allowed generations.
+     * STRICT RULE: Legendary and Mythical species are NEVER included on random wild tiles.
+     * They appear exclusively at Shrine pins and as Roaming Legendaries.
      */
     fun buildEncounterTable(
         allPokemon: List<PokemonSummary>,
@@ -153,8 +238,7 @@ object PokemonEcologyEngine {
         weather: RegionWeather = RegionWeather.CLEAR,
         activeOutbreak: MassOutbreak? = null
     ): List<EncounterSlot> {
-        val pool = usablePool(allPokemon, allowedGens)
-        val nonLeg = pool.filter { it.id !in legendaryAndMythicalIds }
+        val nonLeg = usableNonLegendaryPool(allPokemon, allowedGens)
         val nightBoost = if (timeOfDay == TimeOfDay.NIGHT || timeOfDay == TimeOfDay.DUSK) {
             setOf(PokeType.GHOST, PokeType.DARK, PokeType.PSYCHIC, PokeType.FAIRY)
         } else if (timeOfDay == TimeOfDay.DAWN) {
@@ -206,7 +290,7 @@ object PokemonEcologyEngine {
         val rareCand = scored.filter { it.first.bst == 0 || it.first.bst >= 460 }.ifEmpty { scored }
 
         val result = mutableListOf<EncounterSlot>()
-        if (activeOutbreak != null) {
+        if (activeOutbreak != null && activeOutbreak.speciesId !in legendaryAndMythicalIds) {
             used += activeOutbreak.speciesId
             result += EncounterSlot(
                 pokemonId = activeOutbreak.speciesId,
@@ -227,13 +311,6 @@ object PokemonEcologyEngine {
         }
         pickWeighted(rareCand, 2, used).forEach { p ->
             result += EncounterSlot(p.id, p.displayName, p.types, "Rare", 7, (centerLv).coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id))
-        }
-        val legCand = pool.filter { it.id in legendaryAndMythicalIds && biomeAffinity(it.types, it.id, biome) > 0 }
-        if (legCand.isNotEmpty()) {
-            val (idx, next) = rng.nextInt(legCand.size)
-            rng = next
-            val leg = legCand[idx]
-            result += EncounterSlot(leg.id, leg.displayName, leg.types, "Secret", 3, (lvHigh + 5).coerceAtLeast(50).coerceAtMost(85), (lvHigh + 10).coerceAtLeast(55).coerceAtMost(90), generationOf(leg.id))
         }
         return result
     }

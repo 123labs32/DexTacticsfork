@@ -126,6 +126,7 @@ class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: In
 object RegionBitmapRenderer {
     private val mipCache = object : LruCache<String, ImageBitmap>(18) {}
     private val previewCache = object : LruCache<String, ImageBitmap>(20) {}
+    private val opaqueBaseCache = object : LruCache<String, ImageBitmap>(12) {}
 
     // Reusable raw bitmap pool to cut GC pressure on repeated region renders
     private val bitmapPoolLock = Any()
@@ -178,9 +179,79 @@ object RegionBitmapRenderer {
         }
     }
 
+    /**
+     * Ultra-lightweight opaque RGB_565 full-region base canvas (ocean + bathymetry + land + rivers + roads).
+     * Guarantees 100% seamless edge-to-edge map visibility from frame zero while sharp chunks stream in,
+     * making cropped/cut-off boxes impossible at any zoom or region size.
+     */
+    suspend fun renderOpaqueBaseCached(region: TtrpgRegion, darkTheme: Boolean): ImageBitmap {
+        val key = "base_v1_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}"
+        opaqueBaseCache.get(key)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            opaqueBaseCache.get(key)?.let { return@withContext it }
+            val w = region.width.coerceAtLeast(1)
+            val h = region.height.coerceAtLeast(1)
+            val px = if (w * h > 3600) 5 else 6
+            val bmp = Bitmap.createBitmap(w * px, h * px, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            val sc = RenderScratch()
+            val waterDist = computeLandDistance(region)
+            val abyssSea = if (darkTheme) Color.rgb(6, 20, 42) else Color.rgb(14, 60, 110)
+            val deepSea = if (darkTheme) Color.rgb(10, 29, 54) else Color.rgb(20, 80, 136)
+            val midSea = if (darkTheme) Color.rgb(17, 56, 94) else Color.rgb(34, 126, 178)
+            val shallowSea = if (darkTheme) Color.rgb(30, 98, 146) else Color.rgb(74, 186, 222)
+            canvas.drawColor(abyssSea)
+            val t = px.toFloat()
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val b = region.biomeAt(x, y)
+                    val d = waterDist[y * w + x]
+                    sc.tilePaint.color = if (b.isWater && b != TtrpgBiome.FRESHWATER_LAKE) {
+                        when (d) {
+                            1 -> shallowSea
+                            2 -> midSea
+                            3 -> deepSea
+                            else -> abyssSea
+                        }
+                    } else {
+                        val elev = region.elevationAt(x, y)
+                        val eEast = region.elevationAt((x + 1).coerceAtMost(w - 1), y)
+                        val eSouth = region.elevationAt(x, (y + 1).coerceAtMost(h - 1))
+                        val slope = ((elev - eEast) + (elev - eSouth)) * 0.005f
+                        val base = if (darkTheme) b.darkColorArgb.toInt() else b.dayColorArgb.toInt()
+                        scaleBrightness(base, (1f + slope.coerceIn(-0.16f, 0.16f)))
+                    }
+                    canvas.drawRect(x * t, y * t, (x + 1) * t + 0.5f, (y + 1) * t + 0.5f, sc.tilePaint)
+                }
+            }
+            sc.riverPaint.color = if (darkTheme) Color.rgb(56, 158, 224) else Color.rgb(44, 162, 226)
+            sc.riverPaint.strokeWidth = (t * 0.28f).coerceAtLeast(1.2f)
+            sc.roadPaint.color = if (darkTheme) Color.rgb(242, 214, 154) else Color.rgb(252, 238, 198)
+            sc.roadPaint.strokeWidth = (t * 0.22f).coerceAtLeast(1.0f)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val cx = x * t + t * 0.5f
+                    val cy = y * t + t * 0.5f
+                    if (region.riverAt(x, y) > 0) {
+                        if (x + 1 < w && region.riverAt(x + 1, y) > 0) canvas.drawLine(cx, cy, cx + t, cy, sc.riverPaint)
+                        if (y + 1 < h && region.riverAt(x, y + 1) > 0) canvas.drawLine(cx, cy, cx, cy + t, sc.riverPaint)
+                    }
+                    if (region.roadAt(x, y) > 0) {
+                        if (x + 1 < w && region.roadAt(x + 1, y) > 0) canvas.drawLine(cx, cy, cx + t, cy, sc.roadPaint)
+                        if (y + 1 < h && region.roadAt(x, y + 1) > 0) canvas.drawLine(cx, cy, cx, cy + t, sc.roadPaint)
+                    }
+                }
+            }
+            val img = bmp.asImageBitmap()
+            opaqueBaseCache.put(key, img)
+            img
+        }
+    }
+
     /** Clears high-res caches safely under memory pressure while keeping tiny previews warm. */
     fun trimMemory() {
         mipCache.trimToSize(6)
+        opaqueBaseCache.trimToSize(4)
         synchronized(bitmapPoolLock) {
             bitmapPool.clear()
         }
@@ -621,14 +692,18 @@ object RegionBitmapRenderer {
 
         when (biome) {
             TtrpgBiome.DEEP_OCEAN, TtrpgBiome.COASTAL_SEA -> {
-                if (h > 0.56f) {
-                    stroke.color = if (dark) Color.argb(65, 165, 215, 255) else Color.argb(95, 255, 255, 255)
-                    stroke.strokeWidth = (1.6f * s).coerceAtLeast(0.8f)
-                    val wy = top + t * (0.35f + h * 0.3f)
-                    rect.set(left + 5f * s, wy - 3f * s, left + 16f * s, wy + 3f * s)
-                    canvas.drawArc(rect, 190f, 160f, false, stroke)
-                    rect.set(left + 13f * s, wy - 3f * s, left + 23f * s, wy + 3f * s)
-                    canvas.drawArc(rect, 190f, 160f, false, stroke)
+                if (h > 0.48f) {
+                    stroke.color = if (dark) Color.argb(72, 165, 224, 255) else Color.argb(115, 255, 255, 255)
+                    stroke.strokeWidth = (1.5f * s).coerceAtLeast(0.8f)
+                    val wy = top + t * (0.30f + h * 0.36f)
+                    rect.set(left + 4f * s, wy - 3.2f * s, left + 15f * s, wy + 2.8f * s)
+                    canvas.drawArc(rect, 195f, 150f, false, stroke)
+                    rect.set(left + 12f * s, wy - 3.2f * s, left + 23f * s, wy + 2.8f * s)
+                    canvas.drawArc(rect, 195f, 150f, false, stroke)
+                    if (biome == TtrpgBiome.COASTAL_SEA && h > 0.72f) {
+                        fill.color = if (dark) Color.argb(55, 186, 230, 253) else Color.argb(95, 240, 249, 255)
+                        canvas.drawCircle(left + 18f * s, wy - 2f * s, 1.4f * s, fill)
+                    }
                 }
             }
             TtrpgBiome.BEACH_COAST -> {

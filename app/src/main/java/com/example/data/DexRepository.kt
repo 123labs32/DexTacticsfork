@@ -5,13 +5,16 @@ import com.example.data.local.AbilityIndexEntity
 import com.example.data.local.BattleReplayEntity
 import com.example.data.local.DexDao
 import com.example.data.local.EvolutionChainEntity
+import com.example.data.local.ExpeditionLogEntity
 import com.example.data.local.MoveCacheEntity
 import com.example.data.local.MoveIndexEntity
+import com.example.data.local.PcBoxEntity
 import com.example.data.local.PokemonDetailEntity
 import com.example.data.local.PokemonIndexEntity
 import com.example.data.local.PokemonUserMetaEntity
 import com.example.data.local.TeamEntity
 import com.example.data.local.TeamMemberEntity
+import com.example.data.local.TrainerProfileEntity
 import com.example.data.local.TtrpgPinEntity
 import com.example.data.local.TtrpgRegionEntity
 import com.example.data.local.TtrpgWorldEntity
@@ -26,13 +29,18 @@ import com.example.domain.BattleNarrativeEvent
 import com.example.domain.BattleReplayModel
 import com.example.domain.BattleStatKind
 import com.example.domain.EvolutionNode
+import com.example.domain.ExpeditionLogCategory
+import com.example.domain.ExpeditionLogCodec
+import com.example.domain.ExpeditionLogEntry
 import com.example.domain.MainlineMechanics
 import com.example.domain.MajorStatus
 import com.example.domain.MoveCategory
 import com.example.domain.MoveDetail
 import com.example.domain.MoveIndexItem
 import com.example.domain.Nature
+import com.example.domain.PcBoxEntry
 import com.example.domain.PokeType
+import com.example.domain.TrainerProfile
 import com.example.domain.PokemonDetail
 import com.example.domain.PokemonGender
 import com.example.domain.PokemonMoveEntry
@@ -1302,5 +1310,116 @@ class DexRepository(
         discovered = discovered,
         dossierJson = WorldAtlasCodec.encodeDossier(dossier)
     )
+
+    // Campaign PC Box
+    val pcBoxEntries: Flow<List<PcBoxEntry>> = dao.observePcBox().map { list ->
+        list.map { e ->
+            PcBoxEntry(
+                id = e.id,
+                pokemonId = e.pokemonId,
+                speciesName = e.speciesName,
+                nickname = e.nickname,
+                level = e.level,
+                isShiny = e.isShiny,
+                ballName = e.ballName,
+                caughtLocation = e.caughtLocation,
+                boxName = e.boxName,
+                loyalty = e.loyalty,
+                notes = e.notes,
+                caughtAt = e.caughtAt
+            )
+        }
+    }
+
+    suspend fun upsertPcBoxEntry(entry: PcBoxEntry): Long = withContext(Dispatchers.IO) {
+        dao.upsertPcBoxEntry(
+            PcBoxEntity(
+                id = entry.id,
+                pokemonId = entry.pokemonId,
+                speciesName = entry.speciesName,
+                nickname = entry.nickname.trim(),
+                level = entry.level.coerceIn(1, 100),
+                isShiny = entry.isShiny,
+                ballName = entry.ballName,
+                caughtLocation = entry.caughtLocation.trim(),
+                boxName = entry.boxName.ifBlank { "Box 1" },
+                loyalty = entry.loyalty.coerceIn(0, 100),
+                notes = entry.notes.trim(),
+                caughtAt = entry.caughtAt
+            )
+        )
+    }
+
+    suspend fun deletePcBoxEntry(id: Long) = withContext(Dispatchers.IO) {
+        dao.deletePcBoxEntry(id)
+    }
+
+    // Trainer Profile & Badge Case
+    val trainerProfile: Flow<TrainerProfile> = dao.observeTrainerProfile().map { entity ->
+        if (entity == null) {
+            TrainerProfile()
+        } else {
+            TrainerProfile(
+                name = entity.name.ifBlank { "Ace Trainer" },
+                pokeDollars = entity.pokeDollars.coerceAtLeast(0),
+                earnedBadgeIds = entity.earnedBadgesCsv.split(',').filter { it.isNotBlank() }.toSet(),
+                bagItems = ExpeditionLogCodec.decodeBagMap(entity.bagSerialized)
+            )
+        }
+    }
+
+    suspend fun saveTrainerProfile(profile: TrainerProfile) = withContext(Dispatchers.IO) {
+        dao.upsertTrainerProfile(
+            TrainerProfileEntity(
+                id = 1,
+                name = profile.name.trim().ifBlank { "Ace Trainer" },
+                pokeDollars = profile.pokeDollars.coerceAtLeast(0),
+                earnedBadgesCsv = profile.earnedBadgeIds.sorted().joinToString(","),
+                bagSerialized = ExpeditionLogCodec.encodeBagMap(profile.bagItems)
+            )
+        )
+    }
+
+    // Expedition / Hex-Crawl Campaign Log
+    val expeditionLog: Flow<List<ExpeditionLogEntry>> = dao.observeExpeditionLog().map { list ->
+        list.map { e ->
+            ExpeditionLogEntry(
+                id = e.id,
+                worldId = e.worldId,
+                regionName = e.regionName,
+                dayNumber = e.dayNumber,
+                seasonName = e.seasonName,
+                category = runCatching { ExpeditionLogCategory.valueOf(e.categoryName) }
+                    .getOrDefault(ExpeditionLogCategory.NOTE),
+                title = e.title,
+                body = e.body,
+                tileX = e.tileX,
+                tileY = e.tileY,
+                createdAt = e.createdAt
+            )
+        }
+    }
+
+    suspend fun addExpeditionLog(entry: ExpeditionLogEntry): Long = withContext(Dispatchers.IO) {
+        dao.insertExpeditionLog(
+            ExpeditionLogEntity(
+                id = entry.id,
+                worldId = entry.worldId,
+                regionName = entry.regionName,
+                dayNumber = entry.dayNumber.coerceAtLeast(1),
+                seasonName = entry.seasonName.ifBlank { "Spring" },
+                categoryName = entry.category.name,
+                title = entry.title.trim(),
+                body = entry.body.trim(),
+                tileX = entry.tileX,
+                tileY = entry.tileY,
+                createdAt = entry.createdAt
+            )
+        )
+    }
+
+    suspend fun deleteExpeditionLog(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteExpeditionLog(id)
+    }
 }
 

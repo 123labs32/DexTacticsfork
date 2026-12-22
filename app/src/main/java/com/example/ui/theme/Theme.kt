@@ -15,76 +15,77 @@ import androidx.compose.ui.unit.dp
 
 val LocalColorBlindTypes = compositionLocalOf { false }
 
-private val DaylightReferenceColorScheme = lightColorScheme(
+private val WarmPaperHardwareColorScheme = lightColorScheme(
     primary = LightDexColors.crimson,
     onPrimary = LightDexColors.onAccent,
     primaryContainer = LightDexColors.crimsonContainer,
-    onPrimaryContainer = Color(0xFF881337),
+    onPrimaryContainer = Color(0xFF6E1616),
     secondary = LightDexColors.cyan,
     onSecondary = LightDexColors.onAccent,
     secondaryContainer = LightDexColors.cyanContainer,
-    onSecondaryContainer = Color(0xFF1E3A8A),
+    onSecondaryContainer = Color(0xFF0E3E44),
     tertiary = LightDexColors.amber,
     onTertiary = LightDexColors.onAccent,
     tertiaryContainer = LightDexColors.amberContainer,
-    onTertiaryContainer = Color(0xFF78350F),
+    onTertiaryContainer = Color(0xFF5D3A03),
     background = LightDexColors.bg,
     onBackground = LightDexColors.inkPrimary,
     surface = LightDexColors.surface,
     onSurface = LightDexColors.inkPrimary,
     surfaceVariant = LightDexColors.panel,
     onSurfaceVariant = LightDexColors.inkSecondary,
-    surfaceContainerLowest = Color.White,
+    surfaceContainerLowest = Color(0xFFFCF9F1),
     surfaceContainerLow = LightDexColors.bg,
     surfaceContainer = LightDexColors.panel,
     surfaceContainerHigh = LightDexColors.panelHigh,
     surfaceContainerHighest = LightDexColors.borderBright,
     outline = LightDexColors.borderBright,
     outlineVariant = LightDexColors.border,
-    error = Color(0xFFDC2626),
-    onError = Color.White,
-    errorContainer = Color(0xFFFEE2E2),
-    onErrorContainer = Color(0xFF7F1D1D)
+    error = Color(0xFFB3261E),
+    onError = Color(0xFFFAF6EE),
+    errorContainer = Color(0xFFF6D6D3),
+    onErrorContainer = Color(0xFF601410)
 )
 
-private val DarkTacticalColorScheme = darkColorScheme(
+private val TwilightHardwareColorScheme = darkColorScheme(
     primary = ObsidianDarkDexColors.crimson,
-    onPrimary = ObsidianDarkDexColors.onAccent,
+    onPrimary = Color(0xFF1F0908),
     primaryContainer = ObsidianDarkDexColors.crimsonContainer,
-    onPrimaryContainer = Color(0xFFFFE4E6),
+    onPrimaryContainer = Color(0xFFF9D8D6),
     secondary = ObsidianDarkDexColors.cyan,
-    onSecondary = ObsidianDarkDexColors.onAccent,
+    onSecondary = Color(0xFF082024),
     secondaryContainer = ObsidianDarkDexColors.cyanContainer,
-    onSecondaryContainer = Color(0xFFDBEAFE),
+    onSecondaryContainer = Color(0xFFCDECEF),
     tertiary = ObsidianDarkDexColors.amber,
-    onTertiary = Color(0xFF1E1200),
+    onTertiary = Color(0xFF211603),
     tertiaryContainer = ObsidianDarkDexColors.amberContainer,
-    onTertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFFF6E2BE),
     background = ObsidianDarkDexColors.bg,
     onBackground = ObsidianDarkDexColors.inkPrimary,
     surface = ObsidianDarkDexColors.surface,
     onSurface = ObsidianDarkDexColors.inkPrimary,
     surfaceVariant = ObsidianDarkDexColors.panel,
     onSurfaceVariant = ObsidianDarkDexColors.inkSecondary,
-    surfaceContainerLowest = Color(0xFF04070E),
+    surfaceContainerLowest = Color(0xFF0F1216),
     surfaceContainerLow = ObsidianDarkDexColors.bg,
     surfaceContainer = ObsidianDarkDexColors.panel,
     surfaceContainerHigh = ObsidianDarkDexColors.panelHigh,
     surfaceContainerHighest = ObsidianDarkDexColors.borderBright,
     outline = ObsidianDarkDexColors.borderBright,
     outlineVariant = ObsidianDarkDexColors.border,
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = Color(0xFFFEE2E2)
+    error = Color(0xFFEB7D78),
+    onError = Color(0xFF3E0F0D),
+    errorContainer = Color(0xFF5D1D1A),
+    onErrorContainer = Color(0xFFF9D8D6)
 )
 
-private val DaylightShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+/** Machined handheld corner radii instead of uniform rounded-pill boxes. */
+private val HardwareShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(18.dp)
 )
 
 @Composable
@@ -105,9 +106,9 @@ fun DexTacticsTheme(
         LocalDexColors provides palette
     ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkTacticalColorScheme else DaylightReferenceColorScheme,
+            colorScheme = if (darkTheme) TwilightHardwareColorScheme else WarmPaperHardwareColorScheme,
             typography = TacticalTypography,
-            shapes = DaylightShapes,
+            shapes = HardwareShapes,
             content = content
         )
     }

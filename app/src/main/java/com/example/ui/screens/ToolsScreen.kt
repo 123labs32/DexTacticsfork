@@ -141,41 +141,55 @@ fun ToolsScreen(
     onAddDraftToBattle: (Int) -> Unit = {},
     onExportBackupJson: () -> String = { "" },
     onImportBackupJson: (String) -> Unit = {},
+    pcBoxEntries: List<com.example.domain.PcBoxEntry> = emptyList(),
+    trainerProfile: com.example.domain.TrainerProfile = com.example.domain.TrainerProfile(),
+    expeditionLog: List<com.example.domain.ExpeditionLogEntry> = emptyList(),
+    onAddPcBoxEntry: (com.example.domain.PcBoxEntry) -> Unit = {},
+    onDeletePcBoxEntry: (Long) -> Unit = {},
+    onCopyPcBoxToTeam: (com.example.domain.PcBoxEntry, Long) -> Unit = { _, _ -> },
+    onUpdateTrainerName: (String) -> Unit = {},
+    onAdjustPokeDollars: (Int) -> Unit = {},
+    onToggleBadge: (String) -> Unit = {},
+    onAdjustBagItem: (String, Int) -> Unit = { _, _ -> },
+    onAddExpeditionLog: (com.example.domain.ExpeditionLogEntry) -> Unit = {},
+    onDeleteExpeditionLog: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
-        Surface(color = TacticalSurface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(top = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Tactical Tools", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(horizontal = 16.dp))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(ToolsTab.entries, key = { it.name }) { tab ->
-                        val sel = activeTab == tab
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (sel) ScannerCyan else TacticalPanel,
-                            border = BorderStroke(1.dp, if (sel) ScannerCyan else TacticalBorder),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onSelectTab(tab) }
-                                .testTag("tools_tab_${tab.name.lowercase()}")
+        com.example.ui.components.PokedexLensBar(
+            title = "Field Tools",
+            subtitle = "GM suite, calculators & reference",
+            primaryLensColor = ScannerCyan
+        )
+        Surface(color = TacticalSurface, modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(ToolsTab.entries, key = { it.name }) { tab ->
+                    val sel = activeTab == tab
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (sel) SensorCrimson else TacticalPanel,
+                        border = BorderStroke(1.dp, if (sel) SensorCrimson else TacticalBorder),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onSelectTab(tab) }
+                            .testTag("tools_tab_${tab.name.lowercase()}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    tab.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (sel) Color.White else SlateMuted,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1
-                                )
-                            }
+                            Text(
+                                tab.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (sel) com.example.ui.theme.DarkInk else SlateMuted,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -184,6 +198,28 @@ fun ToolsScreen(
         HorizontalDivider(color = TacticalBorder)
 
         when (activeTab) {
+            ToolsTab.CAPTURE -> CaptureCalcSection(
+                allPokemon = allPokemon,
+                shinyMode = shinyMode,
+                onAddCatchToPcBox = onAddPcBoxEntry
+            )
+            ToolsTab.CAMPAIGN -> CampaignHubSection(
+                allPokemon = allPokemon,
+                teams = teams,
+                pcBoxEntries = pcBoxEntries,
+                trainerProfile = trainerProfile,
+                expeditionLog = expeditionLog,
+                shinyMode = shinyMode,
+                onAddPcBoxEntry = onAddPcBoxEntry,
+                onDeletePcBoxEntry = onDeletePcBoxEntry,
+                onCopyPcBoxToTeam = onCopyPcBoxToTeam,
+                onUpdateTrainerName = onUpdateTrainerName,
+                onAdjustPokeDollars = onAdjustPokeDollars,
+                onToggleBadge = onToggleBadge,
+                onAdjustBagItem = onAdjustBagItem,
+                onAddExpeditionLog = onAddExpeditionLog,
+                onDeleteExpeditionLog = onDeleteExpeditionLog
+            )
             ToolsTab.CALC -> DamageCalcSection(
                 attacker = compareA,
                 defender = compareB,

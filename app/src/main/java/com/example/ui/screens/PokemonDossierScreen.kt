@@ -824,14 +824,15 @@ private fun DossierEvolutionTree(
                         tier.forEach { node ->
                             val isCurrent = node.speciesId == currentId
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isCurrent) ScannerCyan.copy(alpha = 0.12f) else ObsidianBg,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isCurrent) ScannerCyan.copy(alpha = 0.14f) else ObsidianBg,
                                 border = BorderStroke(if (isCurrent) 2.dp else 1.dp, if (isCurrent) ScannerCyan else TacticalBorder),
                                 modifier = Modifier.clickable { onSelect(node.speciesId) }
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     PokemonArtwork(
                                         url = node.displayArtwork(shinyMode),
@@ -841,7 +842,10 @@ private fun DossierEvolutionTree(
                                     )
                                     Text(node.displayName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
                                     if (idx > 0 && node.triggerLabel.isNotBlank()) {
-                                        Text(node.triggerLabel, fontSize = 9.5.sp, color = SlateMuted, textAlign = TextAlign.Center, maxLines = 2)
+                                        com.example.ui.components.HardwareBadge(
+                                            label = node.triggerLabel,
+                                            accent = TacticalEmerald
+                                        )
                                     }
                                 }
                             }
@@ -860,8 +864,8 @@ private fun DossierEvolutionTree(
 
 @Composable
 private fun MiniMetricBox(label: String, value: String, modifier: Modifier = Modifier, accent: Color = MaterialTheme.colorScheme.onSurface) {
-    Surface(shape = RoundedCornerShape(10.dp), color = ObsidianBg, border = BorderStroke(1.dp, TacticalBorder), modifier = modifier) {
-        Column(modifier = Modifier.padding(vertical = 7.dp, horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    com.example.ui.components.LcdWell(modifier = modifier, padding = 7.dp) {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = SlateMuted, fontSize = 9.5.sp)
             Text(value, fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = accent)
         }

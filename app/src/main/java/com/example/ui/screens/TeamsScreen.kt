@@ -612,7 +612,55 @@ fun TeamDetailScreen(
 
                         Spacer(Modifier.height(12.dp))
                         val coveredCount = PokeType.entries.count { (analysis.offensiveSuperEffectiveCounts[it] ?: 0) > 0 }
-                        Text("OFFENSIVE SE COVERAGE: $coveredCount / 18 TYPES", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
+                        Text("18-TYPE DEFENSIVE HEATMAP", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
+                        Spacer(Modifier.height(6.dp))
+                        com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth(), padding = 8.dp) {
+                            val palette = com.example.ui.theme.LocalDexColors.current
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                PokeType.entries.forEach { t ->
+                                    val wk = coverage.weakCounts[t] ?: 0
+                                    val rs = (coverage.resistCounts[t] ?: 0) + (coverage.immuneCounts[t] ?: 0)
+                                    val net = rs - wk
+                                    val cellBg = when {
+                                        net <= -2 -> palette.crimsonContainer
+                                        net == -1 -> palette.amberContainer
+                                        net >= 2 -> palette.emeraldContainer
+                                        net == 1 -> palette.cyanContainer
+                                        else -> palette.panel
+                                    }
+                                    val cellFg = when {
+                                        net <= -2 -> palette.crimson
+                                        net == -1 -> palette.amber
+                                        net >= 2 -> palette.emerald
+                                        net == 1 -> palette.cyan
+                                        else -> palette.inkMuted
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .width(50.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(cellBg)
+                                            .padding(vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(t.shortName, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = cellFg, maxLines = 1)
+                                        Text(
+                                            text = if (net > 0) "+$net" else "$net",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cellFg
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Offensive SE Coverage: $coveredCount / 18 types", style = MaterialTheme.typography.bodySmall, color = ScannerCyan)
                     }
                 }
             }

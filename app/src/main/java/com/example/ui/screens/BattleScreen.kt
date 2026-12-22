@@ -1228,9 +1228,9 @@ private fun LiveBattleArena(
                                                 } else null
 
                                                 Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = if (isPicked) move.type.color else move.type.color.copy(alpha = 0.1f),
-                                                    border = BorderStroke(if (isPicked) 2.dp else 1.dp, move.type.color.copy(alpha = if (isLockedOut) 0.25f else 0.7f)),
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isPicked) move.type.color else move.type.color.copy(alpha = 0.12f),
+                                                    border = BorderStroke(if (isPicked) 2.dp else 1.dp, move.type.color.copy(alpha = if (isLockedOut) 0.25f else 0.72f)),
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .alpha(if (isLockedOut) 0.5f else 1f)
@@ -1247,7 +1247,7 @@ private fun LiveBattleArena(
                                                             Text("${move.currentPp}/${move.maxPp}", fontFamily = JetBrainsMonoFontFamily, fontSize = 9.5.sp, color = if (isPicked) Color.White.copy(alpha = 0.85f) else SlateMuted)
                                                         }
                                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(move.type.shortName, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else move.type.color)
+                                                            Text(move.type.shortName, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else move.type.color)
                                                             if (isDoubles && move.isSpreadMove) Text("¾× ALL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else TacticalViolet)
                                                             if (move.priority != 0) Text("${if (move.priority > 0) "+" else ""}${move.priority}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else TacticalAmber)
                                                             if (supportLvl != MoveSupportLevel.FULL) {
@@ -1262,17 +1262,49 @@ private fun LiveBattleArena(
                                                         if (blockReason != null) {
                                                             Text(blockReason, fontSize = 9.5.sp, color = SensorCrimson, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         } else if (preview != null) {
-                                                            Text(
-                                                                text = "${preview.minPercent.roundToInt()}–${preview.maxPercent.roundToInt()}% · ${MainlineMechanics.formatMultiplier(preview.typeEffectiveness)}",
-                                                                fontFamily = JetBrainsMonoFontFamily,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (isPicked) Color.White else when {
-                                                                    preview.typeEffectiveness >= 2.0 -> TacticalEmerald
-                                                                    preview.typeEffectiveness <= 0.5 -> SensorCrimson
-                                                                    else -> SlateMuted
+                                                            val koTag = when {
+                                                                preview.minPercent >= 100.0 -> "OHKO"
+                                                                preview.maxPercent >= 100.0 -> "roll KO"
+                                                                preview.minPercent >= 50.0 -> "2HKO"
+                                                                else -> null
+                                                            }
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = "${preview.minPercent.roundToInt()}–${preview.maxPercent.roundToInt()}% · ${MainlineMechanics.formatMultiplier(preview.typeEffectiveness)}",
+                                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = if (isPicked) Color.White else when {
+                                                                        preview.typeEffectiveness >= 2.0 -> TacticalEmerald
+                                                                        preview.typeEffectiveness <= 0.5 -> SensorCrimson
+                                                                        else -> SlateMuted
+                                                                    }
+                                                                )
+                                                                if (koTag != null) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .clip(RoundedCornerShape(4.dp))
+                                                                            .background(
+                                                                                if (isPicked) Color.White.copy(alpha = 0.25f)
+                                                                                else if (koTag == "OHKO") SensorCrimson
+                                                                                else TacticalAmber
+                                                                            )
+                                                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = koTag,
+                                                                            fontFamily = JetBrainsMonoFontFamily,
+                                                                            fontSize = 8.5.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = Color.White
+                                                                        )
+                                                                    }
                                                                 }
-                                                            )
+                                                            }
                                                         } else if (move.supportNote.isNotBlank()) {
                                                             Text(move.supportNote, fontSize = 9.sp, color = if (isPicked) Color.White.copy(alpha = 0.85f) else SlateMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         }

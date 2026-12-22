@@ -7,8 +7,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
- * Unified Pro Light + Obsidian Dark semantic palette.
- * Using `staticCompositionLocalOf` ensures zero per-read snapshot overhead across dense lists & canvases.
+ * Handheld Pokedex Hardware palette — Warm Paper Day & Twilight Dark.
+ * Uses `staticCompositionLocalOf` for zero per-read snapshot overhead across dense lists & canvases.
  */
 @Immutable
 data class DexColors(
@@ -17,6 +17,7 @@ data class DexColors(
     val surface: Color,
     val panel: Color,
     val panelHigh: Color,
+    val lcdWell: Color,
     val border: Color,
     val borderBright: Color,
     val crimson: Color,
@@ -38,67 +39,72 @@ data class DexColors(
     val sideBSoft: Color
 )
 
+/** Warm archival bone chassis with sage-cream recessed display wells and enamel crimson shutter. */
 val LightDexColors = DexColors(
     isDark = false,
-    bg = Color(0xFFF4F6FA),
-    surface = Color(0xFFFFFFFF),
-    panel = Color(0xFFEEF2F7),
-    panelHigh = Color(0xFFE2E8F0),
-    border = Color(0xFFE2E8F0),
-    borderBright = Color(0xFFCBD5E1),
-    crimson = Color(0xFFE11D48),
-    crimsonContainer = Color(0xFFFFE4E6),
-    cyan = Color(0xFF2563EB),
-    cyanContainer = Color(0xFFDBEAFE),
-    amber = Color(0xFFD97706),
-    amberContainer = Color(0xFFFEF3C7),
-    emerald = Color(0xFF059669),
-    emeraldContainer = Color(0xFFD1FAE5),
-    violet = Color(0xFF7C3AED),
-    inkPrimary = Color(0xFF0F172A),
-    inkSecondary = Color(0xFF334155),
-    inkMuted = Color(0xFF64748B),
-    onAccent = Color(0xFFFFFFFF),
-    sideA = Color(0xFF2563EB),
-    sideASoft = Color(0xFFEFF6FF),
-    sideB = Color(0xFFE11D48),
-    sideBSoft = Color(0xFFFFF1F2)
+    bg = Color(0xFFEDE7D9),              // Warm paper/bone molded casing
+    surface = Color(0xFFF7F2E7),         // Raised cream plate surface
+    panel = Color(0xFFE4DEC8),           // Recessed instrument tray
+    panelHigh = Color(0xFFD9D2B9),       // Pressed key / active plate
+    lcdWell = Color(0xFFDFE5D5),         // Subtle sage-tinted LCD readout well
+    border = Color(0xFFC7BDA3),          // Engraved seam / hairline rule
+    borderBright = Color(0xFFA99D80),    // Crisp beveled bezel highlight
+    crimson = Color(0xFFC83232),         // Enamel Pokedex shutter crimson
+    crimsonContainer = Color(0xFFF6DADA),
+    cyan = Color(0xFF1F6A73),            // Field slate-teal lens accent
+    cyanContainer = Color(0xFFD3E7E8),
+    amber = Color(0xFFB9770E),           // Brass amber indicator LED
+    amberContainer = Color(0xFFF6E6C6),
+    emerald = Color(0xFF2B7A4B),         // Moss field indicator green
+    emeraldContainer = Color(0xFFD4E8DB),
+    violet = Color(0xFF6B4C93),          // Muted plum ink
+    inkPrimary = Color(0xFF201E19),      // Deep warm charcoal ink
+    inkSecondary = Color(0xFF474238),    // Secondary graphite ink
+    inkMuted = Color(0xFF6E6758),        // Engraved label ink
+    onAccent = Color(0xFFFAF6EE),        // Crisp warm ivory on enamel accents
+    sideA = Color(0xFF1F6A73),
+    sideASoft = Color(0xFFDCEBEE),
+    sideB = Color(0xFFC83232),
+    sideBSoft = Color(0xFFF7DFDF)
 )
 
+/** Matte anodized graphite chassis with backlit slate-teal LCD wells and warm phosphor ink. */
 val ObsidianDarkDexColors = DexColors(
     isDark = true,
-    bg = Color(0xFF080D18),              // Deep midnight obsidian canvas
-    surface = Color(0xFF111827),         // Elevated slate card surface
-    panel = Color(0xFF192438),           // Recessed data well
-    panelHigh = Color(0xFF223047),       // Active pill / header well
-    border = Color(0xFF27354D),          // Subtle steel hairline border
-    borderBright = Color(0xFF3A4E6E),    // Crisp emphasized border
-    crimson = Color(0xFFF43F5E),         // Luminous Pokédex crimson (high contrast w/ white ink)
-    crimsonContainer = Color(0xFF4C1124),
-    cyan = Color(0xFF3B82F6),            // Electric azure (high contrast w/ white ink)
-    cyanContainer = Color(0xFF152C57),
-    amber = Color(0xFFF59E0B),           // Solar gold
-    amberContainer = Color(0xFF4A2E07),
-    emerald = Color(0xFF10B981),         // Crisp emerald
-    emeraldContainer = Color(0xFF0A3A2B),
-    violet = Color(0xFF9F7AEA),
-    inkPrimary = Color(0xFFE8EEF7),      // Crisp snow ink
-    inkSecondary = Color(0xFFA6B4C8),    // Readable cool mist
-    inkMuted = Color(0xFF7A8CA8),        // Calm muted label ink
-    onAccent = Color(0xFFFFFFFF),
-    sideA = Color(0xFF3B82F6),
-    sideASoft = Color(0xFF102240),
-    sideB = Color(0xFFF43F5E),
-    sideBSoft = Color(0xFF33111E)
+    bg = Color(0xFF171A1F),              // Matte graphite handheld body
+    surface = Color(0xFF20252C),         // Raised anodized plate
+    panel = Color(0xFF131A1D),           // Recessed dark well
+    panelHigh = Color(0xFF2A313A),       // Active switch / keycap
+    lcdWell = Color(0xFF122124),         // Backlit deep slate-teal LCD readout
+    border = Color(0xFF343D48),          // Machined seam line
+    borderBright = Color(0xFF4A5563),    // Brushed bezel highlight
+    crimson = Color(0xFFE25852),         // Muted coral-enamel shutter
+    crimsonContainer = Color(0xFF4A1F1D),
+    cyan = Color(0xFF4FA8B2),            // Backlit field teal
+    cyanContainer = Color(0xFF16353A),
+    amber = Color(0xFFE0A13A),           // Warm brass LED
+    amberContainer = Color(0xFF423012),
+    emerald = Color(0xFF4EA874),         // Soft phosphor sage green
+    emeraldContainer = Color(0xFF163826),
+    violet = Color(0xFFA086C9),
+    inkPrimary = Color(0xFFEFEAD8),      // Warm cream phosphor ink
+    inkSecondary = Color(0xFFC1BA9F),    // Soft parchment secondary ink
+    inkMuted = Color(0xFF8C8775),        // Muted bezel label ink
+    onAccent = Color(0xFF171A1F),        // Crisp dark ink on luminous LED accents
+    sideA = Color(0xFF4FA8B2),
+    sideASoft = Color(0xFF163035),
+    sideB = Color(0xFFE25852),
+    sideBSoft = Color(0xFF3B1E1D)
 )
 
 val LocalDexColors = staticCompositionLocalOf { LightDexColors }
 
-// Reactive semantic color accessors — every existing screen automatically adapts to Pro Light & Obsidian Dark!
+// Reactive semantic color accessors — every screen automatically adopts Warm Paper Day & Twilight Dark!
 val ObsidianBg: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.bg
 val TacticalSurface: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.surface
 val TacticalPanel: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.panel
 val TacticalPanelHigh: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.panelHigh
+val LcdWellBg: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.lcdWell
 val TacticalBorder: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.border
 val TacticalBorderBright: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.borderBright
 
@@ -117,13 +123,13 @@ val SlateLight: Color @Composable @ReadOnlyComposable get() = LocalDexColors.cur
 val SlateMuted: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.inkMuted
 val DarkInk: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.onAccent
 
-// Pokémon stat bar colors (vivid legibility on both light & obsidian surfaces)
-val StatHpColor = Color(0xFF10B981)
-val StatAtkColor = Color(0xFFEF4444)
-val StatDefColor = Color(0xFFF59E0B)
-val StatSpaColor = Color(0xFF3B82F6)
-val StatSpdColor = Color(0xFF8B5CF6)
-val StatSpeColor = Color(0xFFEC4899)
+// Pokemon stat gauge colors (grounded enamel tones legible on Warm Paper & Twilight LCD)
+val StatHpColor = Color(0xFF2E8B57)
+val StatAtkColor = Color(0xFFC9443A)
+val StatDefColor = Color(0xFFCC8A1E)
+val StatSpaColor = Color(0xFF2B7692)
+val StatSpdColor = Color(0xFF6E539B)
+val StatSpeColor = Color(0xFFB54E72)
 
 // Battle side identity colors
 val SideABlue: Color @Composable @ReadOnlyComposable get() = LocalDexColors.current.sideA

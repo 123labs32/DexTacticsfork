@@ -252,5 +252,32 @@ interface DexDao {
         upsertTtrpgRegions(regions)
         upsertTtrpgPins(pins)
     }
+
+    // Campaign PC Box
+    @Query("SELECT * FROM pc_box_entries ORDER BY boxName ASC, caughtAt DESC")
+    fun observePcBox(): Flow<List<PcBoxEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPcBoxEntry(entry: PcBoxEntity): Long
+
+    @Query("DELETE FROM pc_box_entries WHERE id = :id")
+    suspend fun deletePcBoxEntry(id: Long)
+
+    // Trainer Profile & Badge Case
+    @Query("SELECT * FROM trainer_profile WHERE id = 1 LIMIT 1")
+    fun observeTrainerProfile(): Flow<TrainerProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTrainerProfile(profile: TrainerProfileEntity)
+
+    // Expedition / Hex-Crawl Campaign Log
+    @Query("SELECT * FROM expedition_log ORDER BY createdAt DESC LIMIT 200")
+    fun observeExpeditionLog(): Flow<List<ExpeditionLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertExpeditionLog(entry: ExpeditionLogEntity): Long
+
+    @Query("DELETE FROM expedition_log WHERE id = :id")
+    suspend fun deleteExpeditionLog(id: Long)
 }
 

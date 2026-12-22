@@ -90,6 +90,8 @@ enum class MainTab(val label: String) {
 }
 
 enum class ToolsTab(val label: String) {
+    CAPTURE("Capture"),
+    CAMPAIGN("Campaign"),
     CALC("Calc"),
     META("1vAll"),
     COMPARE("Compare"),
@@ -226,6 +228,14 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     val activeRegionId: StateFlow<String?> = _activeRegionId.asStateFlow()
     private val _isGeneratingWorld = MutableStateFlow(false)
     val isGeneratingWorld: StateFlow<Boolean> = _isGeneratingWorld.asStateFlow()
+
+    // TTRPG Campaign Suite (PC Box, Trainer Profile & Badges, Expedition Log)
+    val pcBoxEntries: StateFlow<List<com.example.domain.PcBoxEntry>> = repository.pcBoxEntries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val trainerProfile: StateFlow<com.example.domain.TrainerProfile> = repository.trainerProfile
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.domain.TrainerProfile())
+    val expeditionLog: StateFlow<List<com.example.domain.ExpeditionLogEntry>> = repository.expeditionLog
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _fullSyncState = MutableStateFlow(FullSyncUiState())
     val fullSyncState: StateFlow<FullSyncUiState> = _fullSyncState.asStateFlow()
@@ -1873,6 +1883,124 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             }
             _arenaLoadingNote.value = null
         }
+    }
+
+    // ---- TTRPG Campaign Suite Actions ----
+    fun addPcBoxEntry(entry: com.example.domain.PcBoxEntry) {
+        viewModelScope.launch {
+            repository.upsertPcBoxEntry(entry)
+            _snackbarMessage.value = "${entry.displayTitle} stored in ${entry.boxName}"
+        }
+    }
+
+    fun deletePcBoxEntry(id: Long) {
+        viewModelScope.launch {
+            repository.deletePcBoxEntry(id)
+            _snackbarMessage.value = "Removed from PC Box"
+        }
+    }
+
+    fun sendPcBoxEntryToTeam(entry: com.example.domain.PcBoxEntry, teamId: Long) {
+        viewModelScope.launch {
+            addPokemonByIdToTeam(teamId, entry.pokemonId)
+            _snackbarMessage.value = "Copied ${entry.displayTitle} to active team"
+        }
+    }
+
+    fun updateTrainerName(name: String) {
+        viewModelScope.launch {
+            repository.saveTrainerProfile(trainerProfile.value.copy(name = name))
+        }
+    }
+
+    fun adjustPokeDollars(delta: Int) {
+        viewModelScope.launch {
+            val cur = trainerProfile.value
+            repository.saveTrainerProfile(cur.copy(pokeDollars = (cur.pokeDollars + delta).coerceAtLeast(0)))
+        }
+    }
+
+    fun toggleBadge(badgeId: String) {
+        viewModelScope.launch {
+            val cur = trainerProfile.value
+            val next = if (badgeId in cur.earnedBadgeIds) cur.earnedBadgeIds - badgeId else cur.earnedBadgeIds + badgeId
+            repository.saveTrainerProfile(cur.copy(earnedBadgeIds = next))
+        }
+    }
+
+    fun adjustBagItem(itemId: String, delta: Int) {
+        viewModelScope.launch {
+            val cur = trainerProfile.value
+            val nextQty = ((cur.bagItems[itemId] ?: 0) + delta).coerceAtLeast(0)
+            val nextBag = cur.bagItems.toMutableMap().apply {
+                if (nextQty > 0) put(itemId, nextQty) else remove(itemId)
+            }
+            repository.saveTrainerProfile(cur.copy(bagItems = nextBag))
+        }
+    }
+
+    fun addExpeditionLog(entry: com.example.domain.ExpeditionLogEntry) {
+        viewModelScope.launch {
+            repository.addExpeditionLog(entry)
+            _snackbarMessage.value = "Logged: ${entry.title}"
+        }
+    }
+
+    fun deleteExpeditionLog(id: Long) {
+        viewModelScope.launch {
+            repository.deleteExpeditionLog(id)
+        }
+    }
+
+    fun sendEncounterPackToArena(pokemonIds: List<Int>, wildLevel: Int, label: String = "Wild Encounter") {
+        val ids = pokemonIds.distinct().take(4)
+        if (ids.isEmpty()) return
+        if (ids.size == 1) {
+            sendEncounterToArena(ids.first(), wildLevel)
+            return
+        }
+        viewModelScope.launch {
+            _arenaLoadingNote.value = "Preparing $label..."
+            val built = mutableListOf<BattleUnit>()
+            for (pid in ids) {
+                val detail = repository.getPokemonDetail(pid).getOrNull() ?: continue
+                built.add(
+                    buildBattleUnitFromDetail(
+                        detail = detail,
+                        level = wildLevel.coerceIn(1, 100),
+                        nature = Nature.HARDY,
+                        ivs = StatsBlock(12, 12, 12, 12, 12, 12),
+                        evs = StatsBlock(0, 0, 0, 0, 0, 0),
+                        heldItem = HeldItem.NONE,
+                        teraType = detail.types.firstOrNull(),
+                        nickname = detail.displayName
+                    )
+                )
+            }
+            if (built.isNotEmpty()) {
+                _arenaState.update { s ->
+                    val nextSideB = BattleSideState(
+                        id = BattleSideId.SIDE_B,
+                        trainerLabel = label,
+                        roster = built,
+                        activeIndex = 0
+                    )
+                    s.copy(sideB = nextSideB, isBattleActive = false)
+                }
+                _currentTab.value = MainTab.BATTLE
+                _subScreen.value = SubScreen.None
+                _snackbarMessage.value = "$label (${built.size}) ready in Arena!"
+            } else {
+                sendEncounterToArena(ids.first(), wildLevel)
+            }
+            _arenaLoadingNote.value = null
+        }
+    }
+
+    fun openCaptureCalculator() {
+        _currentTab.value = MainTab.TOOLS
+        _toolsTab.value = ToolsTab.CAPTURE
+        _subScreen.value = SubScreen.None
     }
 }
 

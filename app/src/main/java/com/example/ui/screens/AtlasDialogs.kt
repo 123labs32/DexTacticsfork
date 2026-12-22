@@ -259,127 +259,228 @@ fun TileInspectorDialog(
     table: List<EncounterSlot>,
     lastRoll: RolledEncounter?,
     shinyMode: Boolean,
+    habitatZone: com.example.domain.HabitatZone? = null,
+    isBorderTile: Boolean = false,
+    season: com.example.domain.WorldSeason = com.example.domain.WorldSeason.SPRING,
     onRoll: () -> Unit,
     onDropPinHere: () -> Unit,
     onOpenDossier: (Int) -> Unit,
     onSendToArena: (Int, Int) -> Unit,
+    onLaunchPack: (List<Int>, Int, String) -> Unit = { ids, lv, _ -> ids.firstOrNull()?.let { onSendToArena(it, lv) } },
+    onLogDiscovery: (String) -> Unit = {},
+    onOpenCaptureCalc: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val biome = region.biomeAt(tileX, tileY)
     val elev = region.elevationAt(tileX, tileY)
     val hasRiver = region.riverAt(tileX, tileY) > 0
     val hasRoad = region.roadAt(tileX, tileY) > 0
+    var forageResult by remember(tileX, tileY, season) { mutableStateOf<com.example.domain.ForagingDrop?>(null) }
+    var forageSerial by remember { mutableIntStateOf(0) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
-            color = TacticalSurface,
-            tonalElevation = 6.dp
+    com.example.ui.components.FieldSheet(
+        title = habitatZone?.name ?: biome.displayName,
+        subtitle = "${biome.displayName} · ($tileX, $tileY) · ${elev}m · ${season.displayName}",
+        accent = Color(biome.dayColorArgb),
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp))
-                                .background(Color(biome.dayColorArgb))
-                                .border(1.dp, TacticalBorder, RoundedCornerShape(10.dp))
-                        )
-                        Column {
-                            Text(biome.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = IceWhite)
+            if (habitatZone != null) {
+                com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "(${tileX}, ${tileY}) · Elev ${elev}m · ${biome.habitat.displayName}",
+                                "Connected Habitat · ${habitatZone.tileCount} tiles",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TacticalEmerald
+                            )
+                            Text(
+                                if (isBorderTile) "Border tile — neighbor species drift in" else "Shared roster across connected terrain",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SlateMuted,
-                                fontFamily = FontFamily.Monospace
+                                color = SlateMuted
                             )
                         }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close inspector", tint = SlateMuted)
+                        if (isBorderTile) InfoPill("Border")
                     }
                 }
+            }
 
-                Text(biome.description, style = MaterialTheme.typography.bodySmall, color = SlateLight)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoPill("Move ×${biome.moveCost}")
-                    if (hasRiver) InfoPill("Fresh River")
-                    if (hasRoad) InfoPill(if (biome.isWater) "Ferry / Bridge" else "Marked Route")
+            Text(biome.description, style = MaterialTheme.typography.bodySmall, color = SlateLight)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                InfoPill("Move ×${biome.moveCost}")
+                if (hasRiver) InfoPill("Fresh River")
+                if (hasRoad) InfoPill(if (biome.isWater) "Ferry / Bridge" else "Marked Route")
+                InfoPill(season.shortLabel)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = onRoll,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("atlas_roll_encounter_btn"),
+                    colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk)
+                ) {
+                    Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Roll Wild", maxLines = 1)
                 }
+                OutlinedButton(
+                    onClick = {
+                        forageSerial++
+                        forageResult = com.example.domain.ForagingLootTable.roll(
+                            biome = biome,
+                            season = season,
+                            seed = System.nanoTime() + forageSerial * 31L
+                        )
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(48.dp).testTag("atlas_forage_btn")
+                ) {
+                    Text("Forage", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onDropPinHere,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("+ Pin", maxLines = 1)
+                }
+            }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onRoll,
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("atlas_roll_encounter_btn"),
-                        colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk)
+            if (forageResult != null) {
+                val drop = forageResult!!
+                com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Casino, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Roll Wild", fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = onDropPinHere,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("+ Pin")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Foraged: ${drop.itemName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = IceWhite
+                            )
+                            Text(
+                                "${drop.category} · ${drop.effect}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted
+                            )
+                        }
+                        com.example.ui.components.HardwareBadge(
+                            label = drop.rarity.label,
+                            accent = when (drop.rarity) {
+                                com.example.domain.ForagingRarity.RARE -> TacticalAmber
+                                com.example.domain.ForagingRarity.UNCOMMON -> ScannerCyan
+                                else -> TacticalEmerald
+                            }
+                        )
                     }
                 }
+            }
 
-                AnimatedVisibility(visible = lastRoll != null, enter = fadeIn() + scaleIn(initialScale = 0.92f)) {
-                    lastRoll?.let { roll ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (roll.isShiny) Color(0xFFFEF3C7) else TacticalPanel
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    PokemonArtwork(
-                                        url = artworkUrlFor(roll.pokemonId, roll.isShiny || shinyMode),
-                                        contentDescription = roll.displayName,
-                                        size = 56.dp
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(
-                                                "${roll.displayName}  Lv.${roll.level}",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = IceWhite
-                                            )
-                                            if (roll.isShiny) {
-                                                Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny", tint = TacticalAmber, modifier = Modifier.size(16.dp))
-                                            }
+            // Quick GM Pack / Log / Capture actions
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val packIds = table.shuffled().take(2).map { it.pokemonId }
+                        val avgLv = ((table.firstOrNull()?.minLevel ?: 12) + (table.firstOrNull()?.maxLevel ?: 16)) / 2
+                        if (packIds.isNotEmpty()) {
+                            onLaunchPack(packIds, avgLv, "${biome.shortLabel} Pack")
+                        }
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Pack Fight", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onLogDiscovery(habitatZone?.name ?: biome.displayName) },
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Log", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenCaptureCalc,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text("Catch %", maxLines = 1)
+                }
+            }
+
+            AnimatedVisibility(visible = lastRoll != null, enter = fadeIn() + scaleIn(initialScale = 0.94f)) {
+                lastRoll?.let { roll ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (roll.isShiny) com.example.ui.theme.LocalDexColors.current.amberContainer else TacticalPanel
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PokemonArtwork(
+                                    url = artworkUrlFor(roll.pokemonId, roll.isShiny || shinyMode),
+                                    contentDescription = roll.displayName,
+                                    size = 54.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            "${roll.displayName} Lv.${roll.level}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = IceWhite
+                                        )
+                                        if (roll.isShiny) {
+                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny", tint = TacticalAmber, modifier = Modifier.size(16.dp))
                                         }
-                                        Text("${roll.rarityLabel} · Gen ${roll.generation}${if (roll.isShiny) " · SHINY!" else ""}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-                                            roll.types.forEach { TypeBadge(it, compact = true) }
-                                        }
+                                    }
+                                    Text("${roll.rarityLabel} · Gen ${roll.generation}${if (roll.isShiny) " · SHINY!" else ""}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                        roll.types.forEach { TypeBadge(it, compact = true) }
                                     }
                                 }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { onOpenDossier(roll.pokemonId) }, modifier = Modifier.weight(1f).height(48.dp)) {
-                                        Text("Dossier")
-                                    }
-                                    Button(
-                                        onClick = { onSendToArena(roll.pokemonId, roll.level) },
-                                        modifier = Modifier.weight(1f).height(48.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = DarkInk)
-                                    ) {
-                                        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Battle")
-                                    }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { onOpenDossier(roll.pokemonId) }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) {
+                                    Text("Dossier")
+                                }
+                                Button(
+                                    onClick = { onSendToArena(roll.pokemonId, roll.level) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = DarkInk)
+                                ) {
+                                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Battle")
                                 }
                             }
                         }
                     }
                 }
+            }
 
                 HorizontalDivider(color = TacticalBorder)
-                Text("Habitat Encounter Table", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                Text(
+                    if (habitatZone != null) "${habitatZone.name} Roster" else "Habitat Encounter Table",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = IceWhite
+                )
+                Text(
+                    "Legendaries & Mythicals appear strictly at Shrines or while roaming.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
                 table.forEach { slot ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
@@ -398,7 +499,8 @@ fun TileInspectorDialog(
                             modifier = Modifier.clip(RoundedCornerShape(6.dp))
                                 .background(
                                     when (slot.rarityLabel) {
-                                        "Secret" -> TacticalAmber.copy(alpha = 0.2f)
+                                        "Outbreak" -> TacticalAmber.copy(alpha = 0.22f)
+                                        "Nearby" -> TacticalEmerald.copy(alpha = 0.16f)
                                         "Rare" -> SensorCrimson.copy(alpha = 0.14f)
                                         "Uncommon" -> ScannerCyan.copy(alpha = 0.14f)
                                         else -> TacticalPanel
@@ -410,7 +512,8 @@ fun TileInspectorDialog(
                                 slot.rarityLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = when (slot.rarityLabel) {
-                                    "Secret" -> TacticalAmber
+                                    "Outbreak" -> TacticalAmber
+                                    "Nearby" -> TacticalEmerald
                                     "Rare" -> SensorCrimson
                                     "Uncommon" -> ScannerCyan
                                     else -> SlateLight
@@ -423,7 +526,7 @@ fun TileInspectorDialog(
             }
         }
     }
-}
+
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

@@ -288,3 +288,49 @@ data class TtrpgPinEntity(
     val dossierJson: String = ""
 )
 
+@Entity(
+    tableName = "pc_box_entries",
+    indices = [Index("boxName"), Index("pokemonId")]
+)
+data class PcBoxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pokemonId: Int,
+    val speciesName: String,
+    val nickname: String = "",
+    val level: Int = 15,
+    val isShiny: Boolean = false,
+    val ballName: String = "Poke Ball",
+    val caughtLocation: String = "",
+    val boxName: String = "Box 1",
+    val loyalty: Int = 70,
+    val notes: String = "",
+    val caughtAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "trainer_profile")
+data class TrainerProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val name: String = "Ace Trainer",
+    val pokeDollars: Int = 5000,
+    val earnedBadgesCsv: String = "",
+    val bagSerialized: String = ""
+)
+
+@Entity(
+    tableName = "expedition_log",
+    indices = [Index("createdAt"), Index("worldId")]
+)
+data class ExpeditionLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val worldId: String = "",
+    val regionName: String = "",
+    val dayNumber: Int = 1,
+    val seasonName: String = "Spring",
+    val categoryName: String = "NOTE",
+    val title: String,
+    val body: String = "",
+    val tileX: Int = -1,
+    val tileY: Int = -1,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

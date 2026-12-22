@@ -486,7 +486,10 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
         onUpdateWorldNotes = viewModel::updateTtrpgWorldNotes,
         onChallengeLeader = viewModel::challengeLeaderInArena,
         onSyncWeatherToArena = { rw -> viewModel.setArenaFieldWeather(rw.arenaWeather) },
-        onShowMessage = viewModel::showToastMessage
+        onShowMessage = viewModel::showToastMessage,
+        onSendEncounterPackToArena = viewModel::sendEncounterPackToArena,
+        onAddExpeditionLog = viewModel::addExpeditionLog,
+        onOpenCaptureCalculator = viewModel::openCaptureCalculator
     )
 }
 
@@ -513,6 +516,9 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val largeText by viewModel.largeText.collectAsStateWithLifecycle()
     val colorBlindTypes by viewModel.colorBlindTypes.collectAsStateWithLifecycle()
+    val pcBoxEntries by viewModel.pcBoxEntries.collectAsStateWithLifecycle()
+    val trainerProfile by viewModel.trainerProfile.collectAsStateWithLifecycle()
+    val expeditionLog by viewModel.expeditionLog.collectAsStateWithLifecycle()
 
     ToolsScreen(
         activeTab = toolsTab,
@@ -562,7 +568,19 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
             viewModel.selectTab(MainTab.BATTLE)
         },
         onExportBackupJson = viewModel::exportBackupJson,
-        onImportBackupJson = viewModel::importBackupJson
+        onImportBackupJson = viewModel::importBackupJson,
+        pcBoxEntries = pcBoxEntries,
+        trainerProfile = trainerProfile,
+        expeditionLog = expeditionLog,
+        onAddPcBoxEntry = viewModel::addPcBoxEntry,
+        onDeletePcBoxEntry = viewModel::deletePcBoxEntry,
+        onCopyPcBoxToTeam = viewModel::sendPcBoxEntryToTeam,
+        onUpdateTrainerName = viewModel::updateTrainerName,
+        onAdjustPokeDollars = viewModel::adjustPokeDollars,
+        onToggleBadge = viewModel::toggleBadge,
+        onAdjustBagItem = viewModel::adjustBagItem,
+        onAddExpeditionLog = viewModel::addExpeditionLog,
+        onDeleteExpeditionLog = viewModel::deleteExpeditionLog
     )
 }
 
