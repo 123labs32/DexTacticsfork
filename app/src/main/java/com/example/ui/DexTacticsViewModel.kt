@@ -205,13 +205,16 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     private val _shinyMode = MutableStateFlow(false)
     val shinyMode: StateFlow<Boolean> = _shinyMode.asStateFlow()
 
-    private val _darkTheme = MutableStateFlow(false)
+    private val syncPrefs = application.getSharedPreferences("dextactics_sync_prefs", Context.MODE_PRIVATE)
+    private var fullSyncJob: Job? = null
+
+    private val _darkTheme = MutableStateFlow(syncPrefs.getBoolean(KEY_DARK_THEME, false))
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
 
-    private val _largeText = MutableStateFlow(false)
+    private val _largeText = MutableStateFlow(syncPrefs.getBoolean(KEY_LARGE_TEXT, false))
     val largeText: StateFlow<Boolean> = _largeText.asStateFlow()
 
-    private val _colorBlindTypes = MutableStateFlow(false)
+    private val _colorBlindTypes = MutableStateFlow(syncPrefs.getBoolean(KEY_COLOR_BLIND, false))
     val colorBlindTypes: StateFlow<Boolean> = _colorBlindTypes.asStateFlow()
 
     // TTRPG World Atlas State
@@ -223,9 +226,6 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     val activeRegionId: StateFlow<String?> = _activeRegionId.asStateFlow()
     private val _isGeneratingWorld = MutableStateFlow(false)
     val isGeneratingWorld: StateFlow<Boolean> = _isGeneratingWorld.asStateFlow()
-
-    private val syncPrefs = application.getSharedPreferences("dextactics_sync_prefs", Context.MODE_PRIVATE)
-    private var fullSyncJob: Job? = null
 
     private val _fullSyncState = MutableStateFlow(FullSyncUiState())
     val fullSyncState: StateFlow<FullSyncUiState> = _fullSyncState.asStateFlow()
@@ -393,15 +393,21 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleDarkTheme() {
-        _darkTheme.update { !it }
+        val next = !_darkTheme.value
+        _darkTheme.value = next
+        syncPrefs.edit().putBoolean(KEY_DARK_THEME, next).apply()
     }
 
     fun toggleLargeText() {
-        _largeText.update { !it }
+        val next = !_largeText.value
+        _largeText.value = next
+        syncPrefs.edit().putBoolean(KEY_LARGE_TEXT, next).apply()
     }
 
     fun toggleColorBlindTypes() {
-        _colorBlindTypes.update { !it }
+        val next = !_colorBlindTypes.value
+        _colorBlindTypes.value = next
+        syncPrefs.edit().putBoolean(KEY_COLOR_BLIND, next).apply()
     }
 
     fun loadBattleIntoDamageCalc() {
@@ -655,6 +661,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         private const val KEY_FULL_SYNC_DONE = "full_pokedex_sync_done_v1"
+        private const val KEY_DARK_THEME = "pref_dark_theme_v1"
+        private const val KEY_LARGE_TEXT = "pref_large_text_v1"
+        private const val KEY_COLOR_BLIND = "pref_color_blind_v1"
     }
 
     fun updateSearchQuery(query: String) { _filterState.update { it.copy(query = query) } }
@@ -1812,6 +1821,62 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         _currentTab.value = MainTab.BATTLE
         openArenaAddSetup(BattleSideId.SIDE_B, pokemonId, trainerIndex = 0)
         _snackbarMessage.value = "Wild encounter Lv.$wildLevel loaded for Side B"
+    }
+
+    fun updateRegionExploration(
+        worldId: String,
+        regionId: String,
+        fogOfWar: ByteArray,
+        partyX: Int,
+        partyY: Int
+    ) {
+        viewModelScope.launch {
+            repository.updateRegionExploration(worldId, regionId, fogOfWar, partyX, partyY)
+        }
+    }
+
+    fun challengeLeaderInArena(
+        leaderTitle: String,
+        roster: List<com.example.domain.LeaderPokemonSlot>
+    ) {
+        if (roster.isEmpty()) return
+        viewModelScope.launch {
+            _arenaLoadingNote.value = "Summoning $leaderTitle..."
+            val built = mutableListOf<BattleUnit>()
+            for (slot in roster.take(6)) {
+                val detail = repository.getPokemonDetail(slot.pokemonId).getOrNull() ?: continue
+                built.add(
+                    buildBattleUnitFromDetail(
+                        detail = detail,
+                        level = slot.level.coerceIn(1, 100),
+                        nature = Nature.HARDY,
+                        ivs = StatsBlock(20, 20, 20, 20, 20, 20),
+                        evs = StatsBlock(0, 0, 0, 0, 0, 0),
+                        heldItem = HeldItem.NONE,
+                        teraType = detail.types.firstOrNull(),
+                        nickname = slot.displayName
+                    )
+                )
+            }
+            if (built.isNotEmpty()) {
+                _arenaState.update { s ->
+                    val sideB = s.sideB
+                    val nextSideB = if (sideB.trainers.isNotEmpty()) {
+                        val tr = sideB.trainers[0]
+                        sideB.withUpdatedTrainer(0, tr.copy(label = leaderTitle, roster = built.take(tr.maxTeamSize), activeIndex = 0, activeIndex2 = null))
+                    } else {
+                        BattleSideState(id = BattleSideId.SIDE_B, trainerLabel = leaderTitle, roster = built, activeIndex = 0)
+                    }
+                    s.copy(sideB = nextSideB, isBattleActive = false)
+                }
+                _currentTab.value = MainTab.BATTLE
+                _subScreen.value = SubScreen.None
+                _snackbarMessage.value = "$leaderTitle team ready in Arena!"
+            } else {
+                _snackbarMessage.value = "Could not load Leader team offline. Sync Pokédex data first."
+            }
+            _arenaLoadingNote.value = null
+        }
     }
 }
 

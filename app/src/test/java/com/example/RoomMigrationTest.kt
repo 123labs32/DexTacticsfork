@@ -67,9 +67,9 @@ class RoomMigrationTest {
         )
         helper.writableDatabase.close()
 
-        // Re-open with Room v5 + explicit MIGRATION_3_4 & MIGRATION_4_5
+        // Re-open with Room v7 + explicit migrations v3->v7
         val db = Room.databaseBuilder(context, DexDatabase::class.java, dbName)
-            .addMigrations(DexDatabase.MIGRATION_3_4, DexDatabase.MIGRATION_4_5)
+            .addMigrations(DexDatabase.MIGRATION_3_4, DexDatabase.MIGRATION_4_5, DexDatabase.MIGRATION_5_6, DexDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -141,7 +141,7 @@ class RoomMigrationTest {
         helper.writableDatabase.close()
 
         val db = Room.databaseBuilder(context, DexDatabase::class.java, dbName)
-            .addMigrations(DexDatabase.MIGRATION_4_5)
+            .addMigrations(DexDatabase.MIGRATION_4_5, DexDatabase.MIGRATION_5_6, DexDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -172,6 +172,155 @@ class RoomMigrationTest {
         assertEquals("Aetherion", wc.getString(0))
         assertEquals(123L, wc.getLong(1))
         wc.close()
+
+        db.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun migration5To6_preservesWorldsRegionsTeamsAndAddsRouteMetadata(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "test_migration_5_6.db"
+        context.deleteDatabase(dbName)
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_index` (`id` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `isCached` INTEGER NOT NULL, `bst` INTEGER NOT NULL, `baseHp` INTEGER NOT NULL, `baseAtk` INTEGER NOT NULL, `baseDef` INTEGER NOT NULL, `baseSpa` INTEGER NOT NULL, `baseSpd` INTEGER NOT NULL, `baseSpe` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_displayName` ON `pokemon_index` (`displayName`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_apiName` ON `pokemon_index` (`apiName`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_bst` ON `pokemon_index` (`bst`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_baseSpe` ON `pokemon_index` (`baseSpe`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_detail_cache` (`id` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `baseHp` INTEGER NOT NULL, `baseAtk` INTEGER NOT NULL, `baseDef` INTEGER NOT NULL, `baseSpa` INTEGER NOT NULL, `baseSpd` INTEGER NOT NULL, `baseSpe` INTEGER NOT NULL, `heightDecimeters` INTEGER NOT NULL, `weightHectograms` INTEGER NOT NULL, `baseExperience` INTEGER NOT NULL, `abilitiesSerialized` TEXT NOT NULL, `movesSerialized` TEXT NOT NULL, `genus` TEXT NOT NULL, `flavorText` TEXT NOT NULL, `evolutionChainId` INTEGER, `speciesId` INTEGER NOT NULL, `learnsetVersion` TEXT NOT NULL, `varietiesSerialized` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_user_meta` (`pokemonId` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL, `personalNote` TEXT NOT NULL, `lastViewedAt` INTEGER NOT NULL, PRIMARY KEY(`pokemonId`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_user_meta_isFavorite` ON `pokemon_user_meta` (`isFavorite`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_user_meta_lastViewedAt` ON `pokemon_user_meta` (`lastViewedAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `evolution_chain_cache` (`chainId` INTEGER NOT NULL, `serializedTree` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`chainId`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `move_cache` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typeApiName` TEXT NOT NULL, `categoryApiName` TEXT NOT NULL, `power` INTEGER, `accuracy` INTEGER, `pp` INTEGER, `priority` INTEGER NOT NULL, `effectText` TEXT NOT NULL, `targetApiName` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, `ailmentApiName` TEXT NOT NULL, `ailmentChancePct` INTEGER NOT NULL, `inflictsConfusion` INTEGER NOT NULL, `flinchChancePct` INTEGER NOT NULL, `statChancePct` INTEGER NOT NULL, `statChangesSerialized` TEXT NOT NULL, `minHits` INTEGER NOT NULL, `maxHits` INTEGER NOT NULL, `drainPct` INTEGER NOT NULL, `healingPct` INTEGER NOT NULL, `critRate` INTEGER NOT NULL, `categoryMeta` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `move_index` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_move_index_displayName` ON `move_index` (`displayName`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ability_index` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ability_index_displayName` ON `ability_index` (`displayName`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ability_cache` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `shortEffect` TEXT NOT NULL, `fullEffect` TEXT NOT NULL, `generation` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `teams` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `notes` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `folder` TEXT NOT NULL, `tagsCsv` TEXT NOT NULL, `isFavorite` INTEGER NOT NULL, `wins` INTEGER NOT NULL, `losses` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `team_members` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `teamId` INTEGER NOT NULL, `pokemonId` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `speciesName` TEXT NOT NULL, `nickname` TEXT NOT NULL, `level` INTEGER NOT NULL, `natureName` TEXT NOT NULL, `ability` TEXT NOT NULL, `heldItem` TEXT NOT NULL, `teraTypeApi` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `baseStatsCsv` TEXT NOT NULL, `ivsCsv` TEXT NOT NULL, `evsCsv` TEXT NOT NULL, `movesCsv` TEXT NOT NULL, `currentHp` INTEGER NOT NULL, `slotOrder` INTEGER NOT NULL, `gender` TEXT NOT NULL, `isShiny` INTEGER NOT NULL, `formId` INTEGER NOT NULL, `statPointsCsv` TEXT NOT NULL, FOREIGN KEY(`teamId`) REFERENCES `teams`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_team_members_teamId` ON `team_members` (`teamId`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `battle_replays` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `format` TEXT NOT NULL, `sideALabel` TEXT NOT NULL, `sideBLabel` TEXT NOT NULL, `winnerLabel` TEXT NOT NULL, `turnCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `eventsSerialized` TEXT NOT NULL, `seed` INTEGER NOT NULL, `ruleset` TEXT NOT NULL, `initialSnapshotJson` TEXT NOT NULL, `actionsJson` TEXT NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_battle_replays_createdAt` ON `battle_replays` (`createdAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `battle_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timestamp` INTEGER NOT NULL, `summary` TEXT NOT NULL, `detail` TEXT NOT NULL, `effectiveness` REAL NOT NULL, `wasCrit` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_worlds` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `seed` INTEGER NOT NULL, `sizePresetName` TEXT NOT NULL, `allowedGensCsv` TEXT NOT NULL, `linksSerialized` TEXT NOT NULL, `gmNotes` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_worlds_updatedAt` ON `ttrpg_worlds` (`updatedAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_regions` (`id` TEXT NOT NULL, `worldId` TEXT NOT NULL, `orderIndex` INTEGER NOT NULL, `name` TEXT NOT NULL, `seed` INTEGER NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `climateName` TEXT NOT NULL, `minLevel` INTEGER NOT NULL, `maxLevel` INTEGER NOT NULL, `atlasX` REAL NOT NULL, `atlasY` REAL NOT NULL, `biomesEncoded` TEXT NOT NULL, `elevationsEncoded` TEXT NOT NULL, `riversEncoded` TEXT NOT NULL, `roadsEncoded` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`worldId`) REFERENCES `ttrpg_worlds`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_regions_worldId` ON `ttrpg_regions` (`worldId`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_pins` (`id` TEXT NOT NULL, `regionId` TEXT NOT NULL, `tileX` INTEGER NOT NULL, `tileY` INTEGER NOT NULL, `categoryName` TEXT NOT NULL, `title` TEXT NOT NULL, `specialtyTypeApi` TEXT NOT NULL, `recommendedLevel` INTEGER NOT NULL, `linkedPokemonIdsCsv` TEXT NOT NULL, `note` TEXT NOT NULL, `discovered` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`regionId`) REFERENCES `ttrpg_regions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_regionId` ON `ttrpg_pins` (`regionId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_categoryName` ON `ttrpg_pins` (`categoryName`)")
+
+                        db.execSQL("INSERT INTO ttrpg_worlds VALUES ('w5', 'Indigo Atlas', 999, 'STANDARD', '1,2,3', '', 'Campaign notes', 100, 200)")
+                        db.execSQL("INSERT INTO ttrpg_regions VALUES ('r5', 'w5', 0, 'Verdale', 111, 2, 2, 'TEMPERATE', 3, 40, 0.5, 0.5, 'BA==', 'BA==', 'BA==', 'BA==')")
+                        db.execSQL("INSERT INTO teams (id, name, notes, updatedAt, folder, tagsCsv, isFavorite, wins, losses) VALUES (9, 'Indigo Six', 'Preserved', 300, '', '', 0, 5, 2)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+
+        val db = Room.databaseBuilder(context, DexDatabase::class.java, dbName)
+            .addMigrations(DexDatabase.MIGRATION_5_6, DexDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+
+        val rc = db.openHelper.readableDatabase.query("SELECT name, namingCultureName, silhouetteName, routeLabelsSerialized FROM ttrpg_regions WHERE id = 'r5'")
+        assertTrue(rc.moveToFirst())
+        assertEquals("Verdale", rc.getString(0))
+        assertEquals("NATURE_COMPOUND", rc.getString(1))
+        assertEquals("CONTINENT_PENINSULA", rc.getString(2))
+        assertEquals("", rc.getString(3))
+        rc.close()
+
+        val tc = db.openHelper.readableDatabase.query("SELECT name, wins, losses FROM teams WHERE id = 9")
+        assertTrue(tc.moveToFirst())
+        assertEquals("Indigo Six", tc.getString(0))
+        assertEquals(5, tc.getInt(1))
+        assertEquals(2, tc.getInt(2))
+        tc.close()
+
+        db.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun migration6To7_preservesWorldsRegionsPinsAndAddsExplorationColumns(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "test_migration_6_7.db"
+        context.deleteDatabase(dbName)
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(6) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_index` (`id` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `isCached` INTEGER NOT NULL, `bst` INTEGER NOT NULL, `baseHp` INTEGER NOT NULL, `baseAtk` INTEGER NOT NULL, `baseDef` INTEGER NOT NULL, `baseSpa` INTEGER NOT NULL, `baseSpd` INTEGER NOT NULL, `baseSpe` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_displayName` ON `pokemon_index` (`displayName`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_apiName` ON `pokemon_index` (`apiName`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_bst` ON `pokemon_index` (`bst`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_baseSpe` ON `pokemon_index` (`baseSpe`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_detail_cache` (`id` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `baseHp` INTEGER NOT NULL, `baseAtk` INTEGER NOT NULL, `baseDef` INTEGER NOT NULL, `baseSpa` INTEGER NOT NULL, `baseSpd` INTEGER NOT NULL, `baseSpe` INTEGER NOT NULL, `heightDecimeters` INTEGER NOT NULL, `weightHectograms` INTEGER NOT NULL, `baseExperience` INTEGER NOT NULL, `abilitiesSerialized` TEXT NOT NULL, `movesSerialized` TEXT NOT NULL, `genus` TEXT NOT NULL, `flavorText` TEXT NOT NULL, `evolutionChainId` INTEGER, `speciesId` INTEGER NOT NULL, `learnsetVersion` TEXT NOT NULL, `varietiesSerialized` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `pokemon_user_meta` (`pokemonId` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL, `personalNote` TEXT NOT NULL, `lastViewedAt` INTEGER NOT NULL, PRIMARY KEY(`pokemonId`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_user_meta_isFavorite` ON `pokemon_user_meta` (`isFavorite`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_user_meta_lastViewedAt` ON `pokemon_user_meta` (`lastViewedAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `evolution_chain_cache` (`chainId` INTEGER NOT NULL, `serializedTree` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`chainId`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `move_cache` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `typeApiName` TEXT NOT NULL, `categoryApiName` TEXT NOT NULL, `power` INTEGER, `accuracy` INTEGER, `pp` INTEGER, `priority` INTEGER NOT NULL, `effectText` TEXT NOT NULL, `targetApiName` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, `ailmentApiName` TEXT NOT NULL, `ailmentChancePct` INTEGER NOT NULL, `inflictsConfusion` INTEGER NOT NULL, `flinchChancePct` INTEGER NOT NULL, `statChancePct` INTEGER NOT NULL, `statChangesSerialized` TEXT NOT NULL, `minHits` INTEGER NOT NULL, `maxHits` INTEGER NOT NULL, `drainPct` INTEGER NOT NULL, `healingPct` INTEGER NOT NULL, `critRate` INTEGER NOT NULL, `categoryMeta` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `move_index` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_move_index_displayName` ON `move_index` (`displayName`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ability_index` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ability_index_displayName` ON `ability_index` (`displayName`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ability_cache` (`apiName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `shortEffect` TEXT NOT NULL, `fullEffect` TEXT NOT NULL, `generation` TEXT NOT NULL, `cachedAt` INTEGER NOT NULL, PRIMARY KEY(`apiName`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `teams` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `notes` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `folder` TEXT NOT NULL, `tagsCsv` TEXT NOT NULL, `isFavorite` INTEGER NOT NULL, `wins` INTEGER NOT NULL, `losses` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `team_members` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `teamId` INTEGER NOT NULL, `pokemonId` INTEGER NOT NULL, `apiName` TEXT NOT NULL, `speciesName` TEXT NOT NULL, `nickname` TEXT NOT NULL, `level` INTEGER NOT NULL, `natureName` TEXT NOT NULL, `ability` TEXT NOT NULL, `heldItem` TEXT NOT NULL, `teraTypeApi` TEXT NOT NULL, `typesCsv` TEXT NOT NULL, `baseStatsCsv` TEXT NOT NULL, `ivsCsv` TEXT NOT NULL, `evsCsv` TEXT NOT NULL, `movesCsv` TEXT NOT NULL, `currentHp` INTEGER NOT NULL, `slotOrder` INTEGER NOT NULL, `gender` TEXT NOT NULL, `isShiny` INTEGER NOT NULL, `formId` INTEGER NOT NULL, `statPointsCsv` TEXT NOT NULL, FOREIGN KEY(`teamId`) REFERENCES `teams`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_team_members_teamId` ON `team_members` (`teamId`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `battle_replays` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `format` TEXT NOT NULL, `sideALabel` TEXT NOT NULL, `sideBLabel` TEXT NOT NULL, `winnerLabel` TEXT NOT NULL, `turnCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `eventsSerialized` TEXT NOT NULL, `seed` INTEGER NOT NULL, `ruleset` TEXT NOT NULL, `initialSnapshotJson` TEXT NOT NULL, `actionsJson` TEXT NOT NULL)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_battle_replays_createdAt` ON `battle_replays` (`createdAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `battle_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timestamp` INTEGER NOT NULL, `summary` TEXT NOT NULL, `detail` TEXT NOT NULL, `effectiveness` REAL NOT NULL, `wasCrit` INTEGER NOT NULL)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_worlds` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `seed` INTEGER NOT NULL, `sizePresetName` TEXT NOT NULL, `allowedGensCsv` TEXT NOT NULL, `linksSerialized` TEXT NOT NULL, `gmNotes` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_worlds_updatedAt` ON `ttrpg_worlds` (`updatedAt`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_regions` (`id` TEXT NOT NULL, `worldId` TEXT NOT NULL, `orderIndex` INTEGER NOT NULL, `name` TEXT NOT NULL, `seed` INTEGER NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `climateName` TEXT NOT NULL, `minLevel` INTEGER NOT NULL, `maxLevel` INTEGER NOT NULL, `atlasX` REAL NOT NULL, `atlasY` REAL NOT NULL, `biomesEncoded` TEXT NOT NULL, `elevationsEncoded` TEXT NOT NULL, `riversEncoded` TEXT NOT NULL, `roadsEncoded` TEXT NOT NULL, `namingCultureName` TEXT NOT NULL, `silhouetteName` TEXT NOT NULL, `routeLabelsSerialized` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`worldId`) REFERENCES `ttrpg_worlds`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_regions_worldId` ON `ttrpg_regions` (`worldId`)")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ttrpg_pins` (`id` TEXT NOT NULL, `regionId` TEXT NOT NULL, `tileX` INTEGER NOT NULL, `tileY` INTEGER NOT NULL, `categoryName` TEXT NOT NULL, `title` TEXT NOT NULL, `specialtyTypeApi` TEXT NOT NULL, `recommendedLevel` INTEGER NOT NULL, `linkedPokemonIdsCsv` TEXT NOT NULL, `note` TEXT NOT NULL, `discovered` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`regionId`) REFERENCES `ttrpg_regions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_regionId` ON `ttrpg_pins` (`regionId`)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_categoryName` ON `ttrpg_pins` (`categoryName`)")
+
+                        db.execSQL("INSERT INTO ttrpg_worlds VALUES ('w6', 'Cobalt Atlas', 321, 'STANDARD', '1,2,3,4', '', 'Session 4', 100, 200)")
+                        db.execSQL("INSERT INTO ttrpg_regions VALUES ('r6', 'w6', 0, 'Indigoa', 555, 2, 2, 'TEMPERATE', 3, 45, 0.5, 0.5, 'BA==', 'BA==', 'BA==', 'BA==', 'PIGMENT_HUE', 'CRESCENT_BAY', '')")
+                        db.execSQL("INSERT INTO ttrpg_pins VALUES ('p6', 'r6', 1, 1, 'GYM', 'Tide Gym', 'water', 22, '', 'Beat harbor skipper', 1)")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+
+        val db = Room.databaseBuilder(context, DexDatabase::class.java, dbName)
+            .addMigrations(DexDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+
+        val rc = db.openHelper.readableDatabase.query("SELECT name, fogEncoded, partyX, partyY FROM ttrpg_regions WHERE id = 'r6'")
+        assertTrue(rc.moveToFirst())
+        assertEquals("Indigoa", rc.getString(0))
+        assertEquals("", rc.getString(1))
+        assertEquals(-1, rc.getInt(2))
+        assertEquals(-1, rc.getInt(3))
+        rc.close()
+
+        val pc = db.openHelper.readableDatabase.query("SELECT title, dossierJson FROM ttrpg_pins WHERE id = 'p6'")
+        assertTrue(pc.moveToFirst())
+        assertEquals("Tide Gym", pc.getString(0))
+        assertEquals("", pc.getString(1))
+        pc.close()
 
         db.close()
         context.deleteDatabase(dbName)

@@ -31,7 +31,10 @@ enum class TtrpgBiome(
     TUNDRA(13, "Frozen Tundra", "Tundra", HabitatGroup.MOUNTAIN, 0xFFC9DCE3, 0xFF4A626D, 2, false, "Permafrost plains and icy winds favoring Ice and Steel species."),
     SNOW_ALPINE(14, "Alpine Glacier", "Glacier", HabitatGroup.MOUNTAIN, 0xFFEFF6FA, 0xFF7B93A3, 4, false, "Crystalline high-altitude snowfields guarding elusive Ice types."),
     ANCIENT_RUINS(15, "Ancient Ruins", "Ruins", HabitatGroup.CAVE, 0xFFB8A98E, 0xFF5D5444, 2, false, "Weathered monoliths resonating with Psychic, Ghost, and Dragon lore."),
-    URBAN_METRO(16, "Urban District", "City", HabitatGroup.URBAN, 0xFFD3D8E0, 0xFF525E70, 1, false, "Paved avenues, labs, and power grids hosting Electric, Steel, and Normal mons.");
+    URBAN_METRO(16, "Urban District", "City", HabitatGroup.URBAN, 0xFFD3D8E0, 0xFF525E70, 1, false, "Paved avenues, labs, and power grids hosting Electric, Steel, and Normal mons."),
+    FRESHWATER_LAKE(17, "Inland Lake", "Lake", HabitatGroup.WATERS_EDGE, 0xFF3DA7D6, 0xFF1D6287, 2, true, "Calm freshwater basin ideal for fishing, surfing, and quiet lakeside towns."),
+    VICTORY_PASS(18, "Victory Road", "Pass", HabitatGroup.CAVE, 0xFF837C75, 0xFF4B4640, 3, false, "Chiseled stone switchbacks and tunnels leading directly to the Pokémon League."),
+    HARBOR_PIER(19, "Harbor Pier", "Pier", HabitatGroup.WATERS_EDGE, 0xFFA4754D, 0xFF6B4A2E, 1, false, "Timber docks stretching out across sheltered harbor waters.");
 
     companion object {
         private val byId = entries.associateBy { it.id }
@@ -56,6 +59,15 @@ enum class RegionSizePreset(val label: String, val width: Int, val height: Int) 
     STANDARD("Standard 52×36", 52, 36),
     LARGE("Large 68×48", 68, 48),
     HUGE("Huge 84×60", 84, 60)
+}
+
+enum class RegionSilhouette(val label: String) {
+    CONTINENT_PENINSULA("Peninsula"),
+    TWIN_ISLANDS("Twin Islands"),
+    CRESCENT_BAY("Crescent Bay"),
+    HIGHLAND_SPINE("Highland Spine"),
+    ATOLL_RING("Atoll Ring"),
+    INLAND_SEA("Inland Sea")
 }
 
 enum class RegionClimateBias(
@@ -92,21 +104,56 @@ enum class TtrpgPinCategory(
     GM_NOTE("GM Note", "GM", 0xFF475569, secretByDefault = true)
 }
 
+data class TtrpgRouteLabel(
+    val number: Int,
+    val name: String,
+    val isSea: Boolean,
+    val tileX: Int,
+    val tileY: Int
+)
+
 data class TtrpgWorldConfig(
-    val worldName: String = "Aetherion Atlas",
+    val worldName: String = "Indigo Atlas",
     val seed: Long = 202601L,
     val regionCount: Int = 3,
     val sizePreset: RegionSizePreset = RegionSizePreset.STANDARD,
     val allowedGenerations: Set<Int> = (1..9).toSet(),
-    val shrineDensity: Int = 2, // 1..4 shrines per region
+    val shrineDensity: Int = 2,
     val roamingPerRegion: Int = 2,
-    val includeUrban: Boolean = true
+    val includeUrban: Boolean = true,
+    val preferredNamingCulture: RegionNamingCulture? = null // null = Mixed per region
 )
 
 data class TtrpgRegionLink(
     val fromRegionId: String,
     val toRegionId: String,
     val linkType: String // "Sea Lane", "Sky Rail", "Great Bridge"
+)
+
+enum class TownService(val label: String, val shortLabel: String) {
+    POKE_CENTER("Pokémon Center", "Center"),
+    POKE_MART("Poké Mart", "Mart"),
+    FERRY("Harbor Ferry", "Ferry"),
+    MOVE_TUTOR("Move Tutor", "Tutor"),
+    DAY_CARE("Day Care", "Day Care"),
+    BATTLE_CAFE("Battle Café", "Café")
+}
+
+data class LeaderPokemonSlot(
+    val pokemonId: Int,
+    val displayName: String,
+    val level: Int,
+    val role: String = "Ace"
+)
+
+data class LocationDossier(
+    val leaderName: String = "",
+    val leaderTitle: String = "",
+    val badgeName: String = "",
+    val leaderQuote: String = "",
+    val leaderTeam: List<LeaderPokemonSlot> = emptyList(),
+    val services: List<TownService> = emptyList(),
+    val flavorText: String = ""
 )
 
 data class TtrpgPin(
@@ -120,7 +167,8 @@ data class TtrpgPin(
     val recommendedLevel: Int = 10,
     val linkedPokemonIds: List<Int> = emptyList(),
     val note: String = "",
-    val discovered: Boolean = !category.secretByDefault
+    val discovered: Boolean = !category.secretByDefault,
+    val dossier: LocationDossier? = null
 )
 
 data class TtrpgRegion(
@@ -139,7 +187,13 @@ data class TtrpgRegion(
     val biomes: ByteArray,      // length = width * height (TtrpgBiome.id)
     val elevations: ByteArray,  // 0..100
     val rivers: ByteArray,      // 0 = none, 1..3 = river thickness
-    val roads: ByteArray        // 0 = none, 1 = trail/route, 2 = coastal bridge/ferry
+    val roads: ByteArray,       // 0 = none, 1 = trail/route, 2 = coastal bridge/ferry
+    val namingCulture: RegionNamingCulture = RegionNamingCulture.NATURE_COMPOUND,
+    val silhouette: RegionSilhouette = RegionSilhouette.CONTINENT_PENINSULA,
+    val routeLabels: List<TtrpgRouteLabel> = emptyList(),
+    val fogOfWar: ByteArray = ByteArray(width * height) { 0 },
+    val partyX: Int = width / 2,
+    val partyY: Int = height / 2
 ) {
     fun index(x: Int, y: Int): Int = y * width + x
     fun inBounds(x: Int, y: Int): Boolean = x in 0 until width && y in 0 until height
@@ -151,21 +205,88 @@ data class TtrpgRegion(
         if (inBounds(x, y)) rivers[index(x, y)].toInt() and 0xFF else 0
     fun roadAt(x: Int, y: Int): Int =
         if (inBounds(x, y)) roads[index(x, y)].toInt() and 0xFF else 0
+    fun isExplored(x: Int, y: Int): Boolean {
+        if (!inBounds(x, y)) return false
+        val idx = index(x, y)
+        return idx < fogOfWar.size && fogOfWar[idx].toInt() != 0
+    }
+    fun exploredPercent(): Int = FogMask.exploredPercent(fogOfWar, width * height)
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is TtrpgRegion) return false
         return id == other.id && worldId == other.worldId && seed == other.seed &&
             width == other.width && height == other.height && name == other.name &&
+            namingCulture == other.namingCulture && silhouette == other.silhouette &&
+            routeLabels == other.routeLabels && partyX == other.partyX && partyY == other.partyY &&
             biomes.contentEquals(other.biomes) && elevations.contentEquals(other.elevations) &&
-            rivers.contentEquals(other.rivers) && roads.contentEquals(other.roads)
+            rivers.contentEquals(other.rivers) && roads.contentEquals(other.roads) &&
+            fogOfWar.contentEquals(other.fogOfWar)
     }
 
     override fun hashCode(): Int {
         var r = id.hashCode()
         r = 31 * r + seed.hashCode()
         r = 31 * r + biomes.contentHashCode()
+        r = 31 * r + fogOfWar.contentHashCode()
+        r = 31 * r + partyX * 31 + partyY
         return r
+    }
+}
+
+/** Pure Kotlin helper for creating and painting compact region Fog of War masks. */
+object FogMask {
+    fun allHidden(size: Int): ByteArray = ByteArray(size) { 0 }
+    fun allRevealed(size: Int): ByteArray = ByteArray(size) { 1 }
+
+    fun paintCircle(
+        source: ByteArray,
+        width: Int,
+        height: Int,
+        centerX: Int,
+        centerY: Int,
+        radius: Int,
+        reveal: Boolean
+    ): ByteArray {
+        val next = if (source.size == width * height) source.copyOf() else ByteArray(width * height)
+        val value: Byte = if (reveal) 1 else 0
+        val rSq = radius * radius + radius * 0.4f
+        val minY = (centerY - radius).coerceAtLeast(0)
+        val maxY = (centerY + radius).coerceAtMost(height - 1)
+        val minX = (centerX - radius).coerceAtLeast(0)
+        val maxX = (centerX + radius).coerceAtMost(width - 1)
+        for (y in minY..maxY) {
+            val dy = y - centerY
+            for (x in minX..maxX) {
+                val dx = x - centerX
+                if (dx * dx + dy * dy <= rSq) {
+                    next[y * width + x] = value
+                }
+            }
+        }
+        return next
+    }
+
+    fun paintPath(
+        source: ByteArray,
+        width: Int,
+        height: Int,
+        points: List<Pair<Int, Int>>,
+        radius: Int = 2
+    ): ByteArray {
+        var next = if (source.size == width * height) source.copyOf() else ByteArray(width * height)
+        points.forEach { (px, py) ->
+            next = paintCircle(next, width, height, px, py, radius, reveal = true)
+        }
+        return next
+    }
+
+    fun exploredPercent(mask: ByteArray, totalSize: Int): Int {
+        if (totalSize <= 0 || mask.isEmpty()) return 0
+        var count = 0
+        val limit = totalSize.coerceAtMost(mask.size)
+        for (i in 0 until limit) if (mask[i].toInt() != 0) count++
+        return ((count * 100f) / totalSize).toInt().coerceIn(0, 100)
     }
 }
 

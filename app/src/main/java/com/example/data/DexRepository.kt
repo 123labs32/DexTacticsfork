@@ -44,11 +44,16 @@ import com.example.domain.TeamMemberModel
 import com.example.domain.TeamWithMembers
 import com.example.domain.GridLayerCodec
 import com.example.domain.RegionClimateBias
+import com.example.domain.RegionNamingCulture
+import com.example.domain.RegionSilhouette
 import com.example.domain.RegionSizePreset
 import com.example.domain.TtrpgPin
 import com.example.domain.TtrpgPinCategory
 import com.example.domain.TtrpgRegion
 import com.example.domain.TtrpgRegionLink
+import com.example.domain.FogMask
+import com.example.domain.TtrpgRouteLabel
+import com.example.domain.WorldAtlasCodec
 import com.example.domain.TtrpgWorld
 import com.example.domain.toDisplayTitle
 import kotlinx.coroutines.CancellationException
@@ -1157,7 +1162,13 @@ class DexRepository(
                 biomesEncoded = GridLayerCodec.encode(r.biomes),
                 elevationsEncoded = GridLayerCodec.encode(r.elevations),
                 riversEncoded = GridLayerCodec.encode(r.rivers),
-                roadsEncoded = GridLayerCodec.encode(r.roads)
+                roadsEncoded = GridLayerCodec.encode(r.roads),
+                namingCultureName = r.namingCulture.name,
+                silhouetteName = r.silhouette.name,
+                routeLabelsSerialized = serializeRouteLabels(r.routeLabels),
+                fogEncoded = GridLayerCodec.encode(r.fogOfWar),
+                partyX = r.partyX,
+                partyY = r.partyY
             )
         }
         val pinEntities = world.pins.map { it.toEntity() }
@@ -1179,6 +1190,22 @@ class DexRepository(
 
     suspend fun deleteTtrpgPin(worldId: String, pinId: String) = withContext(Dispatchers.IO) {
         dao.deleteTtrpgPin(pinId)
+        dao.touchTtrpgWorld(worldId)
+    }
+
+    suspend fun updateRegionExploration(
+        worldId: String,
+        regionId: String,
+        fogOfWar: ByteArray,
+        partyX: Int,
+        partyY: Int
+    ) = withContext(Dispatchers.IO) {
+        dao.updateRegionExploration(
+            regionId = regionId,
+            fogEncoded = GridLayerCodec.encode(fogOfWar),
+            partyX = partyX,
+            partyY = partyY
+        )
         dao.touchTtrpgWorld(worldId)
     }
 
@@ -1212,9 +1239,35 @@ class DexRepository(
             biomes = GridLayerCodec.decode(biomesEncoded, size),
             elevations = GridLayerCodec.decode(elevationsEncoded, size),
             rivers = GridLayerCodec.decode(riversEncoded, size),
-            roads = GridLayerCodec.decode(roadsEncoded, size)
+            roads = GridLayerCodec.decode(roadsEncoded, size),
+            namingCulture = runCatching { RegionNamingCulture.valueOf(namingCultureName) }
+                .getOrDefault(RegionNamingCulture.NATURE_COMPOUND),
+            silhouette = runCatching { RegionSilhouette.valueOf(silhouetteName) }
+                .getOrDefault(RegionSilhouette.CONTINENT_PENINSULA),
+            routeLabels = deserializeRouteLabels(routeLabelsSerialized),
+            fogOfWar = if (fogEncoded.isNotEmpty()) GridLayerCodec.decode(fogEncoded, size) else FogMask.allRevealed(size),
+            partyX = if (partyX in 0 until width) partyX else width / 2,
+            partyY = if (partyY in 0 until height) partyY else height / 2
         )
     }
+
+    private fun serializeRouteLabels(labels: List<TtrpgRouteLabel>): String =
+        labels.joinToString(";;") { rl ->
+            "${rl.number}|${rl.name.replace("|", "/")}|${rl.isSea}|${rl.tileX}|${rl.tileY}"
+        }
+
+    private fun deserializeRouteLabels(raw: String): List<TtrpgRouteLabel> =
+        raw.split(";;").filter { it.isNotBlank() }.mapNotNull { seg ->
+            val p = seg.split('|')
+            if (p.size < 5) null
+            else TtrpgRouteLabel(
+                number = p[0].toIntOrNull() ?: 1,
+                name = p[1],
+                isSea = p[2].toBooleanStrictOrNull() ?: false,
+                tileX = p[3].toIntOrNull() ?: 0,
+                tileY = p[4].toIntOrNull() ?: 0
+            )
+        }
 
     private fun TtrpgPinEntity.toDomain(): TtrpgPin {
         val cat = runCatching { TtrpgPinCategory.valueOf(categoryName) }
@@ -1230,7 +1283,8 @@ class DexRepository(
             recommendedLevel = recommendedLevel,
             linkedPokemonIds = linkedPokemonIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull() },
             note = note,
-            discovered = discovered
+            discovered = discovered,
+            dossier = WorldAtlasCodec.decodeDossier(dossierJson)
         )
     }
 
@@ -1245,7 +1299,8 @@ class DexRepository(
         recommendedLevel = recommendedLevel.coerceIn(1, 100),
         linkedPokemonIdsCsv = linkedPokemonIds.joinToString(","),
         note = note.trim(),
-        discovered = discovered
+        discovered = discovered,
+        dossierJson = WorldAtlasCodec.encodeDossier(dossier)
     )
 }
 

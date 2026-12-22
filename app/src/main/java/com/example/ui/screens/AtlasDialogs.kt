@@ -64,6 +64,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.EncounterSlot
 import com.example.domain.PokeType
+import com.example.domain.RegionNamingCulture
 import com.example.domain.RegionSizePreset
 import com.example.domain.RolledEncounter
 import com.example.domain.TtrpgBiome
@@ -93,10 +94,11 @@ fun GenerateWorldDialog(
     onDismiss: () -> Unit,
     onGenerate: (TtrpgWorldConfig) -> Unit
 ) {
-    var name by remember { mutableStateOf("Aetherion Atlas") }
+    var name by remember { mutableStateOf("Indigo Atlas") }
     var seedText by remember { mutableStateOf((100000L..999999L).random().toString()) }
     var regionCount by remember { mutableIntStateOf(3) }
     var sizePreset by remember { mutableStateOf(RegionSizePreset.STANDARD) }
+    var preferredCulture by remember { mutableStateOf<RegionNamingCulture?>(null) }
     var allowedGens by remember { mutableStateOf((1..9).toSet()) }
     var shrineDensity by remember { mutableIntStateOf(2) }
     var roamingCount by remember { mutableIntStateOf(2) }
@@ -165,6 +167,22 @@ fun GenerateWorldDialog(
                     }
                 }
 
+                Text("Naming Style", style = MaterialTheme.typography.labelLarge, color = IceWhite)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FilterChip(
+                        selected = preferredCulture == null,
+                        onClick = { preferredCulture = null },
+                        label = { Text("Mixed Per Region") }
+                    )
+                    RegionNamingCulture.entries.forEach { culture ->
+                        FilterChip(
+                            selected = preferredCulture == culture,
+                            onClick = { preferredCulture = culture },
+                            label = { Text(culture.displayName) }
+                        )
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Pokémon Generations", style = MaterialTheme.typography.labelLarge, color = IceWhite)
                     TextButton(onClick = { allowedGens = if (allowedGens.size == 9) setOf(1, 2, 3) else (1..9).toSet() }) {
@@ -209,14 +227,15 @@ fun GenerateWorldDialog(
                         val parsedSeed = seedText.toLongOrNull() ?: Random.nextLong(10000L, 9999999L)
                         onGenerate(
                             TtrpgWorldConfig(
-                                worldName = name.trim().ifBlank { "Aetherion Atlas" },
+                                worldName = name.trim().ifBlank { "Indigo Atlas" },
                                 seed = parsedSeed,
                                 regionCount = regionCount,
                                 sizePreset = sizePreset,
                                 allowedGenerations = allowedGens,
                                 shrineDensity = shrineDensity,
                                 roamingPerRegion = roamingCount,
-                                includeUrban = includeUrban
+                                includeUrban = includeUrban,
+                                preferredNamingCulture = preferredCulture
                             )
                         )
                     },

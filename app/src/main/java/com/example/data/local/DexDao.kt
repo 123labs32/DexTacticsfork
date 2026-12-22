@@ -239,6 +239,9 @@ interface DexDao {
     @Query("UPDATE ttrpg_worlds SET updatedAt = :timestamp WHERE id = :worldId")
     suspend fun touchTtrpgWorld(worldId: String, timestamp: Long = System.currentTimeMillis())
 
+    @Query("UPDATE ttrpg_regions SET fogEncoded = :fogEncoded, partyX = :partyX, partyY = :partyY WHERE id = :regionId")
+    suspend fun updateRegionExploration(regionId: String, fogEncoded: String, partyX: Int, partyY: Int)
+
     @Transaction
     suspend fun saveWorldGraph(
         world: TtrpgWorldEntity,

@@ -1,14 +1,19 @@
 package com.example
 
+import com.example.domain.FogMask
 import com.example.domain.GridLayerCodec
+import com.example.domain.LocationLoreEngine
 import com.example.domain.PokeType
 import com.example.domain.PokemonEcologyEngine
+import com.example.domain.RegionNamingCulture
 import com.example.domain.RegionSizePreset
 import com.example.domain.TtrpgBiome
 import com.example.domain.TtrpgPinCategory
 import com.example.domain.TtrpgWorldConfig
 import com.example.domain.WorldAtlasCodec
 import com.example.domain.WorldAtlasGenerator
+import com.example.domain.WorldNamingEngine
+import com.example.domain.WorldTravelPlanner
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -151,6 +156,126 @@ class WorldAtlasEngineTest {
         assertEquals(original.pins.size, imported.pins.size)
         assertArrayEquals(original.regions[0].biomes, imported.regions[0].biomes)
         assertArrayEquals(original.regions[0].roads, imported.regions[0].roads)
+        assertEquals(original.regions[0].namingCulture, imported.regions[0].namingCulture)
+        assertEquals(original.regions[0].silhouette, imported.regions[0].silhouette)
+        assertEquals(original.regions[0].routeLabels, imported.regions[0].routeLabels)
+        assertEquals(original.regions[0].partyX, imported.regions[0].partyX)
+        assertEquals(original.regions[0].partyY, imported.regions[0].partyY)
+        assertArrayEquals(original.regions[0].fogOfWar, imported.regions[0].fogOfWar)
+        val origGym = original.pins.firstOrNull { it.category == TtrpgPinCategory.GYM }
+        val impGym = imported.pins.firstOrNull { it.id == origGym?.id }
+        assertNotNull(origGym?.dossier)
+        assertEquals(origGym?.dossier?.leaderName, impGym?.dossier?.leaderName)
+        assertEquals(origGym?.dossier?.badgeName, impGym?.dossier?.badgeName)
+        assertEquals(origGym?.dossier?.leaderTeam, impGym?.dossier?.leaderTeam)
         assertFalse(WorldAtlasCodec.importWorld("{\"format\":\"invalid\"}").isSuccess)
+    }
+
+    @Test
+    fun generator_usesAuthenticPokemonNamesWithoutAiFantasyTokens() {
+        val mixedWorld = WorldAtlasGenerator.generateWorld(
+            TtrpgWorldConfig(
+                worldName = "Indigo Atlas",
+                seed = 314159L,
+                regionCount = 4,
+                sizePreset = RegionSizePreset.STANDARD,
+                shrineDensity = 2,
+                roamingPerRegion = 2,
+                preferredNamingCulture = null
+            )
+        )
+        // Mixed mode across 4 regions picks distinct cultures
+        assertEquals(4, mixedWorld.regions.map { it.namingCulture }.toSet().size)
+        // Multiple landmass silhouettes appear
+        assertTrue(
+            "Expected varied landmass silhouettes across regions",
+            mixedWorld.regions.map { it.silhouette }.toSet().size >= 2
+        )
+
+        // Ensure no banned AI/high-fantasy words appear in any region, pin, or route name
+        val allNames = buildList {
+            mixedWorld.regions.forEach { add(it.name) }
+            mixedWorld.pins.forEach { add(it.title) }
+            mixedWorld.regions.flatMap { it.routeLabels }.forEach { add(it.name) }
+        }
+        allNames.forEach { name ->
+            val lower = name.lowercase()
+            WorldNamingEngine.bannedAiFantasyTokens.forEach { banned ->
+                assertFalse("Banned AI token '$banned' found in '$name'", lower.contains(banned))
+            }
+        }
+
+        // Verify numbered routes and Victory Road/Pass exist
+        mixedWorld.regions.forEach { r ->
+            assertTrue("Region ${r.name} should have numbered route labels", r.routeLabels.isNotEmpty())
+        }
+
+        // Locked single naming culture
+        val kantoStyle = WorldAtlasGenerator.generateWorld(
+            TtrpgWorldConfig(
+                worldName = "Pigment Atlas",
+                seed = 777111L,
+                regionCount = 3,
+                sizePreset = RegionSizePreset.COMPACT,
+                preferredNamingCulture = RegionNamingCulture.PIGMENT_HUE
+            )
+        )
+        assertTrue(kantoStyle.regions.all { it.namingCulture == RegionNamingCulture.PIGMENT_HUE })
+    }
+
+    @Test
+    fun fogMask_travelPlanner_andLocationLore_workCorrectly() {
+        val world = WorldAtlasGenerator.generateWorld(
+            TtrpgWorldConfig(
+                worldName = "Indigo Atlas",
+                seed = 424242L,
+                regionCount = 2,
+                sizePreset = RegionSizePreset.COMPACT,
+                shrineDensity = 1,
+                roamingPerRegion = 1
+            )
+        )
+        val region = world.regions.first()
+        val rPins = world.pins.filter { it.regionId == region.id }
+
+        // Starter town starts explored & holds party token
+        assertTrue(region.isExplored(region.partyX, region.partyY))
+        assertTrue(region.exploredPercent() in 1..99)
+
+        // Painting hide & reveal updates percentage accurately
+        val hidden = FogMask.allHidden(region.width * region.height)
+        val painted = FogMask.paintCircle(hidden, region.width, region.height, region.partyX, region.partyY, radius = 2, reveal = true)
+        assertTrue(FogMask.exploredPercent(painted, region.width * region.height) > 0)
+        val erased = FogMask.paintCircle(painted, region.width, region.height, region.partyX, region.partyY, radius = 3, reveal = false)
+        assertEquals(0, FogMask.exploredPercent(erased, region.width * region.height))
+
+        // Weighted A* travel plan reaches a gym or league pin
+        val gym = rPins.first { it.category == TtrpgPinCategory.GYM }
+        val plan = WorldTravelPlanner.planRoute(region, region.partyX, region.partyY, gym.tileX, gym.tileY)
+        assertNotNull(plan)
+        assertTrue(plan!!.path.size >= 2)
+        assertTrue(plan.totalMoveCost > 0f)
+        assertTrue(plan.estimatedDays > 0f)
+
+        // Every Gym and League has a rich leader dossier with battle-ready team
+        val gymDossier = gym.dossier
+        assertNotNull(gymDossier)
+        assertTrue(gymDossier!!.leaderName.isNotBlank())
+        assertTrue(gymDossier.badgeName.isNotBlank())
+        assertTrue(gymDossier.leaderTeam.size >= 3)
+
+        val league = rPins.first { it.category == TtrpgPinCategory.LEAGUE }
+        assertNotNull(league.dossier)
+        assertEquals(6, league.dossier!!.leaderTeam.size)
+
+        // Every Town / City has Poké Center & Mart services
+        val town = rPins.first { it.category == TtrpgPinCategory.TOWN }
+        assertNotNull(town.dossier)
+        assertTrue(town.dossier!!.services.isNotEmpty())
+
+        // LocationLoreEngine is deterministic for the same seed and pin
+        val regenerated = LocationLoreEngine.buildDossierForPin(gym, region.namingCulture, region.seed)
+        assertEquals(gymDossier.leaderName, regenerated?.leaderName)
+        assertEquals(gymDossier.badgeName, regenerated?.badgeName)
     }
 }

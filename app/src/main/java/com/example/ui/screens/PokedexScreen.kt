@@ -29,9 +29,11 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -103,6 +105,8 @@ fun PokedexScreen(
     filterState: DexFilterState,
     fullSyncState: FullSyncUiState,
     shinyMode: Boolean,
+    darkTheme: Boolean = false,
+    onToggleDarkTheme: () -> Unit = {},
     onToggleShiny: () -> Unit,
     onToggleFavorite: (Int) -> Unit,
     onPauseFullSync: () -> Unit,
@@ -168,6 +172,16 @@ fun PokedexScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleDarkTheme,
+                            modifier = Modifier.testTag("pokedex_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = if (darkTheme) "Switch to Pro Light theme" else "Switch to Obsidian Dark theme",
+                                tint = if (darkTheme) TacticalAmber else ScannerCyan
+                            )
+                        }
                         IconButton(
                             onClick = onToggleShiny,
                             modifier = Modifier.testTag("pokedex_shiny_toggle")
@@ -582,7 +596,7 @@ fun PokedexScreen(
                                     color = SlateMuted
                                 )
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(recentPokemon, key = { "recent_${it.id}" }) { rec ->
+                                    items(recentPokemon, key = { "recent_${it.id}" }, contentType = { "recent_pokemon" }) { rec ->
                                         Surface(
                                             shape = RoundedCornerShape(14.dp),
                                             color = TacticalSurface,

@@ -65,6 +65,9 @@ object PokemonEcologyEngine {
             TtrpgBiome.SNOW_ALPINE -> setOf(PokeType.ICE, PokeType.FAIRY, PokeType.FLYING, PokeType.PSYCHIC, PokeType.GHOST)
             TtrpgBiome.ANCIENT_RUINS -> setOf(PokeType.GHOST, PokeType.PSYCHIC, PokeType.ROCK, PokeType.DRAGON, PokeType.DARK, PokeType.STEEL)
             TtrpgBiome.URBAN_METRO -> setOf(PokeType.ELECTRIC, PokeType.STEEL, PokeType.NORMAL, PokeType.POISON, PokeType.PSYCHIC, PokeType.DARK)
+            TtrpgBiome.FRESHWATER_LAKE -> setOf(PokeType.WATER, PokeType.GRASS, PokeType.FLYING, PokeType.BUG, PokeType.ICE)
+            TtrpgBiome.VICTORY_PASS -> setOf(PokeType.DRAGON, PokeType.FIGHTING, PokeType.ROCK, PokeType.STEEL, PokeType.GROUND, PokeType.PSYCHIC)
+            TtrpgBiome.HARBOR_PIER -> setOf(PokeType.WATER, PokeType.FLYING, PokeType.ELECTRIC, PokeType.STEEL, PokeType.NORMAL)
         }
         var score = 0
         types.forEachIndexed { idx, t ->
@@ -73,6 +76,7 @@ object PokemonEcologyEngine {
         // Prevent non-Water/Flying land Pokémon from dominating open ocean
         if (biome == TtrpgBiome.DEEP_OCEAN && PokeType.WATER !in types && PokeType.DRAGON !in types) return 0
         if (biome == TtrpgBiome.COASTAL_SEA && PokeType.WATER !in types && PokeType.FLYING !in types) return 0
+        if (biome == TtrpgBiome.FRESHWATER_LAKE && PokeType.WATER !in types && PokeType.FLYING !in types && PokeType.GRASS !in types) return 0
         // Slight diversity nudge so all biomes still pull varied iconic mons
         if (score > 0 && pokemonId in 1..1025) score += 1
         return score

@@ -224,7 +224,7 @@ fun TeamsListScreen(
                 }
             } else {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleTeams, key = { it.id }) { team ->
+                    items(visibleTeams, key = { it.id }, contentType = { "team_card" }) { team ->
                         TeamSummaryCard(
                             team = team,
                             onClick = { onOpenTeam(team.id) },

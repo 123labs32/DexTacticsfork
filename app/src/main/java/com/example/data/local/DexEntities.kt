@@ -252,7 +252,13 @@ data class TtrpgRegionEntity(
     val biomesEncoded: String,
     val elevationsEncoded: String,
     val riversEncoded: String,
-    val roadsEncoded: String
+    val roadsEncoded: String,
+    val namingCultureName: String = "NATURE_COMPOUND",
+    val silhouetteName: String = "CONTINENT_PENINSULA",
+    val routeLabelsSerialized: String = "",
+    val fogEncoded: String = "",
+    val partyX: Int = -1,
+    val partyY: Int = -1
 )
 
 @Entity(
@@ -278,6 +284,7 @@ data class TtrpgPinEntity(
     val recommendedLevel: Int = 10,
     val linkedPokemonIdsCsv: String = "",
     val note: String = "",
-    val discovered: Boolean = true
+    val discovered: Boolean = true,
+    val dossierJson: String = ""
 )
 

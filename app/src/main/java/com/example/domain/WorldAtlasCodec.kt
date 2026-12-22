@@ -5,10 +5,73 @@ import org.json.JSONObject
 
 /**
  * Portable JSON export/import codec for saved TTRPG World Atlases (`dextactics-atlas-v1`).
- * Uses [GridLayerCodec] so full multi-region maps remain compact and fast to share or back up.
+ * Uses [GridLayerCodec] so full multi-region maps, Fog of War masks, and dossiers remain
+ * compact, fast to share, and 100% backward compatible with earlier exports.
  */
 object WorldAtlasCodec {
     private const val FORMAT_VERSION = "dextactics-atlas-v1"
+
+    fun encodeDossier(dossier: LocationDossier?): String {
+        if (dossier == null) return ""
+        val obj = JSONObject()
+        obj.put("leaderName", dossier.leaderName)
+        obj.put("leaderTitle", dossier.leaderTitle)
+        obj.put("badgeName", dossier.badgeName)
+        obj.put("leaderQuote", dossier.leaderQuote)
+        obj.put("flavorText", dossier.flavorText)
+        obj.put("services", JSONArray(dossier.services.map { it.name }))
+        val teamArr = JSONArray()
+        dossier.leaderTeam.forEach { slot ->
+            teamArr.put(JSONObject().apply {
+                put("pokemonId", slot.pokemonId)
+                put("displayName", slot.displayName)
+                put("level", slot.level)
+                put("role", slot.role)
+            })
+        }
+        obj.put("leaderTeam", teamArr)
+        return obj.toString()
+    }
+
+    fun decodeDossier(raw: String): LocationDossier? {
+        if (raw.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val svcsArr = obj.optJSONArray("services")
+            val services = buildList {
+                if (svcsArr != null) {
+                    for (i in 0 until svcsArr.length()) {
+                        runCatching { TownService.valueOf(svcsArr.getString(i)) }.getOrNull()?.let { add(it) }
+                    }
+                }
+            }
+            val teamArr = obj.optJSONArray("leaderTeam")
+            val team = buildList {
+                if (teamArr != null) {
+                    for (i in 0 until teamArr.length()) {
+                        val s = teamArr.getJSONObject(i)
+                        add(
+                            LeaderPokemonSlot(
+                                pokemonId = s.getInt("pokemonId"),
+                                displayName = s.optString("displayName", "#${s.getInt("pokemonId")}"),
+                                level = s.optInt("level", 25).coerceIn(1, 100),
+                                role = s.optString("role", "Partner")
+                            )
+                        )
+                    }
+                }
+            }
+            LocationDossier(
+                leaderName = obj.optString("leaderName", ""),
+                leaderTitle = obj.optString("leaderTitle", ""),
+                badgeName = obj.optString("badgeName", ""),
+                leaderQuote = obj.optString("leaderQuote", ""),
+                leaderTeam = team,
+                services = services,
+                flavorText = obj.optString("flavorText", "")
+            )
+        }.getOrNull()
+    }
 
     fun exportWorld(world: TtrpgWorld): String {
         val root = JSONObject()
@@ -41,6 +104,22 @@ object WorldAtlasCodec {
             obj.put("elevations", GridLayerCodec.encode(r.elevations))
             obj.put("rivers", GridLayerCodec.encode(r.rivers))
             obj.put("roads", GridLayerCodec.encode(r.roads))
+            obj.put("fogOfWar", GridLayerCodec.encode(r.fogOfWar))
+            obj.put("partyX", r.partyX)
+            obj.put("partyY", r.partyY)
+            obj.put("namingCulture", r.namingCulture.name)
+            obj.put("silhouette", r.silhouette.name)
+            val routesArr = JSONArray()
+            r.routeLabels.forEach { rl ->
+                routesArr.put(JSONObject().apply {
+                    put("number", rl.number)
+                    put("name", rl.name)
+                    put("isSea", rl.isSea)
+                    put("tileX", rl.tileX)
+                    put("tileY", rl.tileY)
+                })
+            }
+            obj.put("routeLabels", routesArr)
             regionsArr.put(obj)
         }
         root.put("regions", regionsArr)
@@ -69,6 +148,7 @@ object WorldAtlasCodec {
                 put("linkedPokemonIds", JSONArray(p.linkedPokemonIds))
                 put("note", p.note)
                 put("discovered", p.discovered)
+                p.dossier?.let { put("dossier", JSONObject(encodeDossier(it))) }
             })
         }
         root.put("pins", pinsArr)
@@ -98,6 +178,25 @@ object WorldAtlasCodec {
             val w = o.getInt("width")
             val h = o.getInt("height")
             val size = w * h
+            val routeLabels = buildList {
+                val rlArr = o.optJSONArray("routeLabels")
+                if (rlArr != null) {
+                    for (j in 0 until rlArr.length()) {
+                        val ro = rlArr.getJSONObject(j)
+                        add(
+                            TtrpgRouteLabel(
+                                number = ro.optInt("number", j + 1),
+                                name = ro.optString("name", "Route ${j + 1}"),
+                                isSea = ro.optBoolean("isSea", false),
+                                tileX = ro.optInt("tileX", 0),
+                                tileY = ro.optInt("tileY", 0)
+                            )
+                        )
+                    }
+                }
+            }
+            val fogRaw = o.optString("fogOfWar", "")
+            val fogBytes = if (fogRaw.isNotEmpty()) GridLayerCodec.decode(fogRaw, size) else FogMask.allRevealed(size)
             regions += TtrpgRegion(
                 id = o.getString("id"),
                 worldId = o.optString("worldId", worldId),
@@ -114,8 +213,18 @@ object WorldAtlasCodec {
                 atlasY = o.optDouble("atlasY", 0.5).toFloat(),
                 biomes = GridLayerCodec.decode(o.getString("biomes"), size),
                 elevations = GridLayerCodec.decode(o.getString("elevations"), size),
-                rivers = GridLayerCodec.decode(o.optString("rivers"), size),
-                roads = GridLayerCodec.decode(o.optString("roads"), size)
+                rivers = GridLayerCodec.decode(o.getString("rivers"), size),
+                roads = GridLayerCodec.decode(o.getString("roads"), size),
+                namingCulture = runCatching {
+                    RegionNamingCulture.valueOf(o.optString("namingCulture", "NATURE_COMPOUND"))
+                }.getOrDefault(RegionNamingCulture.NATURE_COMPOUND),
+                silhouette = runCatching {
+                    RegionSilhouette.valueOf(o.optString("silhouette", "CONTINENT_PENINSULA"))
+                }.getOrDefault(RegionSilhouette.CONTINENT_PENINSULA),
+                routeLabels = routeLabels,
+                fogOfWar = fogBytes,
+                partyX = o.optInt("partyX", w / 2).coerceIn(0, (w - 1).coerceAtLeast(0)),
+                partyY = o.optInt("partyY", h / 2).coerceIn(0, (h - 1).coerceAtLeast(0))
             )
         }
 
@@ -145,6 +254,7 @@ object WorldAtlasCodec {
                 }
                 val category = runCatching { TtrpgPinCategory.valueOf(o.optString("category", "GM_NOTE")) }
                     .getOrDefault(TtrpgPinCategory.GM_NOTE)
+                val dossierObj = o.optJSONObject("dossier")
                 pins += TtrpgPin(
                     id = o.getString("id"),
                     regionId = o.getString("regionId"),
@@ -156,7 +266,8 @@ object WorldAtlasCodec {
                     recommendedLevel = o.optInt("recommendedLevel", 10),
                     linkedPokemonIds = linkedIds,
                     note = o.optString("note", ""),
-                    discovered = o.optBoolean("discovered", !category.secretByDefault)
+                    discovered = o.optBoolean("discovered", !category.secretByDefault),
+                    dossier = dossierObj?.let { decodeDossier(it.toString()) }
                 )
             }
         }

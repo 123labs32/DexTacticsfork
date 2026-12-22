@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TtrpgRegionEntity::class,
         TtrpgPinEntity::class
     ],
-    version = 5,
+    version = 7,
     exportSchema = false
 )
 abstract class DexDatabase : RoomDatabase() {
@@ -142,6 +142,23 @@ abstract class DexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `namingCultureName` TEXT NOT NULL DEFAULT 'NATURE_COMPOUND'")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `silhouetteName` TEXT NOT NULL DEFAULT 'CONTINENT_PENINSULA'")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `routeLabelsSerialized` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `fogEncoded` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `partyX` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `partyY` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `ttrpg_pins` ADD COLUMN `dossierJson` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): DexDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -149,7 +166,7 @@ abstract class DexDatabase : RoomDatabase() {
                     DexDatabase::class.java,
                     "dextactics.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                     .also { INSTANCE = it }
             }

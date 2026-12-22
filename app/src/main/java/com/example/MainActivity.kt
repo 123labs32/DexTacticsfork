@@ -53,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -97,6 +98,21 @@ class MainActivity : ComponentActivity() {
             val darkTheme by vm.darkTheme.collectAsStateWithLifecycle()
             val largeText by vm.largeText.collectAsStateWithLifecycle()
             val colorBlindTypes by vm.colorBlindTypes.collectAsStateWithLifecycle()
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+                onDispose { }
+            }
             DexTacticsTheme(
                 darkTheme = darkTheme,
                 largeText = largeText,
@@ -328,6 +344,8 @@ fun DexTacticsApp(
                                     filterState = filterState,
                                     fullSyncState = fullSyncState,
                                     shinyMode = shinyMode,
+                                    darkTheme = darkTheme,
+                                    onToggleDarkTheme = viewModel::toggleDarkTheme,
                                     onToggleShiny = viewModel::toggleShinyMode,
                                     onToggleFavorite = viewModel::toggleFavorite,
                                     onPauseFullSync = viewModel::pauseFullSync,
@@ -415,6 +433,8 @@ fun DexTacticsApp(
                                     onDeletePin = viewModel::deleteTtrpgPin,
                                     onOpenPokemonDossier = viewModel::openPokemonDossier,
                                     onSendEncounterToArena = viewModel::sendEncounterToArena,
+                                    onUpdateExploration = viewModel::updateRegionExploration,
+                                    onChallengeLeader = viewModel::challengeLeaderInArena,
                                     onShowMessage = viewModel::showToastMessage
                                 )
 
