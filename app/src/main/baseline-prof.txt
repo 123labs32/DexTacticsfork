@@ -1,0 +1,55 @@
+# DexTactics Baseline Profile (Compose, Startup, Dex, Battle & Atlas Hot Paths)
+# Keep startup and frame-critical paths precompiled with ART AOT.
+# HRF flags: H = Hot, S = Startup, P = Post-startup.
+
+# Application & Activity cold start
+HSPLcom/example/DexTacticsApplication;->onCreate()V
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/example/ui/DexTacticsViewModel;->**(**)**
+
+# Offline Room DB & Repository hot paths
+HSPLcom/example/data/local/DexDatabase;->**(**)**
+HSPLcom/example/data/local/DexDao_Impl;->**(**)**
+HSPLcom/example/data/DexRepository;->**(**)**
+
+# Core domain engines (Encounter tables, Dex Locator, Living Dex, Battle FX)
+HPLcom/example/domain/DexLocatorEngine;->**(**)**
+HPLcom/example/domain/LivingDexAggregator;->**(**)**
+HPLcom/example/domain/EncounterTableEngine;->**(**)**
+HPLcom/example/domain/BattleEngine;->**(**)**
+HPLcom/example/domain/BattleFxEngine;->**(**)**
+HPLcom/example/domain/MatchOutcomeTracker;->**(**)**
+HPLcom/example/domain/GlobeOverlayHitTester;->**(**)**
+
+# Atlas procedural generation, GPU buffer baking & GL frame rendering
+HPLcom/example/domain/PlanetAtlasEngine;->**(**)**
+HPLcom/example/domain/PlanetaryWorldEngine;->**(**)**
+HPLcom/example/domain/HdPlanetTextureBaker;->**(**)**
+HPLcom/example/ui/map/PlanetGlEngine;->**(**)**
+HPLcom/example/ui/map/PlanetGlTextureView;->**(**)**
+
+# Sprite preloading pipeline
+HSPLcom/example/ui/components/SpriteRequestFactory;->**(**)**
+
+# Primary screens & Compose rendering entrypoints
+HSPLcom/example/ui/screens/PokedexScreenKt;->**(**)**
+HPLcom/example/ui/screens/PokemonDossierScreenKt;->**(**)**
+HPLcom/example/ui/screens/BattleScreenKt;->**(**)**
+HPLcom/example/ui/screens/BattleSubViewsKt;->**(**)**
+HPLcom/example/ui/screens/AtlasScreenKt;->**(**)**
+HPLcom/example/ui/screens/AtlasLiveOverlayKt;->**(**)**
+HPLcom/example/ui/screens/PlanetGlobeOverviewKt;->**(**)**
+HPLcom/example/ui/screens/TrainerLivingDexSectionKt;->**(**)**
+HPLcom/example/ui/screens/DexLocatorSheetKt;->**(**)**
+HPLcom/example/ui/screens/CampaignHubSectionKt;->**(**)**
+HPLcom/example/ui/components/BattleStagePixelFxKt;->**(**)**
+HPLcom/example/ui/components/BattleSpritesKt;->**(**)**
+
+# Jetpack Compose & AndroidX hot runtime paths
+HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
+HSPLandroidx/compose/runtime/Recomposer;->**(**)**
+HSPLandroidx/compose/runtime/snapshots/SnapshotKt;->**(**)**
+HSPLandroidx/compose/ui/layout/LayoutNode;->**(**)**
+HSPLandroidx/compose/foundation/lazy/LazyListState;->**(**)**
+HSPLandroidx/compose/foundation/lazy/grid/LazyGridState;->**(**)**
+HSPLcoil/RealImageLoader;->**(**)**

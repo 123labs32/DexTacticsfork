@@ -11,7 +11,9 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.example.domain.AtlasRenderStats
 import com.example.domain.DsPixelSpriteAtlas
+import com.example.domain.HdPlanetTextureBaker
 import com.example.domain.PlanetAtlasEngine
+import com.example.ui.components.SpriteRequestFactory
 import com.example.ui.map.ChunkedAtlasRenderer
 import com.example.ui.map.DevicePerfDetector
 import com.example.ui.map.RegionBitmapRenderer
@@ -29,7 +31,7 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Non-blocking background startup prewarm: zero main-thread hitch when opening the Atlas!
+        // Non-blocking background startup prewarm: zero main-thread hitch when opening Dex or Atlas!
         prewarmScope.launch {
             runCatching {
                 val caps = DevicePerfDetector.detect(this@DexTacticsApplication)
@@ -37,7 +39,8 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
                     DevicePerfDetector.loadPerfMode(this@DexTacticsApplication),
                     caps
                 )
-                // Warm sphere LUT + sprite atlas resolution table off the UI thread
+                // Warm SQLite WAL connection + core sprite lookup off the UI thread
+                com.example.data.local.DexDatabase.getInstance(this@DexTacticsApplication).openHelper.readableDatabase
                 PlanetAtlasEngine.getOrBuildLut(profile.globeResolutionPx)
                 DsPixelSpriteAtlas.rasterizeLandmark(com.example.domain.TtrpgPinCategory.TOWN)
                 AtlasRenderStats.prewarmComplete = true
@@ -54,6 +57,8 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
             ChunkedAtlasRenderer.trimMemory()
             RegionBitmapRenderer.trimMemory()
             PlanetAtlasEngine.trimCaches()
+            HdPlanetTextureBaker.trimCaches()
+            SpriteRequestFactory.clearPrefetchTracker()
         }
     }
 
@@ -63,14 +68,16 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
         ChunkedAtlasRenderer.clearAll()
         RegionBitmapRenderer.trimMemory()
         PlanetAtlasEngine.trimCaches()
+        HdPlanetTextureBaker.trimCaches()
+        SpriteRequestFactory.clearPrefetchTracker()
     }
 
     override fun newImageLoader(): ImageLoader {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val isLowRam = runCatching { am?.isLowRamDevice ?: false }.getOrDefault(false)
         val imageOkHttp = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
             .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
             .build()
 
@@ -78,20 +85,20 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
             .okHttpClient(imageOkHttp)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (isLowRam) 0.14 else 0.24)
+                    .maxSizePercent(if (isLowRam) 0.14 else 0.25)
                     .strongReferencesEnabled(!isLowRam)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "sprite_disk_cache"))
-                    .maxSizeBytes(if (isLowRam) 80L * 1024L * 1024L else 150L * 1024L * 1024L)
+                    .maxSizeBytes(if (isLowRam) 80L * 1024L * 1024L else 180L * 1024L * 1024L)
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .respectCacheHeaders(false) // PokéAPI sprite URLs are effectively immutable
-            .crossfade(if (isLowRam) 0 else 120)
+            .crossfade(false) // Crisp instant sprite swaps with zero alpha-overdraw during fast flings
             .allowHardware(true)
             .build()
     }

@@ -79,13 +79,13 @@ private val TwilightHardwareColorScheme = darkColorScheme(
     onErrorContainer = Color(0xFFF9D8D6)
 )
 
-/** Machined handheld corner radii instead of uniform rounded-pill boxes. */
+/** Crisp DS Gen 4-5 window box corner radii. */
 private val HardwareShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(6.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(12.dp),
-    extraLarge = RoundedCornerShape(18.dp)
+    extraSmall = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(2.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(4.dp),
+    extraLarge = RoundedCornerShape(6.dp)
 )
 
 @Composable

@@ -269,6 +269,7 @@ private fun DossierSubHost(sub: SubScreen.PokemonDossier, viewModel: DexTacticsV
     val teams by viewModel.teams.collectAsStateWithLifecycle()
     val inspectedMove by viewModel.inspectedMove.collectAsStateWithLifecycle()
     val moveLoading by viewModel.moveLoading.collectAsStateWithLifecycle()
+    val locatorIndex by viewModel.dexLocatorIndex.collectAsStateWithLifecycle()
 
     PokemonDossierScreen(
         pokemonId = sub.pokemonId,
@@ -292,7 +293,9 @@ private fun DossierSubHost(sub: SubScreen.PokemonDossier, viewModel: DexTacticsV
         onSendToCalc = viewModel::sendAttackerToCalc,
         onAddToTeam = viewModel::addPokemonToTeam,
         onCreateTeamAndAdd = viewModel::createTeamWithPokemon,
-        onSendToArena = viewModel::sendDossierToArena
+        onSendToArena = viewModel::sendDossierToArena,
+        locatorIndex = locatorIndex,
+        onJumpToHabitat = viewModel::jumpToAtlasHabitat
     )
 }
 
@@ -464,6 +467,8 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
     val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
+    val locatorIndex by viewModel.dexLocatorIndex.collectAsStateWithLifecycle()
+    val pendingHabitatFocus by viewModel.pendingHabitatFocus.collectAsStateWithLifecycle()
 
     AtlasScreen(
         worlds = ttrpgWorlds,
@@ -484,12 +489,18 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
         onSendEncounterToArena = viewModel::sendEncounterToArena,
         onUpdateExploration = viewModel::updateRegionExploration,
         onUpdateWorldNotes = viewModel::updateTtrpgWorldNotes,
-        onChallengeLeader = viewModel::challengeLeaderInArena,
+        onChallengeLeader = { title, team -> viewModel.challengeLeaderInArena(title, team) },
+        onChallengeLeaderWithBadge = viewModel::challengeLeaderInArena,
         onSyncWeatherToArena = { rw -> viewModel.setArenaFieldWeather(rw.arenaWeather) },
         onShowMessage = viewModel::showToastMessage,
         onSendEncounterPackToArena = viewModel::sendEncounterPackToArena,
         onAddExpeditionLog = viewModel::addExpeditionLog,
-        onOpenCaptureCalculator = viewModel::openCaptureCalculator
+        onOpenCaptureCalculator = viewModel::openCaptureCalculator,
+        onGlobalFtsSearch = viewModel::searchGlobalFts,
+        migrationSnapshot = locatorIndex?.migrationSnapshot,
+        onMigrationInspected = viewModel::markMigrationSeen,
+        pendingHabitatFocus = pendingHabitatFocus,
+        onConsumeHabitatFocus = viewModel::consumePendingHabitatFocus
     )
 }
 
@@ -519,6 +530,9 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
     val pcBoxEntries by viewModel.pcBoxEntries.collectAsStateWithLifecycle()
     val trainerProfile by viewModel.trainerProfile.collectAsStateWithLifecycle()
     val expeditionLog by viewModel.expeditionLog.collectAsStateWithLifecycle()
+    val badgeCaseEntries by viewModel.badgeCaseEntries.collectAsStateWithLifecycle()
+    val livingDexSummary by viewModel.livingDexSummary.collectAsStateWithLifecycle()
+    val locatorIndex by viewModel.dexLocatorIndex.collectAsStateWithLifecycle()
 
     ToolsScreen(
         activeTab = toolsTab,
@@ -572,6 +586,15 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
         pcBoxEntries = pcBoxEntries,
         trainerProfile = trainerProfile,
         expeditionLog = expeditionLog,
+        badgeCaseEntries = badgeCaseEntries,
+        livingDexSummary = livingDexSummary,
+        locatorIndex = locatorIndex,
+        onSaveTrainerProfile = viewModel::saveTrainerProfile,
+        onSetBadgeEarned = viewModel::setBadgeEarned,
+        onUpdateBadgePolish = viewModel::updateBadgePolish,
+        onSetLivingDexStatus = viewModel::setLivingDexStatus,
+        onSetLivingDexBatch = viewModel::setLivingDexStatusBatch,
+        onJumpToHabitat = viewModel::jumpToAtlasHabitat,
         onAddPcBoxEntry = viewModel::addPcBoxEntry,
         onDeletePcBoxEntry = viewModel::deletePcBoxEntry,
         onCopyPcBoxToTeam = viewModel::sendPcBoxEntryToTeam,

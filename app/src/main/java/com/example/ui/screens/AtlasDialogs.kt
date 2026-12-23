@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Grade
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
@@ -47,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.EncounterSlot
@@ -106,7 +108,7 @@ fun GenerateWorldDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(4.dp)).border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp)),
             color = TacticalSurface,
             tonalElevation = 6.dp
         ) {
@@ -277,6 +279,16 @@ fun TileInspectorDialog(
     val hasRoad = region.roadAt(tileX, tileY) > 0
     var forageResult by remember(tileX, tileY, season) { mutableStateOf<com.example.domain.ForagingDrop?>(null) }
     var forageSerial by remember { mutableIntStateOf(0) }
+    val inspectContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(tileX, tileY, table.size, shinyMode) {
+        val ids = table.map { it.pokemonId }.distinct()
+        com.example.ui.components.SpriteRequestFactory.prefetchIds(
+            context = inspectContext,
+            pokemonIds = ids,
+            shiny = shinyMode,
+            bucket = com.example.ui.components.SpriteRequestFactory.SizeBucket.ICON
+        )
+    }
 
     com.example.ui.components.FieldSheet(
         title = habitatZone?.name ?: biome.displayName,
@@ -441,18 +453,18 @@ fun TileInspectorDialog(
                                             color = IceWhite
                                         )
                                         if (roll.isShiny) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny", tint = TacticalAmber, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Grade, contentDescription = "Shiny", tint = TacticalAmber, modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    Text("${roll.rarityLabel} · Gen ${roll.generation}${if (roll.isShiny) " · SHINY!" else ""}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                    Text("${roll.rarityLabel} · Gen ${roll.generation}${if (roll.isShiny) " · SHINY" else ""}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
                                         roll.types.forEach { TypeBadge(it, compact = true) }
                                     }
                                 }
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { onOpenDossier(roll.pokemonId) }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) {
-                                    Text("Dossier")
+                                OutlinedButton(onClick = { onOpenDossier(roll.pokemonId) }, shape = RoundedCornerShape(3.dp), modifier = Modifier.weight(1f).height(48.dp)) {
+                                    Text("Dex Entry")
                                 }
                                 Button(
                                     onClick = { onSendToArena(roll.pokemonId, roll.level) },
@@ -471,17 +483,135 @@ fun TileInspectorDialog(
             }
 
                 HorizontalDivider(color = TacticalBorder)
+                val methods = remember(biome) { com.example.domain.EncounterTableEngine.availableMethods(biome) }
+                var selectedMethod by remember(biome) { mutableStateOf(methods.first()) }
+                var selectedDayWindow by remember { mutableStateOf(com.example.domain.DayWindow.DAY) }
+                val slotPool = remember(table) {
+                    table.map { s ->
+                        com.example.domain.PokemonSummary(s.pokemonId, s.displayName.lowercase(), s.displayName, s.types)
+                    }
+                }
+                val tileDiff = remember(region.id, tileX, tileY) {
+                    com.example.domain.WorldAtlasGenerator.terrainDifficulty(region, tileX, tileY)
+                }
+                val densityScore = remember(biome, tileDiff, selectedDayWindow) {
+                    com.example.domain.EncounterTableEngine.ecologicalDensityScore(biome, tileDiff, com.example.domain.RegionWeather.CLEAR, selectedDayWindow)
+                }
+                val gen45Slots = remember(biome, selectedMethod, selectedDayWindow, region.id, tileX, tileY, slotPool) {
+                    com.example.domain.EncounterTableEngine.buildMethodTable(
+                        biome = biome,
+                        method = selectedMethod,
+                        regionMinLevel = region.minLevel,
+                        regionMaxLevel = region.maxLevel,
+                        tileDifficulty = tileDiff,
+                        dayWindow = selectedDayWindow,
+                        weather = com.example.domain.RegionWeather.CLEAR,
+                        allPokemon = slotPool,
+                        allowedGens = (1..9).toSet(),
+                        seed = region.seed xor (tileX * 73856093L) xor (tileY * 19349663L)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (habitatZone != null) habitatZone.name else "Encounter Table",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = IceWhite
+                    )
+                    com.example.ui.components.HardwareBadge(
+                        label = "DENSITY ${(densityScore * 100).toInt()}%",
+                        accent = TacticalEmerald,
+                        numeric = true
+                    )
+                }
+                // Method tabs (GRASS / SURF / OLD / GOOD / SUPER)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    methods.forEach { m ->
+                        val active = m == selectedMethod
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (active) ScannerCyan.copy(alpha = 0.22f) else TacticalPanel)
+                                .border(1.dp, if (active) ScannerCyan else TacticalBorder, RoundedCornerShape(2.dp))
+                                .clickable { selectedMethod = m },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                m.shortLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) ScannerCyan else SlateLight,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                // Time-of-day tabs (MORN / DAY / NIGHT)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    com.example.domain.DayWindow.entries.forEach { dw ->
+                        val active = dw == selectedDayWindow
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (active) TacticalAmber.copy(alpha = 0.22f) else TacticalPanel)
+                                .border(1.dp, if (active) TacticalAmber else TacticalBorder, RoundedCornerShape(2.dp))
+                                .clickable { selectedDayWindow = dw },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                dw.label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) TacticalAmber else SlateLight,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 Text(
-                    if (habitatZone != null) "${habitatZone.name} Roster" else "Habitat Encounter Table",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = IceWhite
-                )
-                Text(
-                    "Legendaries & Mythicals appear strictly at Shrines or while roaming.",
+                    "${selectedMethod.displayLabel} · ${com.example.domain.EncounterTableEngine.formatRateSignature(selectedMethod)}${if (tileDiff < 0.25f) "· Starter-safe" else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateMuted
                 )
-                table.forEach { slot ->
+                gen45Slots.forEach { slot ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(3.dp))
+                            .clickable { onOpenDossier(slot.pokemonId) }
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PokemonArtwork(url = artworkUrlFor(slot.pokemonId, shinyMode), contentDescription = slot.displayName, size = 34.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(slot.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = IceWhite, maxLines = 1)
+                                if (slot.isTimeExclusive) com.example.ui.components.HardwareBadge("TIME", TacticalAmber)
+                                if (slot.isEndemic) com.example.ui.components.HardwareBadge("ENDEMIC", TacticalEmerald)
+                                if (slot.isMigrating) com.example.ui.components.HardwareBadge("MIGR", ScannerCyan)
+                            }
+                            Text("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel} · ${slot.rarityLabel}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(TacticalPanel)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth((slot.ratePercent / 70f).coerceIn(0.04f, 1f))
+                                        .height(4.dp)
+                                        .background(if (slot.ratePercent >= 20) TacticalEmerald else if (slot.ratePercent >= 5) ScannerCyan else TacticalAmber)
+                                )
+                            }
+                        }
+                        com.example.ui.components.HardwareBadge(
+                            label = "${slot.ratePercent}%",
+                            accent = if (slot.ratePercent >= 20) TacticalEmerald else if (slot.ratePercent >= 5) ScannerCyan else TacticalAmber,
+                            numeric = true
+                        )
+                    }
+                }
+                if (gen45Slots.isEmpty()) table.forEach { slot ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
@@ -549,7 +679,7 @@ fun PinEditorDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(20.dp)),
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(4.dp)).border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp)),
             color = TacticalSurface,
             tonalElevation = 6.dp
         ) {

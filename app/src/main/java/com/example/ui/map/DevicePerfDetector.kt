@@ -104,4 +104,51 @@ object DevicePerfDetector {
                 .edit().putBoolean("$KEY_PLANET_MIGRATED_PREFIX$worldId", true).apply()
         }
     }
+
+    fun isSystemReducedMotion(context: Context): Boolean = runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
+
+    fun loadReducedMotion(context: Context): Boolean = runCatching {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains("reduced_motion")) prefs.getBoolean("reduced_motion", false)
+        else isSystemReducedMotion(context)
+    }.getOrDefault(false)
+
+    fun saveReducedMotion(context: Context, enabled: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean("reduced_motion", enabled).apply()
+        }
+    }
+
+    /** Returns 0 for Auto (from PerfMode), or explicit diameter in {64, 96, 128, 160, 224}. */
+    fun loadGlobeResolutionOverride(context: Context): Int = runCatching {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt("globe_resolution_override", 0)
+    }.getOrDefault(0)
+
+    fun saveGlobeResolutionOverride(context: Context, px: Int) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putInt("globe_resolution_override", px).apply()
+        }
+    }
+
+    fun loadPlanetSettings(context: Context, worldId: String): com.example.domain.PlanetarySettings? = runCatching {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("planet_settings_$worldId", null)
+        raw?.let { com.example.domain.PlanetarySettings.fromCompactJson(it) }
+    }.getOrNull()
+
+    fun savePlanetSettings(context: Context, worldId: String, settings: com.example.domain.PlanetarySettings) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString("planet_settings_$worldId", settings.toCompactJson()).apply()
+        }
+    }
 }

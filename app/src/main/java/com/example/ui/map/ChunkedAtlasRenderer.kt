@@ -44,7 +44,8 @@ object ChunkedAtlasRenderer {
 
     private data class CachedChunk(val bitmap: ImageBitmap, val raw: Bitmap, val byteSize: Int)
 
-    private var currentMaxBytes: Int = DEFAULT_MAX_BYTES
+    @Volatile private var currentMaxBytes: Int = DEFAULT_MAX_BYTES
+    private val budgetLock = Any()
     private val bitmapPoolLock = Any()
     private val bitmapPool = ArrayDeque<Bitmap>(MAX_POOL_BITMAPS)
     private val pixelBufPool = ArrayDeque<IntArray>(4)
@@ -101,16 +102,19 @@ object ChunkedAtlasRenderer {
 
     fun applyBudget(maxBytes: Int) {
         val target = maxBytes.coerceIn(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
-        if (target != currentMaxBytes) {
-            currentMaxBytes = target
-            chunkCache.resize(target)
+        synchronized(budgetLock) {
+            if (target != currentMaxBytes) {
+                currentMaxBytes = target
+                chunkCache.resize(target)
+            }
         }
     }
 
     fun cacheUsageBytes(): Long = chunkCache.size().toLong()
 
     fun trimMemory() {
-        chunkCache.trimToSize((currentMaxBytes / 3).coerceAtLeast(1 * 1024 * 1024))
+        val trimTo = synchronized(budgetLock) { (currentMaxBytes / 3).coerceAtLeast(1 * 1024 * 1024) }
+        chunkCache.trimToSize(trimTo)
         landDistCache.evictAll()
         synchronized(bitmapPoolLock) {
             bitmapPool.clear()
@@ -140,12 +144,13 @@ object ChunkedAtlasRenderer {
         timeOfDay: TimeOfDay = TimeOfDay.DAY,
         foamFrame: Int = 0
     ): String {
+        // Static terrain chunk key avoids duplicating every chunk in VRAM across foam ticks.
         val styleTag = if (artStyle == AtlasArtStyle.PIXEL_DS) {
-            "${artStyle.code}_${season.ordinal}_${timeOfDay.ordinal}_${foamFrame and 1}"
+            "${artStyle.code}_${season.ordinal}_${timeOfDay.ordinal}"
         } else {
             "${artStyle.code}_${lod.name}"
         }
-        return "chk_v3_${styleTag}_${layer.code}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
+        return "chk_v4_${styleTag}_${layer.code}_${region.id}_${region.seed}_${coord.cx}_${coord.cy}_${pinCount}_${darkTheme}_${if (rgb565) 565 else 888}"
     }
 
     fun getIfCached(key: String): ImageBitmap? = chunkCache.get(key)?.bitmap

@@ -153,12 +153,21 @@ fun ToolsScreen(
     onAdjustBagItem: (String, Int) -> Unit = { _, _ -> },
     onAddExpeditionLog: (com.example.domain.ExpeditionLogEntry) -> Unit = {},
     onDeleteExpeditionLog: (Long) -> Unit = {},
+    badgeCaseEntries: List<com.example.domain.CampaignBadgeSlot> = emptyList(),
+    livingDexSummary: com.example.domain.LivingDexSummary = com.example.domain.LivingDexSummary(),
+    locatorIndex: com.example.domain.DexLocatorIndex? = null,
+    onSaveTrainerProfile: (com.example.domain.TrainerProfile) -> Unit = {},
+    onSetBadgeEarned: (String, Boolean) -> Unit = { _, _ -> },
+    onUpdateBadgePolish: (String, Int) -> Unit = { _, _ -> },
+    onSetLivingDexStatus: (Int, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
+    onSetLivingDexBatch: (List<Int>, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
+    onJumpToHabitat: (String, Int, Int, com.example.domain.EncounterMethod, com.example.domain.DayWindow) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
         com.example.ui.components.PokedexLensBar(
-            title = "Field Tools",
-            subtitle = "GM suite, calculators & reference",
+            title = "Tools",
+            subtitle = "Calculators & Campaign",
             primaryLensColor = ScannerCyan
         )
         Surface(color = TacticalSurface, modifier = Modifier.fillMaxWidth()) {
@@ -218,7 +227,16 @@ fun ToolsScreen(
                 onToggleBadge = onToggleBadge,
                 onAdjustBagItem = onAdjustBagItem,
                 onAddExpeditionLog = onAddExpeditionLog,
-                onDeleteExpeditionLog = onDeleteExpeditionLog
+                onDeleteExpeditionLog = onDeleteExpeditionLog,
+                badgeCaseEntries = badgeCaseEntries,
+                livingDexSummary = livingDexSummary,
+                locatorIndex = locatorIndex,
+                onSaveTrainerProfile = onSaveTrainerProfile,
+                onSetBadgeEarned = onSetBadgeEarned,
+                onUpdateBadgePolish = onUpdateBadgePolish,
+                onSetLivingDexStatus = onSetLivingDexStatus,
+                onSetLivingDexBatch = onSetLivingDexBatch,
+                onJumpToHabitat = onJumpToHabitat
             )
             ToolsTab.CALC -> DamageCalcSection(
                 attacker = compareA,
@@ -668,7 +686,7 @@ private fun EncyclopediaPane(
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(listOf("All", "Move", "Ability", "Item", "Unsupported")) { f ->
+                items(listOf("All", "Move", "Ability", "Item", "Unsupported"), key = { it }) { f ->
                     TacticalPillButton(f, coverageFilter == f, { coverageFilter = f }, accentColor = TacticalEmerald)
                 }
             }

@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -11,7 +12,9 @@ import androidx.room.PrimaryKey
         Index("displayName"),
         Index("apiName"),
         Index("bst"),
-        Index("baseSpe")
+        Index("baseSpe"),
+        Index("isCached"),
+        Index(value = ["isCached", "bst"])
     ]
 )
 data class PokemonIndexEntity(
@@ -29,7 +32,10 @@ data class PokemonIndexEntity(
     val baseSpe: Int = 0
 )
 
-@Entity(tableName = "pokemon_detail_cache")
+@Entity(
+    tableName = "pokemon_detail_cache",
+    indices = [Index("evolutionChainId")]
+)
 data class PokemonDetailEntity(
     @PrimaryKey val id: Int,
     val apiName: String,
@@ -57,13 +63,15 @@ data class PokemonDetailEntity(
 
 @Entity(
     tableName = "pokemon_user_meta",
-    indices = [Index("isFavorite"), Index("lastViewedAt")]
+    indices = [Index("isFavorite"), Index("lastViewedAt"), Index("dexStatus")]
 )
 data class PokemonUserMetaEntity(
     @PrimaryKey val pokemonId: Int,
     val isFavorite: Boolean = false,
     val personalNote: String = "",
-    val lastViewedAt: Long = 0L
+    val lastViewedAt: Long = 0L,
+    val dexStatus: String = "UNSEEN",
+    val caughtAt: Long = 0L
 )
 
 @Entity(tableName = "evolution_chain_cache")
@@ -73,7 +81,10 @@ data class EvolutionChainEntity(
     val cachedAt: Long
 )
 
-@Entity(tableName = "move_cache")
+@Entity(
+    tableName = "move_cache",
+    indices = [Index(value = ["typeApiName", "categoryApiName"])]
+)
 data class MoveCacheEntity(
     @PrimaryKey val apiName: String,
     val displayName: String,
@@ -151,7 +162,7 @@ data class TeamEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("teamId")]
+    indices = [Index("teamId"), Index(value = ["teamId", "slotOrder", "id"])]
 )
 data class TeamMemberEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -221,7 +232,10 @@ data class TtrpgWorldEntity(
     val linksSerialized: String,
     val gmNotes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val generatorVersion: Int = 2,
+    val planetSettingsJson: String = "",
+    val regionIdMapBlob: ByteArray? = null
 )
 
 @Entity(
@@ -234,7 +248,7 @@ data class TtrpgWorldEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("worldId")]
+    indices = [Index("worldId"), Index(value = ["worldId", "orderIndex"])]
 )
 data class TtrpgRegionEntity(
     @PrimaryKey val id: String,
@@ -258,7 +272,14 @@ data class TtrpgRegionEntity(
     val routeLabelsSerialized: String = "",
     val fogEncoded: String = "",
     val partyX: Int = -1,
-    val partyY: Int = -1
+    val partyY: Int = -1,
+    val tierName: String = "CONTINENT",
+    val areaWeight: Float = 0f,
+    val anchorLat: Float = 0f,
+    val anchorLon: Float = 0f,
+    val colorArgb: Int = 0,
+    val fogBitsetBlob: ByteArray? = null,
+    val isArchipelago: Boolean = false
 )
 
 @Entity(
@@ -271,7 +292,12 @@ data class TtrpgRegionEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("regionId"), Index("categoryName")]
+    indices = [
+        Index("regionId"),
+        Index("categoryName"),
+        Index(value = ["regionId", "categoryName"]),
+        Index(value = ["regionId", "discovered"])
+    ]
 )
 data class TtrpgPinEntity(
     @PrimaryKey val id: String,
@@ -290,7 +316,7 @@ data class TtrpgPinEntity(
 
 @Entity(
     tableName = "pc_box_entries",
-    indices = [Index("boxName"), Index("pokemonId")]
+    indices = [Index("boxName"), Index("pokemonId"), Index(value = ["boxName", "caughtAt"])]
 )
 data class PcBoxEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -313,7 +339,33 @@ data class TrainerProfileEntity(
     val name: String = "Ace Trainer",
     val pokeDollars: Int = 5000,
     val earnedBadgesCsv: String = "",
-    val bagSerialized: String = ""
+    val bagSerialized: String = "",
+    val trainerIdCode: Int = 40712,
+    val title: String = "Ace Trainer",
+    val motto: String = "",
+    val battleWins: Int = 0,
+    val battleLosses: Int = 0,
+    val totalKos: Int = 0,
+    val migrationsSeen: Int = 0,
+    val startedAt: Long = 0L,
+    val badgeChimeEnabled: Boolean = true,
+    val cardBackDefault: Boolean = false,
+    val badgePolishCsv: String = ""
+)
+
+@Entity(
+    tableName = "badge_case_entries",
+    indices = [Index("earned")]
+)
+data class BadgeCaseEntity(
+    @PrimaryKey val badgeId: String,
+    val title: String,
+    val typeApi: String,
+    val leaderName: String = "",
+    val regionName: String = "",
+    val earned: Boolean = false,
+    val earnedAt: Long = 0L,
+    val polishLevel: Int = 0
 )
 
 @Entity(
@@ -332,5 +384,14 @@ data class ExpeditionLogEntity(
     val tileX: Int = -1,
     val tileY: Int = -1,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+@Fts4
+@Entity(tableName = "dex_search_fts")
+data class SearchIndexFtsEntity(
+    val docKey: String,
+    val category: String,
+    val title: String,
+    val subtitle: String
 )
 

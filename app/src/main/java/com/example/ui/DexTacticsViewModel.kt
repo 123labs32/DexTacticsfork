@@ -1382,6 +1382,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startBattle() {
         undoStack.clear()
+        matchOutcomeTracker.onMatchStarted()
         _arenaState.update { s ->
             val fmt = s.format
             val validationError = when (fmt) {
@@ -1520,6 +1521,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun exitBattleToSetup() {
         undoStack.clear()
+        matchOutcomeTracker.clearGymBadge()
         _arenaState.update { it.copy(isBattleActive = false, winner = null, canUndo = false) }
     }
 
@@ -1601,6 +1603,12 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         val next = BattleEngine.resolveTurn(current.copy(rng = workingRng), actionsToRun)
             .copy(canUndo = undoStack.isNotEmpty())
         _arenaState.value = next
+        matchOutcomeTracker.recordIfFirstCompletion(next.winner, next.sideB.roster)?.let { outcome ->
+            recordBattleOutcome(won = outcome.won, kos = outcome.opponentKos)
+            outcome.unlockedBadge?.let { badge ->
+                unlockGymBadge(badge)
+            }
+        }
     }
 
     fun undoLastTurn() {
@@ -1764,12 +1772,24 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val snapshot = allPokemonIndex.value
                 val world = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                    WorldAtlasGenerator.generateWorld(config, snapshot)
+                    val pSettings = com.example.domain.PlanetarySettings(
+                        generatorVersion = com.example.domain.PlanetaryWorldEngine.GENERATOR_VERSION,
+                        seed = config.seed,
+                        width = com.example.domain.PlanetAtlasEngine.TEX_W,
+                        height = com.example.domain.PlanetAtlasEngine.TEX_H,
+                        seaLevel = 0.50f,
+                        axialTiltDeg = 23.4f,
+                        continentCount = config.regionCount.coerceIn(2, 6),
+                        splitSuperContinents = true
+                    )
+                    val atlas = com.example.domain.PlanetaryWorldEngine.generate(pSettings)
+                    WorldAtlasGenerator.generateWorldFromPlanet(atlas, config, snapshot)
                 }
                 repository.saveTtrpgWorld(world)
+                repository.rebuildFtsIndex()
                 _activeWorldId.value = world.id
                 _activeRegionId.value = null
-                _snackbarMessage.value = "Forged \"${world.name}\" (${world.regions.size} regions)"
+                _snackbarMessage.value = "Created \"${world.name}\" (${world.regions.size} regions)"
             } catch (e: Exception) {
                 _snackbarMessage.value = "World generation failed: ${e.message}"
             } finally {
@@ -1807,14 +1827,24 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     fun upsertTtrpgPin(worldId: String, pin: TtrpgPin) {
         viewModelScope.launch {
             repository.upsertTtrpgPin(worldId, pin)
+            repository.rebuildFtsIndex()
         }
     }
 
     fun deleteTtrpgPin(worldId: String, pinId: String) {
         viewModelScope.launch {
             repository.deleteTtrpgPin(worldId, pinId)
+            repository.rebuildFtsIndex()
             _snackbarMessage.value = "Pin removed"
         }
+    }
+
+    suspend fun searchGlobalFts(
+        query: String,
+        category: String
+    ): List<com.example.data.local.SearchIndexFtsEntity> {
+        repository.ensureFtsIndexed()
+        return repository.searchGlobalFts(query, category)
     }
 
     fun sendEncounterToArena(pokemonId: Int, wildLevel: Int) {
@@ -1843,9 +1873,11 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun challengeLeaderInArena(
         leaderTitle: String,
-        roster: List<com.example.domain.LeaderPokemonSlot>
+        roster: List<com.example.domain.LeaderPokemonSlot>,
+        gymBadge: com.example.domain.PendingGymBadge? = null
     ) {
         if (roster.isEmpty()) return
+        matchOutcomeTracker.armGymBadge(gymBadge)
         viewModelScope.launch {
             _arenaLoadingNote.value = "Summoning $leaderTitle..."
             val built = mutableListOf<BattleUnit>()
@@ -2002,5 +2034,205 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         _toolsTab.value = ToolsTab.CAPTURE
         _subScreen.value = SubScreen.None
     }
+
+    // --- DS Trainer Card, Badge Case, Living Dex & Dex Locator State ---
+    private val matchOutcomeTracker = com.example.domain.MatchOutcomeTracker()
+    private val migrationSightingTracker = com.example.domain.MigrationSightingTracker()
+    private var habitatFocusSerial = 0L
+    private val _pendingHabitatFocus = MutableStateFlow<com.example.domain.PendingHabitatFocus?>(null)
+    val pendingHabitatFocus: StateFlow<com.example.domain.PendingHabitatFocus?> = _pendingHabitatFocus.asStateFlow()
+
+    fun consumePendingHabitatFocus() {
+        _pendingHabitatFocus.value = null
+    }
+
+    private val _activeWorldSeason = MutableStateFlow(com.example.domain.WorldSeason.SPRING)
+    val activeWorldSeason: StateFlow<com.example.domain.WorldSeason> = _activeWorldSeason.asStateFlow()
+
+    fun setWorldSeason(season: com.example.domain.WorldSeason) {
+        _activeWorldSeason.value = season
+    }
+
+    val badgeCaseEntries: StateFlow<List<com.example.domain.CampaignBadgeSlot>> = combine(
+        repository.badgeCaseEntries,
+        trainerProfile
+    ) { stored, profile ->
+        if (stored.isNotEmpty()) {
+            stored
+        } else {
+            com.example.domain.TrainerProfile.defaultBadges.map { (id, pair) ->
+                com.example.domain.CampaignBadgeSlot(
+                    id = id,
+                    title = pair.first,
+                    type = pair.second,
+                    earned = id in profile.earnedBadgeIds,
+                    polishLevel = profile.badgePolishLevels[id] ?: 0
+                )
+            }
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val livingDexSummary: StateFlow<com.example.domain.LivingDexSummary> = combine(
+        allPokemonIndex,
+        userMetaMap,
+        pcBoxEntries
+    ) { pokemon, metaMap, box ->
+        val statusMap = HashMap<Int, com.example.domain.LivingDexStatus>(metaMap.size * 2)
+        metaMap.forEach { (id, m) ->
+            statusMap[id] = com.example.domain.LivingDexStatus.fromRaw(m.dexStatus)
+        }
+        com.example.domain.LivingDexAggregator.summarize(pokemon, statusMap, box)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.example.domain.LivingDexSummary())
+
+    val dexLocatorIndex: StateFlow<com.example.domain.DexLocatorIndex?> = combine(
+        ttrpgWorlds,
+        activeWorldId,
+        allPokemonIndex,
+        activeWorldSeason
+    ) { worlds, wId, pokemon, season ->
+        val world = worlds.firstOrNull { it.id == wId } ?: worlds.firstOrNull()
+        if (world == null || pokemon.isEmpty()) {
+            null
+        } else {
+            val atlas = runCatching { com.example.domain.PlanetAtlasEngine.getOrBuildPlanetaryAtlas(world, null) }.getOrNull()
+            val placements = if (atlas != null) {
+                world.regions.mapIndexed { idx, r ->
+                    val pr = atlas.regions.getOrNull(idx % atlas.regions.size.coerceAtLeast(1))
+                    com.example.domain.PlanetRegionPlacement(
+                        regionId = r.id,
+                        numericRegionId = pr?.regionId ?: (idx + 1).toShort(),
+                        regionName = r.name,
+                        coord = pr?.anchorCoord ?: com.example.domain.PlanetCoord((0.5f - r.atlasY) * 140f, (r.atlasX - 0.5f) * 300f),
+                        spanLonDeg = 28f,
+                        spanLatDeg = 20f,
+                        tier = pr?.tier ?: com.example.domain.PlanetaryRegionTier.CONTINENT,
+                        tintArgb = pr?.darkTintArgb ?: 0xFF3E78C8.toInt()
+                    )
+                }
+            } else emptyList()
+            com.example.domain.DexLocatorEngine.buildIndex(
+                world = world,
+                allPokemon = pokemon,
+                season = season,
+                placements = placements,
+                planetaryLinks = atlas?.links.orEmpty()
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun saveTrainerProfile(profile: com.example.domain.TrainerProfile) {
+        viewModelScope.launch {
+            repository.saveTrainerProfile(profile)
+            _snackbarMessage.value = "Trainer Card saved"
+        }
+    }
+
+    fun setLivingDexStatus(pokemonId: Int, status: com.example.domain.LivingDexStatus) {
+        viewModelScope.launch {
+            repository.setDexStatus(pokemonId, status)
+        }
+    }
+
+    fun setLivingDexStatusBatch(ids: List<Int>, status: com.example.domain.LivingDexStatus) {
+        viewModelScope.launch {
+            repository.setDexStatusBatch(ids, status)
+            _snackbarMessage.value = "Marked ${ids.size} entries as ${status.displayLabel}"
+        }
+    }
+
+    fun setBadgeEarned(badgeId: String, earned: Boolean) {
+        viewModelScope.launch {
+            val current = badgeCaseEntries.value
+            if (current.none { it.id == badgeId }) return@launch
+            val updatedList = current.map { if (it.id == badgeId) it.copy(earned = earned, earnedAt = if (earned) System.currentTimeMillis() else 0L) else it }
+            repository.upsertBadgeBatch(updatedList)
+            val profile = trainerProfile.value
+            val nextEarned = if (earned) profile.earnedBadgeIds + badgeId else profile.earnedBadgeIds - badgeId
+            repository.saveTrainerProfile(profile.copy(earnedBadgeIds = nextEarned))
+        }
+    }
+
+    fun updateBadgePolish(badgeId: String, level: Int) {
+        viewModelScope.launch {
+            val clamped = level.coerceIn(0, 3)
+            val current = badgeCaseEntries.value
+            val existing = current.firstOrNull { it.id == badgeId } ?: return@launch
+            repository.upsertBadgeEntry(existing.copy(polishLevel = clamped))
+            val profile = trainerProfile.value
+            val nextPolish = profile.badgePolishLevels.toMutableMap().apply { put(badgeId, clamped) }
+            repository.saveTrainerProfile(profile.copy(badgePolishLevels = nextPolish))
+        }
+    }
+
+    fun recordBattleOutcome(won: Boolean, kos: Int = 0) {
+        viewModelScope.launch {
+            val p = trainerProfile.value
+            repository.saveTrainerProfile(
+                p.copy(
+                    battleWins = p.battleWins + if (won) 1 else 0,
+                    battleLosses = p.battleLosses + if (!won) 1 else 0,
+                    totalKos = p.totalKos + kos.coerceAtLeast(0)
+                )
+            )
+        }
+    }
+
+    private fun unlockGymBadge(badge: com.example.domain.PendingGymBadge) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val slot = com.example.domain.CampaignBadgeSlot(
+                id = badge.badgeId,
+                title = badge.title,
+                type = badge.type,
+                leaderName = badge.leaderName,
+                regionName = badge.regionName,
+                earned = true,
+                earnedAt = now,
+                polishLevel = 0
+            )
+            repository.upsertBadgeEntry(slot)
+            val profile = trainerProfile.value
+            if (badge.badgeId !in profile.earnedBadgeIds) {
+                repository.saveTrainerProfile(profile.copy(earnedBadgeIds = profile.earnedBadgeIds + badge.badgeId))
+            }
+            _snackbarMessage.value = "BADGE EARNED: ${badge.title}"
+        }
+    }
+
+    fun markMigrationSeen(arcId: String) {
+        if (!migrationSightingTracker.markSeen(arcId)) return
+        viewModelScope.launch {
+            val p = trainerProfile.value
+            repository.saveTrainerProfile(p.copy(migrationsSeen = p.migrationsSeen + 1))
+        }
+    }
+
+    fun jumpToAtlasHabitat(
+        regionId: String,
+        tileX: Int,
+        tileY: Int,
+        method: com.example.domain.EncounterMethod,
+        window: com.example.domain.DayWindow
+    ) {
+        _activeRegionId.value = regionId
+        _currentTab.value = MainTab.ATLAS
+        _subScreen.value = SubScreen.None
+        _pendingHabitatFocus.value = com.example.domain.PendingHabitatFocus(
+            regionId = regionId,
+            tileX = tileX,
+            tileY = tileY,
+            method = method,
+            window = window,
+            serial = ++habitatFocusSerial
+        )
+        val regionName = ttrpgWorlds.value
+            .flatMap { it.regions }
+            .firstOrNull { it.id == regionId }?.name ?: "Region"
+        _snackbarMessage.value = "$regionName ($tileX,$tileY) · ${method.shortLabel} ${window.label}"
+    }
 }
+
 

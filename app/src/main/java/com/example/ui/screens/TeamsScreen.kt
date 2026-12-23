@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,7 +158,7 @@ fun TeamsListScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Squads", style = MaterialTheme.typography.headlineLarge)
                         Text(
-                            "Team Builder Pro · Folders, Showdown & QR",
+                            "Squads · 6-Slot Party",
                             style = MaterialTheme.typography.labelMedium,
                             color = TacticalEmerald
                         )
@@ -180,7 +181,7 @@ fun TeamsListScreen(
                     modifier = Modifier.fillMaxWidth().background(TacticalSurface).padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    TacticalPillButton("★ Favs", favOnly, { favOnly = !favOnly }, accentColor = TacticalAmber)
+                    TacticalPillButton("FAV", favOnly, { favOnly = !favOnly }, accentColor = TacticalAmber)
                     folders.take(4).forEach { fld ->
                         TacticalPillButton(fld, selectedFolder == fld, { selectedFolder = fld }, accentColor = ScannerCyan)
                     }
@@ -195,7 +196,7 @@ fun TeamsListScreen(
                             painter = painterResource(id = R.drawable.img_daylight_empty_squad_1797872534930),
                             contentDescription = stringResource(R.string.cd_empty_squad),
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(196.dp).clip(RoundedCornerShape(20.dp))
+                            modifier = Modifier.size(196.dp).clip(RoundedCornerShape(4.dp))
                         )
                         Text(
                             if (teams.isEmpty()) stringResource(R.string.empty_teams_title) else "No squads match filter",
@@ -350,8 +351,18 @@ private fun TeamSummaryCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(6) { idx ->
                 val member = team.members.getOrNull(idx)
+                val slotAccent = member?.types?.firstOrNull()?.color ?: ScannerCyan
                 Box(
-                    modifier = Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(10.dp)).background(TacticalPanel),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (member != null) slotAccent.copy(alpha = 0.10f) else TacticalPanel)
+                        .border(
+                            1.dp,
+                            if (member != null) slotAccent.copy(alpha = 0.30f) else TacticalBorder,
+                            RoundedCornerShape(10.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (member != null) {
@@ -359,7 +370,7 @@ private fun TeamSummaryCard(
                             url = member.artworkUrl,
                             contentDescription = member.displayLabel,
                             size = 48.dp,
-                            accentColor = member.types.firstOrNull()?.color ?: ScannerCyan
+                            accentColor = slotAccent
                         )
                     } else {
                         Text("—", fontFamily = JetBrainsMonoFontFamily, color = SlateMuted.copy(alpha = 0.4f))

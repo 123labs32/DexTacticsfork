@@ -30,20 +30,107 @@ data class CampaignBagItem(
     val quantity: Int
 )
 
+enum class LivingDexStatus(val shortLabel: String, val displayLabel: String) {
+    UNSEEN("—", "Unseen"),
+    SEEN("SEEN", "Seen"),
+    CAUGHT("CAUGHT", "Caught"),
+    SHINY_CAUGHT("SHINY", "Shiny");
+
+    fun next(): LivingDexStatus = when (this) {
+        UNSEEN -> SEEN
+        SEEN -> CAUGHT
+        CAUGHT -> SHINY_CAUGHT
+        SHINY_CAUGHT -> UNSEEN
+    }
+
+    val isCaughtOrShiny: Boolean get() = this == CAUGHT || this == SHINY_CAUGHT
+    val isSeenOrHigher: Boolean get() = this != UNSEEN
+
+    companion object {
+        fun fromRaw(raw: String?): LivingDexStatus =
+            entries.firstOrNull { it.name == raw } ?: UNSEEN
+    }
+}
+
+data class GenProgress(
+    val generation: Int,
+    val total: Int,
+    val seen: Int,
+    val caught: Int,
+    val shiny: Int
+) {
+    val pct: Float get() = if (total <= 0) 0f else (caught.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+}
+
+data class LivingDexSummary(
+    val total: Int = 0,
+    val seen: Int = 0,
+    val caught: Int = 0,
+    val shiny: Int = 0,
+    val byGen: List<GenProgress> = emptyList(),
+    val statusById: Map<Int, LivingDexStatus> = emptyMap(),
+    val inBoxIds: Set<Int> = emptySet()
+) {
+    val completionPct: Float get() = if (total <= 0) 0f else (caught.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+}
+
+enum class BadgePolishTier(val level: Int, val label: String) {
+    DULL(0, "Dull"),
+    CLEAN(1, "Clean"),
+    GLEAMING(2, "Gleam"),
+    MIRROR(3, "Mirror");
+
+    companion object {
+        fun fromLevel(lv: Int): BadgePolishTier =
+            entries.firstOrNull { it.level == lv.coerceIn(0, 3) } ?: DULL
+    }
+}
+
 data class CampaignBadgeSlot(
     val id: String,
     val title: String,
     val type: PokeType,
-    val earned: Boolean = false
-)
+    val leaderName: String = "",
+    val regionName: String = "",
+    val earned: Boolean = false,
+    val earnedAt: Long = 0L,
+    val polishLevel: Int = 0
+) {
+    val polishTier: BadgePolishTier get() = BadgePolishTier.fromLevel(polishLevel)
+}
 
 data class TrainerProfile(
     val name: String = "Ace Trainer",
     val pokeDollars: Int = 5000,
     val earnedBadgeIds: Set<String> = emptySet(),
-    val bagItems: Map<String, Int> = defaultBagCounts()
+    val bagItems: Map<String, Int> = defaultBagCounts(),
+    val trainerIdCode: Int = 40712,
+    val title: String = "Ace Trainer",
+    val motto: String = "",
+    val battleWins: Int = 0,
+    val battleLosses: Int = 0,
+    val totalKos: Int = 0,
+    val migrationsSeen: Int = 0,
+    val startedAt: Long = 0L,
+    val badgeChimeEnabled: Boolean = true,
+    val cardBackDefault: Boolean = false,
+    val badgePolishLevels: Map<String, Int> = emptyMap()
 ) {
     companion object {
+        fun formatTrainerId(code: Int): String = (code and 0xFFFF).coerceIn(0, 99999).toString().padStart(5, '0')
+
+        fun encodePolishMap(map: Map<String, Int>): String =
+            map.entries.filter { it.value > 0 }.sortedBy { it.key }.joinToString(";") { "${it.key}=${it.value.coerceIn(0, 3)}" }
+
+        fun decodePolishMap(raw: String): Map<String, Int> {
+            if (raw.isBlank()) return emptyMap()
+            return raw.split(";").mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null
+                else part.substring(0, idx) to (part.substring(idx + 1).toIntOrNull()?.coerceIn(0, 3) ?: 0)
+            }.toMap()
+        }
+
         fun defaultBagCounts(): Map<String, Int> = mapOf(
             "poke_ball" to 10,
             "great_ball" to 5,

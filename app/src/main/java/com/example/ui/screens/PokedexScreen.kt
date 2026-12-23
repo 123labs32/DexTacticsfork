@@ -22,11 +22,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Grade
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -56,6 +57,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,8 +66,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +88,7 @@ import com.example.ui.FullSyncStatus
 import com.example.ui.FullSyncUiState
 import com.example.ui.components.PokemonArtwork
 import com.example.ui.components.SelectableTypeChip
+import com.example.ui.components.SpriteRequestFactory
 import com.example.ui.components.TacticalPanelCard
 import com.example.ui.components.TacticalPillButton
 import com.example.ui.components.TypeBadge
@@ -126,6 +134,19 @@ fun PokedexScreen(
     modifier: Modifier = Modifier
 ) {
     var showAdvancedFilters by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val gridState = rememberLazyGridState()
+    val firstVisible by remember { derivedStateOf { gridState.firstVisibleItemIndex } }
+    LaunchedEffect(firstVisible, pokemonList.size, shinyMode) {
+        if (pokemonList.isNotEmpty()) {
+            val start = (firstVisible + 6).coerceAtMost(pokemonList.lastIndex)
+            val end = (start + 18).coerceAtMost(pokemonList.size)
+            if (end > start) {
+                val ids = pokemonList.subList(start, end).map { it.id }
+                SpriteRequestFactory.prefetchIds(context, ids, shinyMode, SpriteRequestFactory.SizeBucket.CARD)
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -201,7 +222,7 @@ fun PokedexScreen(
                         ) {
                             Icon(
                                 imageVector = if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = if (darkTheme) "Switch to Pro Light theme" else "Switch to Obsidian Dark theme",
+                                contentDescription = if (darkTheme) "Switch to Day theme" else "Switch to Night theme",
                                 tint = if (darkTheme) TacticalAmber else ScannerCyan
                             )
                         }
@@ -210,7 +231,7 @@ fun PokedexScreen(
                             modifier = Modifier.testTag("pokedex_shiny_toggle")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = Icons.Rounded.Grade,
                                 contentDescription = "Toggle shiny sprites",
                                 tint = if (shinyMode) TacticalAmber else SlateMuted
                             )
@@ -396,7 +417,7 @@ fun PokedexScreen(
                 ) {
                     item {
                         TacticalPillButton(
-                            text = if (filterState.favoritesOnly) "★ Favs" else "Favs",
+                            text = if (filterState.favoritesOnly) "FAV ON" else "FAV",
                             selected = filterState.favoritesOnly,
                             onClick = onToggleFavoritesOnly,
                             accentColor = SensorCrimson
@@ -410,7 +431,7 @@ fun PokedexScreen(
                             accentColor = TacticalEmerald
                         )
                     }
-                    items(GenFilter.entries) { gen ->
+                    items(GenFilter.entries, key = { it.name }) { gen ->
                         TacticalPillButton(
                             text = gen.label,
                             selected = filterState.genFilter == gen,
@@ -423,7 +444,7 @@ fun PokedexScreen(
                 // PokemonDB-Style Dual-Type & Stat Threshold Drawer
                 AnimatedVisibility(visible = showAdvancedFilters) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = ObsidianBg,
                         border = BorderStroke(1.dp, TacticalBorder),
                         modifier = Modifier
@@ -454,7 +475,7 @@ fun PokedexScreen(
 
                             // Sort Modes
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(DexSortMode.entries) { mode ->
+                                items(DexSortMode.entries, key = { it.name }) { mode ->
                                     TacticalPillButton(
                                         text = mode.label,
                                         selected = filterState.sortMode == mode,
@@ -475,7 +496,7 @@ fun PokedexScreen(
                                 color = SlateMuted
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(PokeType.entries) { type ->
+                                items(PokeType.entries, key = { it.name }) { type ->
                                     SelectableTypeChip(
                                         type = type,
                                         selected = filterState.typeFilter == type || filterState.typeFilter2 == type,
@@ -602,6 +623,7 @@ fun PokedexScreen(
             }
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 158.dp),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -621,7 +643,7 @@ fun PokedexScreen(
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(recentPokemon, key = { "recent_${it.id}" }, contentType = { "recent_pokemon" }) { rec ->
                                         Surface(
-                                            shape = RoundedCornerShape(14.dp),
+                                            shape = RoundedCornerShape(3.dp),
                                             color = TacticalSurface,
                                             border = BorderStroke(1.dp, TacticalBorder),
                                             modifier = Modifier.clickable { onPokemonClick(rec.id) }
@@ -713,25 +735,33 @@ private fun GalleryPokemonCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
             .testTag("pokemon_card_${summary.id}"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(3.dp),
         color = TacticalSurface,
-        border = BorderStroke(1.dp, if (summary.isFavorite) SensorCrimson.copy(alpha = 0.45f) else TacticalBorder),
-        shadowElevation = 2.dp
+        border = BorderStroke(1.5.dp, if (summary.isFavorite) SensorCrimson.copy(alpha = 0.75f) else TacticalBorder),
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Large Artwork Pedestal
+            // Crisp flat DS sprite bay with pixel accent rule (zero radial/vertical gradient)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(142.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(pedestalBg, pedestalBg.copy(alpha = 0.22f))
-                        )
-                    )
+                    .background(pedestalBg)
+                    .drawWithCache {
+                        val topBevel = accent
+                        val bottomRule = accent.copy(alpha = 0.35f)
+                        onDrawBehind {
+                            drawRect(color = topBevel, topLeft = Offset.Zero, size = Size(size.width, 3.dp.toPx()))
+                            drawRect(
+                                color = bottomRule,
+                                topLeft = Offset(0f, size.height - 1.5.dp.toPx()),
+                                size = Size(size.width, 1.5.dp.toPx())
+                            )
+                        }
+                    }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 // Top ID & Favorite row

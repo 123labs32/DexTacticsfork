@@ -101,7 +101,7 @@ fun LocationDossierDialog(
     val accent = Color(pin.category.colorArgb)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(22.dp)),
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(4.dp)).border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp)),
             color = TacticalSurface,
             tonalElevation = 6.dp
         ) {
@@ -188,10 +188,10 @@ fun LocationDossierDialog(
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     dossier.leaderTeam.forEach { slot ->
                                         Surface(
-                                            shape = RoundedCornerShape(12.dp),
+                                            shape = RoundedCornerShape(3.dp),
                                             color = TacticalSurface,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(3.dp))
                                                 .clickable { onOpenPokemonDossier(slot.pokemonId) }
                                         ) {
                                             Row(
@@ -202,7 +202,7 @@ fun LocationDossierDialog(
                                                 PokemonArtwork(url = artworkUrlFor(slot.pokemonId, shinyMode), contentDescription = slot.displayName, size = 34.dp)
                                                 Column {
                                                     Text(slot.displayName, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = IceWhite)
-                                                    Text("Lv.${slot.level}${if (slot.role == "Ace") " ★" else ""}", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = if (slot.role == "Ace") TacticalAmber else SlateMuted)
+                                                    Text("Lv.${slot.level}${if (slot.role == "Ace") " ACE" else ""}", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = if (slot.role == "Ace") TacticalAmber else SlateMuted)
                                                 }
                                             }
                                         }
@@ -213,11 +213,11 @@ fun LocationDossierDialog(
                                     onClick = { onChallengeLeader("${dossier.leaderName} (${pin.title})", dossier.leaderTeam) },
                                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("atlas_challenge_leader_btn"),
                                     colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson, contentColor = Color.White),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(3.dp)
                                 ) {
                                     Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Challenge ${dossier.leaderName} in Arena", fontWeight = FontWeight.Bold)
+                                    Text("Battle ${dossier.leaderName}", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -359,7 +359,7 @@ fun LocationDirectoryDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(22.dp)),
+            modifier = Modifier.fillMaxWidth(0.94f).clip(RoundedCornerShape(4.dp)).border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp)),
             color = TacticalSurface,
             tonalElevation = 6.dp
         ) {

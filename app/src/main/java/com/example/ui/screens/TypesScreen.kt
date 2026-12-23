@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -65,8 +66,8 @@ fun TypesScreen(
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
         Surface(color = TacticalSurface, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                Text("Type Matrix", style = MaterialTheme.typography.headlineLarge)
-                Text("Instant Offline Reference & Rules", style = MaterialTheme.typography.labelMedium, color = TacticalEmerald)
+                Text("Type Chart", style = MaterialTheme.typography.headlineLarge)
+                Text("Offline Matchups", style = MaterialTheme.typography.labelMedium, color = TacticalEmerald)
             }
         }
         HorizontalDivider(color = TacticalBorder)
@@ -93,9 +94,24 @@ fun TypesScreen(
 
                     if (defTypes.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text("DEFENDING:", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                             defTypes.forEach { TypeBadge(it) }
+                            Spacer(Modifier.weight(1f))
+                            val weakCount = defMatchups[4.0].orEmpty().size + defMatchups[2.0].orEmpty().size
+                            val resCount = defMatchups[0.5].orEmpty().size + defMatchups[0.25].orEmpty().size
+                            val immCount = defMatchups[0.0].orEmpty().size
+                            Text(
+                                "${weakCount}W · ${resCount}R · ${immCount}I",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SlateMuted
+                            )
                         }
                         Spacer(Modifier.height(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -148,12 +164,21 @@ fun TypesScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         (-6..6).forEach { s ->
                             val mult = MainlineMechanics.stageMultiplier(s)
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(TacticalPanel).padding(horizontal = 8.dp, vertical = 6.dp)
+                            val tone = if (s > 0) TacticalEmerald else if (s < 0) SensorCrimson else SlateMuted
+                            val bgTint = if (s == 0) TacticalPanel else tone.copy(alpha = 0.09f)
+                            val borderTint = if (s == 0) TacticalBorder else tone.copy(alpha = 0.34f)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = bgTint,
+                                border = BorderStroke(1.dp, borderTint)
                             ) {
-                                Text(if (s > 0) "+$s" else "$s", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = if (s > 0) TacticalEmerald else if (s < 0) SensorCrimson else SlateMuted)
-                                Text("%.2f×".format(mult), fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Text(if (s > 0) "+$s" else "$s", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = tone)
+                                    Text("%.2f×".format(mult), fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

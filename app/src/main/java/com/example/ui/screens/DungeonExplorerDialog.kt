@@ -117,7 +117,7 @@ fun DungeonExplorerDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(22.dp)),
+            modifier = Modifier.fillMaxSize().padding(10.dp).clip(RoundedCornerShape(4.dp)).border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp)),
             color = TacticalSurface,
             tonalElevation = 8.dp
         ) {

@@ -41,7 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Grade
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -121,11 +121,17 @@ import com.example.ui.DexTacticsViewModel
 import com.example.ui.components.ConfiguredUnitSpec
 import com.example.ui.components.GameMasterDialog
 import com.example.ui.components.UnitSetupDialog
+import com.example.domain.BattleAnimSpeed
+import com.example.domain.BattleFxEngine
+import com.example.domain.BattleFxSpec
 import com.example.domain.TeamWithMembers
 import com.example.domain.Terrain
 import com.example.domain.Weather
+import com.example.ui.components.PixelBattleTurfPlatform
+import com.example.ui.components.PixelMoveFxOverlay
 import com.example.ui.components.PokemonArtwork
 import com.example.ui.components.SectionEyebrow
+import com.example.ui.components.SpriteRequestFactory
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.TacticalHpBar
 import com.example.ui.components.TacticalPanelCard
@@ -305,11 +311,11 @@ private fun ArenaSetupLobby(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Battle Arena", style = MaterialTheme.typography.headlineLarge)
+                    Text("Battle", style = MaterialTheme.typography.headlineLarge)
                     Text("Singles · Doubles · 2v1 Team · 2v2 Multi", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
                 }
                 IconButton(onClick = onToggleShiny) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny toggle", tint = if (shinyMode) TacticalAmber else SlateMuted)
+                    Icon(Icons.Rounded.Grade, contentDescription = "Shiny toggle", tint = if (shinyMode) TacticalAmber else SlateMuted)
                 }
             }
         }
@@ -466,7 +472,7 @@ private fun ArenaSetupLobby(
                             onClick = onTogglePassAndPlay,
                             accentColor = TacticalAmber
                         )
-                        listOf(0.5f to "0.5×", 1f to "1×", 2f to "2×", 10f to "Instant").forEach { (spd, lbl) ->
+                        listOf(0.5f to "0.5×", 1f to "1×", 2f to "2×", 10f to "MAX").forEach { (spd, lbl) ->
                             TacticalPillButton(
                                 text = lbl,
                                 selected = arenaState.animationSpeed == spd,
@@ -803,25 +809,84 @@ private fun LiveBattleArena(
 
     val speedDiv = state.animationSpeed.coerceAtLeast(0.5f)
     val instant = state.animationSpeed >= 10f
+    val animSpeedEnum = when {
+        instant -> BattleAnimSpeed.MAX
+        speedDiv >= 1.8f -> BattleAnimSpeed.FAST
+        else -> BattleAnimSpeed.NORMAL
+    }
+    val stageTurf = remember(state.field.terrain, state.field.weather) {
+        BattleFxEngine.resolveTurf(state.field.terrain, state.field.weather)
+    }
 
-    // Hit shake animation state triggered whenever BattleEngine increments animCue.sequence
+    // Prewarm sprites for active + bench rosters when a battle starts or changes
+    val battleContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(state.sideA.roster.size, state.sideB.roster.size, shinyMode) {
+        val ids = (state.sideA.roster + state.sideB.roster).map { it.pokemonId }.distinct()
+        SpriteRequestFactory.prefetchIds(battleContext, ids, shinyMode, SpriteRequestFactory.SizeBucket.ICON)
+    }
+
+    // Hit-stop, micro-shake, damage blink & type-coded pixel FX state
     val shakeOffset = remember { Animatable(0f) }
     val lungeOffset = remember { Animatable(0f) }
+    val fxProgress = remember { Animatable(0f) }
+    var activeFx by remember { mutableStateOf<BattleFxSpec?>(null) }
+    var stageShakeX by remember { mutableStateOf(0f) }
+    var blinkPulse by remember { mutableStateOf(false) }
+
     LaunchedEffect(state.animCue.sequence) {
         if (state.animCue.sequence > 0L) {
             if (state.animCue.bannerText != null) showBanner = true
             if (!muted) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            if (!instant) {
-                lungeOffset.animateTo(16f, tween((90f / speedDiv).toInt().coerceAtLeast(16)))
-                lungeOffset.animateTo(0f, spring(stiffness = 400f * speedDiv))
-                if (state.animCue.hitSlots.isNotEmpty()) {
-                    for (d in listOf(-12f, 12f, -8f, 8f, -4f, 0f)) {
-                        shakeOffset.animateTo(d, tween((42f / speedDiv).toInt().coerceAtLeast(12)))
-                    }
-                }
+
+            // Infer move type from attacker's last picked action or event banner
+            val moveType = state.animCue.attackerSlot?.let { slot ->
+                val act = state.pendingActions[slot]
+                if (act is BattleAction.UseMove) state.unitAt(slot)?.moves?.getOrNull(act.moveIndex)?.type else null
+            } ?: state.animCue.attackerSlot?.let { state.unitAt(it)?.types?.firstOrNull() }
+                ?: com.example.domain.PokeType.NORMAL
+            val latestTone = state.events.lastOrNull()?.tone
+            val isCrit = state.events.takeLast(3).any { it.text.contains("crit", ignoreCase = true) }
+            val eff = when {
+                state.events.takeLast(3).any { it.text.contains("super", ignoreCase = true) } -> 2.0
+                latestTone == com.example.domain.BattleEventTone.SUPER -> 1.5
+                else -> 1.0
             }
+            val fxSpec = BattleFxEngine.resolveFx(
+                type = moveType,
+                effectiveness = eff,
+                isCrit = isCrit,
+                damageFraction = if (state.animCue.hitSlots.isNotEmpty()) 0.35f else 0f,
+                speed = animSpeedEnum,
+                reducedMotion = instant
+            )
+            activeFx = fxSpec
+
+            if (!instant) {
+                lungeOffset.animateTo(14f, tween((75f / speedDiv).toInt().coerceAtLeast(16)))
+                // Authentic 2–4 frame hit-stop freeze on contact
+                if (state.animCue.hitSlots.isNotEmpty() && fxSpec.hitStopMs > 0L) {
+                    blinkPulse = true
+                    delay(fxSpec.hitStopMs)
+                }
+                fxProgress.snapTo(0.01f)
+                fxProgress.animateTo(1f, tween(fxSpec.fxDurationMs.toInt().coerceAtLeast(80)))
+                blinkPulse = false
+                lungeOffset.animateTo(0f, spring(stiffness = 460f * speedDiv))
+                if (state.animCue.hitSlots.isNotEmpty()) {
+                    val amp = fxSpec.shakeAmplitudeDp * 2.2f
+                    val pattern = listOf(-amp, amp, -amp * 0.6f, amp * 0.6f, 0f)
+                    for (d in pattern) {
+                        stageShakeX = if (eff >= 2.0 || isCrit) d * 0.45f else 0f
+                        shakeOffset.animateTo(d, tween((34f / speedDiv).toInt().coerceAtLeast(12)))
+                    }
+                    stageShakeX = 0f
+                }
+            } else {
+                fxProgress.snapTo(0f)
+            }
+            activeFx = null
             if (showBanner) {
-                delay(if (instant) 700L else (1800f / speedDiv).toLong().coerceAtLeast(450L))
+                delay(if (instant) 650L else (1600f / speedDiv).toLong().coerceAtLeast(420L))
                 showBanner = false
             }
         }
@@ -873,7 +938,7 @@ private fun LiveBattleArena(
                     Icon(Icons.Rounded.BookmarkAdd, contentDescription = "Save replay", tint = TacticalEmerald)
                 }
                 IconButton(onClick = onToggleShiny) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "Shiny toggle", tint = if (shinyMode) TacticalAmber else SlateMuted)
+                    Icon(Icons.Rounded.Grade, contentDescription = "Shiny toggle", tint = if (shinyMode) TacticalAmber else SlateMuted)
                 }
             }
         }
@@ -883,9 +948,9 @@ private fun LiveBattleArena(
             // 1. Live Daylight Animated Battle Stage
             item {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, TacticalBorder),
-                    shadowElevation = 3.dp,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.5.dp, TacticalBorder),
+                    shadowElevation = 0.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(modifier = Modifier.fillMaxWidth().height(if (isDoubles) 290.dp else 235.dp)) {
@@ -895,11 +960,9 @@ private fun LiveBattleArena(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Subtle daylight scrim for crisp readability
+                        // Subtle flat translucent readability scrim (no vertical gradient)
                         Box(
-                            modifier = Modifier.fillMaxSize().background(
-                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent, Color.White.copy(alpha = 0.45f)))
-                            )
+                            modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.16f))
                         )
                         // Weather Particle Canvas Overlay
                         WeatherParticleOverlay(weather = state.field.weather, modifier = Modifier.fillMaxSize())
@@ -922,9 +985,10 @@ private fun LiveBattleArena(
                             modifier = Modifier.align(Alignment.Center)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFF0F172A).copy(alpha = 0.9f),
-                                shadowElevation = 4.dp
+                                shape = RoundedCornerShape(3.dp),
+                                color = Color(0xFF0F172A).copy(alpha = 0.94f),
+                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+                                shadowElevation = 0.dp
                             ) {
                                 Text(
                                     text = state.animCue.bannerText ?: "",
@@ -936,9 +1000,12 @@ private fun LiveBattleArena(
                             }
                         }
 
-                        // Active Unit Plates (Red Top Row, Blue Bottom Row)
+                        // Active Unit Plates with DS Gen 4-5 Elliptical Turf Platforms & Isolated Pixel Move FX
                         Column(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 26.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .offset { IntOffset(stageShakeX.roundToInt(), 0) }
+                                .padding(horizontal = 10.dp, vertical = 22.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             // Red Side (B1, and B2 in Doubles)
@@ -949,19 +1016,37 @@ private fun LiveBattleArena(
                                         val u = state.unitAt(slot)
                                         val isHit = slot in state.animCue.hitSlots
                                         val isAttacker = slot == state.animCue.attackerSlot
-                                        BattleStageUnitPlate(
-                                            slot = slot,
-                                            unit = u,
-                                            gmBadges = state.gm.bonusBadgesFor(slot),
-                                            shinyMode = shinyMode,
-                                            accent = SideBRed,
-                                            isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
-                                            offsetX = if (isHit) shakeOffset.value else if (isAttacker) -lungeOffset.value else 0f,
-                                            onOpenGm = { gmSlot = slot },
-                                            modifier = Modifier.weight(1f).clickable {
-                                                gmSlot = slot
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            PixelBattleTurfPlatform(
+                                                turf = stageTurf,
+                                                isEnemy = true,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth(0.92f)
+                                                    .height(22.dp)
+                                            )
+                                            BattleStageUnitPlate(
+                                                slot = slot,
+                                                unit = u,
+                                                gmBadges = state.gm.bonusBadgesFor(slot),
+                                                shinyMode = shinyMode,
+                                                accent = SideBRed,
+                                                isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
+                                                offsetX = if (isHit) shakeOffset.value else if (isAttacker) -lungeOffset.value else 0f,
+                                                hitBlink = isHit && blinkPulse,
+                                                onOpenGm = { gmSlot = slot },
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable {
+                                                    gmSlot = slot
+                                                }
+                                            )
+                                            if (isHit && activeFx != null) {
+                                                PixelMoveFxOverlay(
+                                                    fx = activeFx,
+                                                    progress = fxProgress.value,
+                                                    modifier = Modifier.matchParentSize()
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -973,19 +1058,37 @@ private fun LiveBattleArena(
                                         val u = state.unitAt(slot)
                                         val isHit = slot in state.animCue.hitSlots
                                         val isAttacker = slot == state.animCue.attackerSlot
-                                        BattleStageUnitPlate(
-                                            slot = slot,
-                                            unit = u,
-                                            gmBadges = state.gm.bonusBadgesFor(slot),
-                                            shinyMode = shinyMode,
-                                            accent = SideABlue,
-                                            isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
-                                            offsetX = if (isHit) shakeOffset.value else if (isAttacker) lungeOffset.value else 0f,
-                                            onOpenGm = { gmSlot = slot },
-                                            modifier = Modifier.weight(1f).clickable {
-                                                gmSlot = slot
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            PixelBattleTurfPlatform(
+                                                turf = stageTurf,
+                                                isEnemy = false,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth(0.96f)
+                                                    .height(24.dp)
+                                            )
+                                            BattleStageUnitPlate(
+                                                slot = slot,
+                                                unit = u,
+                                                gmBadges = state.gm.bonusBadgesFor(slot),
+                                                shinyMode = shinyMode,
+                                                accent = SideABlue,
+                                                isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
+                                                offsetX = if (isHit) shakeOffset.value else if (isAttacker) lungeOffset.value else 0f,
+                                                hitBlink = isHit && blinkPulse,
+                                                onOpenGm = { gmSlot = slot },
+                                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable {
+                                                    gmSlot = slot
+                                                }
+                                            )
+                                            if (isHit && activeFx != null) {
+                                                PixelMoveFxOverlay(
+                                                    fx = activeFx,
+                                                    progress = fxProgress.value,
+                                                    modifier = Modifier.matchParentSize()
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                                 HazardChipRow(state.sideA, SideABlue)
@@ -1021,7 +1124,7 @@ private fun LiveBattleArena(
                                 modifier = Modifier.padding(top = 4.dp)
                             )
                         }
-                        items(ordered) { (slot, unit) ->
+                        items(ordered, key = { (slot, _) -> slot.name }) { (slot, unit) ->
                             val c = if (slot.side == BattleSideId.SIDE_A) SideABlue else SideBRed
                             Surface(shape = RoundedCornerShape(6.dp), color = c.copy(alpha = 0.12f), border = BorderStroke(0.5.dp, c)) {
                                 Text(
@@ -1036,24 +1139,22 @@ private fun LiveBattleArena(
                 }
             }
 
-            // 2. Victory Banner
+            // 2. Victory Banner (DS pixel-framed sub-view, zero emojis)
             if (state.winner != null) {
                 item {
                     val winLabel = if (state.winner == BattleSideId.SIDE_A) state.sideA.trainerLabel else state.sideB.trainerLabel
                     val winColor = if (state.winner == BattleSideId.SIDE_A) SideABlue else SideBRed
-                    TacticalPanelCard(borderColor = winColor) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text("🏆 $winLabel Wins!", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = winColor)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = onRematch, colors = ButtonDefaults.buttonColors(containerColor = winColor)) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Rematch")
-                                }
-                                OutlinedButton(onClick = onSaveReplay) { Text("Save Replay") }
-                            }
-                        }
-                    }
+                    BattleVictoryBanner(
+                        winnerLabel = winLabel,
+                        winnerColor = winColor,
+                        turnNumber = state.field.turnNumber,
+                        sideAKos = state.sideB.faintedCount,
+                        sideBKos = state.sideA.faintedCount,
+                        sideALabel = state.sideA.trainerLabel,
+                        sideBLabel = state.sideB.trainerLabel,
+                        onRematch = onRematch,
+                        onSaveReplay = onSaveReplay
+                    )
                 }
             } else if (state.forcedSwitchSlots.isNotEmpty()) {
                 // 3. Forced Switch Prompt
@@ -1065,7 +1166,7 @@ private fun LiveBattleArena(
                         Text("Replace fainted unit (${forcedSlot.label} · ${fTrainer.label})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TacticalAmber)
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(fSide.healthyBenchForPosition(forcedSlot.position, state.format)) { benchIdx ->
+                            items(fSide.healthyBenchForPosition(forcedSlot.position, state.format), key = { it }) { benchIdx ->
                                 val bUnit = fTrainer.roster[benchIdx]
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -1158,7 +1259,7 @@ private fun LiveBattleArena(
                                 }
                                 if (state.ruleset.allowTerastallization && !selectingSide.hasUsedTera && selectingUnit.teraType != null) {
                                     TacticalPillButton(
-                                        text = if (wantTera) "✦ Tera ON" else "Tera ${selectingUnit.teraType.shortName}",
+                                        text = if (wantTera) "[T] TERA ON" else "TERA ${selectingUnit.teraType.shortName}",
                                         selected = wantTera,
                                         onClick = { wantTera = !wantTera },
                                         accentColor = TacticalViolet
@@ -1183,7 +1284,7 @@ private fun LiveBattleArena(
                                 val owningRoster = selectingSide.trainerAt(selectingSlot.position).roster
                                 if (bench.isEmpty()) Text("No healthy bench Pokémon left.", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
                                 else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(bench) { idx ->
+                                    items(bench, key = { it }) { idx ->
                                         val bu = owningRoster[idx]
                                         Surface(
                                             shape = RoundedCornerShape(10.dp),
@@ -1322,11 +1423,11 @@ private fun LiveBattleArena(
                                 Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("WEATHER & TERRAIN", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        items(Weather.entries) { w -> TacticalPillButton(w.label, state.field.weather == w, { onSetWeather(w) }, accentColor = TacticalAmber) }
-                                        item { TacticalPillButton(if (state.field.trickRoomTurns > 0) "TR ON" else "TR OFF", state.field.trickRoomTurns > 0, onToggleTrickRoom, accentColor = TacticalViolet) }
+                                        items(Weather.entries, key = { it.name }) { w -> TacticalPillButton(w.label, state.field.weather == w, { onSetWeather(w) }, accentColor = TacticalAmber) }
+                                        item(key = "tr_toggle") { TacticalPillButton(if (state.field.trickRoomTurns > 0) "TR ON" else "TR OFF", state.field.trickRoomTurns > 0, onToggleTrickRoom, accentColor = TacticalViolet) }
                                     }
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        items(Terrain.entries) { t -> TacticalPillButton(t.label, state.field.terrain == t, { onSetTerrain(t) }, accentColor = TacticalEmerald) }
+                                        items(Terrain.entries, key = { it.name }) { t -> TacticalPillButton(t.label, state.field.terrain == t, { onSetTerrain(t) }, accentColor = TacticalEmerald) }
                                     }
                                     Text("HAZARDS (${selectingSide.trainerLabel})", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1336,7 +1437,7 @@ private fun LiveBattleArena(
                                     }
                                     Text("STATUS (${selectingUnit.name})", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        items(MajorStatus.entries) { st ->
+                                        items(MajorStatus.entries, key = { it.name }) { st ->
                                             TacticalPillButton(st.code, selectingUnit.status == st, { onInflictStatus(selectingSlot, st) }, accentColor = TacticalAmber)
                                         }
                                     }
@@ -1404,16 +1505,17 @@ private fun BattleStageUnitPlate(
     accent: Color,
     isSelected: Boolean,
     offsetX: Float,
+    hitBlink: Boolean = false,
     onOpenGm: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val flashAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (kotlin.math.abs(offsetX) > 2f) 0.45f else 0f,
-        animationSpec = tween(durationMillis = 80),
+        targetValue = if (hitBlink || kotlin.math.abs(offsetX) > 2f) 0.52f else 0f,
+        animationSpec = tween(durationMillis = 65),
         label = "unit_hit_flash"
     )
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(4.dp),
         color = Color.White.copy(alpha = 0.92f),
         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) accent else TacticalBorder),
         shadowElevation = 2.dp,
@@ -1454,7 +1556,7 @@ private fun BattleStageUnitPlate(
                         TacticalHpBar(currentHp = unit.currentHp, maxHp = unit.maxHp, height = 6.dp)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${unit.currentHp}/${unit.maxHp}", fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp, color = SlateMuted)
-                            Text(if (unit.isTerastallized) "✦${unit.teraType?.shortName ?: ""}" else unit.activeItem.badgeTag, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp, color = if (unit.isTerastallized) TacticalViolet else accent, fontWeight = FontWeight.Bold)
+                            Text(if (unit.isTerastallized) "T:${unit.teraType?.shortName ?: ""}" else unit.activeItem.badgeTag, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp, color = if (unit.isTerastallized) TacticalViolet else accent, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1522,41 +1624,53 @@ private fun MiniFieldChip(text: String, color: Color) {
 @Composable
 private fun WeatherParticleOverlay(weather: Weather, modifier: Modifier = Modifier) {
     if (weather == Weather.NONE) return
-    val transition = rememberInfiniteTransition(label = "weather_anim")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
-        label = "weather_phase"
-    )
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val reducedMotion = remember(context) {
+        com.example.ui.map.DevicePerfDetector.loadReducedMotion(context)
+    }
+    val phase: Float = if (reducedMotion) {
+        0.35f
+    } else {
+        val transition = rememberInfiniteTransition(label = "weather_anim")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+            label = "weather_phase"
+        )
+        p
+    }
     Canvas(modifier = modifier) {
         when (weather) {
             Weather.SUN -> {
-                drawCircle(
-                    brush = Brush.radialGradient(listOf(Color(0xFFFDE047).copy(alpha = 0.28f), Color.Transparent)),
-                    radius = size.maxDimension * 0.45f,
-                    center = Offset(size.width * 0.88f, size.height * 0.1f)
-                )
+                // Stepped crisp flat sun disc rings (zero blurred radial gradient)
+                val sunCenter = Offset(size.width * 0.88f, size.height * 0.14f)
+                drawCircle(color = Color(0xFFFDE047).copy(alpha = 0.16f), radius = size.minDimension * 0.42f, center = sunCenter)
+                drawCircle(color = Color(0xFFFEF08A).copy(alpha = 0.24f), radius = size.minDimension * 0.24f, center = sunCenter)
             }
             Weather.RAIN -> {
-                for (i in 0..22) {
+                for (i in 0..26) {
                     val x = ((i * 53f + phase * 180f) % size.width)
                     val y = ((i * 41f + phase * size.height * 1.4f) % size.height)
-                    drawLine(Color(0xFF38BDF8).copy(alpha = 0.45f), Offset(x, y), Offset(x - 10f, y + 26f), strokeWidth = 2f)
+                    val alpha = if ((i and 1) == 0) 0.48f else 0.24f
+                    val len = if ((i and 1) == 0) 28f else 18f
+                    drawLine(Color(0xFF38BDF8).copy(alpha = alpha), Offset(x, y), Offset(x - 10f, y + len), strokeWidth = if ((i and 1) == 0) 2f else 1.2f)
                 }
             }
             Weather.SAND -> {
-                for (i in 0..20) {
+                for (i in 0..22) {
                     val x = ((i * 61f + phase * size.width * 1.3f) % size.width)
                     val y = ((i * 29f + 20f) % size.height)
-                    drawCircle(Color(0xFFD97706).copy(alpha = 0.35f), radius = 3.5f, center = Offset(x, y))
+                    val r = if ((i % 3) == 0) 4.2f else 2.6f
+                    drawCircle(Color(0xFFD97706).copy(alpha = if ((i % 3) == 0) 0.38f else 0.22f), radius = r, center = Offset(x, y))
                 }
             }
             Weather.SNOW -> {
-                for (i in 0..24) {
-                    val x = ((i * 47f + phase * 40f) % size.width)
+                for (i in 0..26) {
+                    val x = ((i * 47f + phase * 42f) % size.width)
                     val y = ((i * 37f + phase * size.height) % size.height)
-                    drawCircle(Color.White.copy(alpha = 0.72f), radius = 4f, center = Offset(x, y))
+                    val r = if ((i and 1) == 0) 4.2f else 2.6f
+                    drawCircle(Color.White.copy(alpha = if ((i and 1) == 0) 0.78f else 0.45f), radius = r, center = Offset(x, y))
                 }
             }
             Weather.NONE -> {}

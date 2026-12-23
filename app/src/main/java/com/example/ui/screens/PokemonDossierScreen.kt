@@ -27,11 +27,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Grade
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Refresh
@@ -152,9 +153,12 @@ fun PokemonDossierScreen(
     onAddToTeam: (teamId: Long, detail: PokemonDetail, level: Int, nature: Nature, ivs: StatsBlock, evs: StatsBlock, ability: String, item: HeldItem, tera: PokeType?) -> Unit,
     onCreateTeamAndAdd: (teamName: String, detail: PokemonDetail, level: Int, nature: Nature, ivs: StatsBlock, evs: StatsBlock, ability: String, item: HeldItem, tera: PokeType?) -> Unit,
     onSendToArena: (detail: PokemonDetail, level: Int, nature: Nature, ivs: StatsBlock, evs: StatsBlock, item: HeldItem, tera: PokeType?, side: BattleSideId) -> Unit,
+    locatorIndex: com.example.domain.DexLocatorIndex? = null,
+    onJumpToHabitat: (String, Int, Int, com.example.domain.EncounterMethod, com.example.domain.DayWindow) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    var showLocator by remember { mutableStateOf(false) }
 
     var level by remember { mutableIntStateOf(50) }
     var nature by remember { mutableStateOf(Nature.HARDY) }
@@ -193,6 +197,13 @@ fun PokemonDossierScreen(
                     color = SlateMuted,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(onClick = { showLocator = true }, modifier = Modifier.testTag("dossier_locate_button")) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.Place,
+                        contentDescription = "Locate habitats on Atlas",
+                        tint = TacticalEmerald
+                    )
+                }
                 IconButton(onClick = { onToggleFavorite(pokemonId) }, modifier = Modifier.testTag("dossier_favorite_toggle")) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -202,7 +213,7 @@ fun PokemonDossierScreen(
                 }
                 IconButton(onClick = onToggleShiny, modifier = Modifier.testTag("dossier_shiny_toggle")) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.Grade,
                         contentDescription = stringResource(R.string.cd_shiny_toggle),
                         tint = if (shinyMode) TacticalAmber else SlateMuted
                     )
@@ -213,6 +224,18 @@ fun PokemonDossierScreen(
             }
         }
         HorizontalDivider(color = TacticalBorder)
+
+        if (showLocator) {
+            val monName = (detailState as? DetailLoadState.Success)?.detail?.displayName ?: "#$pokemonId"
+            DexLocatorDialog(
+                pokemonId = pokemonId,
+                pokemonName = monName,
+                locatorIndex = locatorIndex,
+                shinyMode = shinyMode,
+                onJumpToRegion = onJumpToHabitat,
+                onDismiss = { showLocator = false }
+            )
+        }
 
         when (detailState) {
             DetailLoadState.Idle,
@@ -266,21 +289,17 @@ fun PokemonDossierScreen(
                     // 1. Hero Card + Alternate Forms Switcher
                     item {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(4.dp),
                             color = TacticalSurface,
-                            border = BorderStroke(1.dp, TacticalBorder),
-                            shadowElevation = 2.dp,
+                            border = BorderStroke(1.5.dp, primaryAccent.copy(alpha = 0.72f)),
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(primaryAccent.copy(alpha = 0.16f), TacticalSurface)
-                                            )
-                                        )
+                                        .background(primaryAccent.copy(alpha = 0.12f))
                                         .padding(16.dp)
                                 ) {
                                     Row(

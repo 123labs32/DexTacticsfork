@@ -264,9 +264,24 @@ object HabitatZoneEngine {
         val boundaryArr = FloatArray(segList.size)
         for (i in segList.indices) boundaryArr[i] = segList[i]
 
-        // Non-legendary, non-mythical candidate pool for habitat rosters
+        // Non-legendary, non-mythical, non-Paradox, non-UB candidate pool for habitat rosters
         val nonLegPool = PokemonEcologyEngine.usableNonLegendaryPool(allPokemon, allowedGens)
         val usedNames = HashSet<String>()
+        val globalUsage = HashMap<Int, Int>()
+        val isIsolatedRegion = region.silhouette == RegionSilhouette.ATOLL_RING ||
+            region.silhouette == RegionSilhouette.TWIN_ISLANDS ||
+            region.climate == RegionClimateBias.ARCHIPELAGO
+        val absLatDeg = when (region.climate) {
+            RegionClimateBias.ALPINE -> 52f
+            RegionClimateBias.TROPICAL -> 10f
+            RegionClimateBias.ARID -> 24f
+            RegionClimateBias.VOLCANIC -> 20f
+            RegionClimateBias.ARCHIPELAGO -> 16f
+            RegionClimateBias.TEMPERATE -> 34f
+        }
+        val refX = region.partyX.coerceIn(0, w - 1)
+        val refY = region.partyY.coerceIn(0, h - 1)
+        val maxDiag = kotlin.math.hypot(w.toDouble(), h.toDouble()).toFloat().coerceAtLeast(1f)
 
         val zones = ArrayList<HabitatZone>(finalBiomes.size)
         for (zId in finalBiomes.indices) {
@@ -276,7 +291,25 @@ object HabitatZoneEngine {
             val cy = finalSumY[zId].toFloat() / cnt
             val zoneSeed = region.seed xor ((zId.toLong() + 1L) * 0x1E3779B97F4A7C15L) xor biome.ordinal.toLong()
             val name = pickZoneName(biome, zoneSeed, usedNames, zId)
-            val (common, uncommon, rare) = buildZoneRosters(nonLegPool, biome, zoneSeed)
+            val distNorm = (kotlin.math.hypot((cx - refX).toDouble(), (cy - refY).toDouble()).toFloat() / (maxDiag * 0.72f)).coerceIn(0f, 1f)
+            val elev = region.elevationAt(cx.toInt().coerceIn(0, w - 1), cy.toInt().coerceIn(0, h - 1))
+            val biomeDiffBoost = when (biome) {
+                TtrpgBiome.VICTORY_PASS -> 0.30f
+                TtrpgBiome.DEEP_OCEAN, TtrpgBiome.VOLCANIC_CALDERA, TtrpgBiome.SNOW_ALPINE, TtrpgBiome.ANCIENT_RUINS -> 0.22f
+                TtrpgBiome.MOUNTAIN_PEAK, TtrpgBiome.JUNGLE, TtrpgBiome.DESERT_DUNES -> 0.12f
+                else -> 0f
+            }
+            val difficulty = (distNorm * 0.72f + (elev / 100f) * 0.16f + biomeDiffBoost).coerceIn(0f, 1f)
+            val (common, uncommon, rare) = buildZoneRosters(
+                nonLegPool = nonLegPool,
+                biome = biome,
+                seed = zoneSeed,
+                tileDifficulty = difficulty,
+                absLatDeg = absLatDeg,
+                elevation = elev,
+                isIsolatedIsland = isIsolatedRegion,
+                globalUsage = globalUsage
+            )
             zones.add(
                 HabitatZone(
                     id = zId,
@@ -305,37 +338,73 @@ object HabitatZoneEngine {
     private fun buildZoneRosters(
         nonLegPool: List<PokemonSummary>,
         biome: TtrpgBiome,
-        seed: Long
+        seed: Long,
+        tileDifficulty: Float,
+        absLatDeg: Float,
+        elevation: Int,
+        isIsolatedIsland: Boolean,
+        globalUsage: MutableMap<Int, Int>
     ): Triple<List<PokemonSummary>, List<PokemonSummary>, List<PokemonSummary>> {
         val scored = nonLegPool.mapNotNull { p ->
-            val aff = PokemonEcologyEngine.biomeAffinity(p.types, p.id, biome)
-            if (aff <= 0) null else p to aff
-        }.ifEmpty { nonLegPool.map { it to 1 } }
+            val baseAff = PokemonEcologyEngine.biomeAffinity(p.types, p.id, biome)
+            if (baseAff <= 0) return@mapNotNull null
+            val prof = PokemonTaxonomy.classify(p)
+            if (!prof.tier.wildAllowed) return@mapNotNull null
+            val env = PokemonTaxonomy.environmentBonus(prof, p.types, absLatDeg, elevation, isIsolatedIsland, WorldSeason.SPRING)
+            // Anti-repetition cooldown across zones so neighboring territories don't clone rosters
+            val repeats = globalUsage[p.id] ?: 0
+            val diversityDiv = 1f + repeats * 0.9f
+            val finalWeight = ((baseAff + env) / diversityDiv).toInt().coerceAtLeast(1)
+            Triple(p, prof, finalWeight)
+        }.ifEmpty {
+            nonLegPool.mapNotNull { p ->
+                val prof = PokemonTaxonomy.classify(p)
+                if (!prof.tier.wildAllowed) null else Triple(p, prof, 1)
+            }
+        }
 
-        val commonPool = scored.filter { it.first.bst == 0 || it.first.bst <= 415 }.ifEmpty { scored }
-        val uncommonPool = scored.filter { it.first.bst == 0 || it.first.bst in 360..515 }.ifEmpty { scored }
-        val rarePool = scored.filter { it.first.bst == 0 || it.first.bst >= 470 }.ifEmpty { scored }
+        val commonPool = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Common") }
+            .ifEmpty { scored.filter { it.second.stage <= 2 } }
+            .ifEmpty { scored }
+        val uncommonPool = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Uncommon") }
+            .ifEmpty { scored.filter { it.second.tier != EcologicalTier.PSEUDO_APEX } }
+            .ifEmpty { scored }
+        val rarePool = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Rare") }
+            .ifEmpty { scored.filter { tileDifficulty >= 0.72f || it.second.tier != EcologicalTier.PSEUDO_APEX } }
+            .ifEmpty { scored }
 
         var rng = BattleRngState(seed)
-        val used = HashSet<Int>()
+        val usedIds = HashSet<Int>()
+        val usedFamilies = HashSet<Int>()
+        val roleCounts = HashMap<EcologicalRole, Int>()
 
-        fun pick(cands: List<Pair<PokemonSummary, Int>>, count: Int): List<PokemonSummary> {
-            val avail = cands.filter { it.first.id !in used }.toMutableList()
+        fun pick(cands: List<Triple<PokemonSummary, SpeciesProfile, Int>>, count: Int): List<PokemonSummary> {
+            val avail = cands.filter { it.first.id !in usedIds && it.second.familyRoot !in usedFamilies }.toMutableList()
             val out = ArrayList<PokemonSummary>(count)
             repeat(count) {
-                if (avail.isEmpty()) return@repeat
-                val total = avail.sumOf { it.second.coerceAtLeast(1) }
+                val eligible = avail.filter {
+                    it.first.id !in usedIds &&
+                        it.second.familyRoot !in usedFamilies &&
+                        (roleCounts[it.second.role] ?: 0) < it.second.role.maxPerZone
+                }.ifEmpty {
+                    avail.filter { it.first.id !in usedIds && it.second.familyRoot !in usedFamilies }
+                }
+                if (eligible.isEmpty()) return@repeat
+                val total = eligible.sumOf { it.third.coerceAtLeast(1) }
                 val (r, next) = rng.nextInt(total)
                 rng = next
                 var acc = 0
-                var pickIdx = 0
-                for (i in avail.indices) {
-                    acc += avail[i].second.coerceAtLeast(1)
-                    if (r < acc) { pickIdx = i; break }
+                var chosen = eligible.first()
+                for (item in eligible) {
+                    acc += item.third.coerceAtLeast(1)
+                    if (r < acc) { chosen = item; break }
                 }
-                val item = avail.removeAt(pickIdx).first
-                out.add(item)
-                used.add(item.id)
+                out.add(chosen.first)
+                usedIds.add(chosen.first.id)
+                usedFamilies.add(chosen.second.familyRoot)
+                roleCounts[chosen.second.role] = (roleCounts[chosen.second.role] ?: 0) + 1
+                globalUsage[chosen.first.id] = (globalUsage[chosen.first.id] ?: 0) + 1
+                avail.removeAll { it.second.familyRoot == chosen.second.familyRoot }
             }
             return out
         }

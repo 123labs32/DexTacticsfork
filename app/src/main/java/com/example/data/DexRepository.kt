@@ -12,8 +12,10 @@ import com.example.data.local.PcBoxEntity
 import com.example.data.local.PokemonDetailEntity
 import com.example.data.local.PokemonIndexEntity
 import com.example.data.local.PokemonUserMetaEntity
+import com.example.data.local.SearchIndexFtsEntity
 import com.example.data.local.TeamEntity
 import com.example.data.local.TeamMemberEntity
+import com.example.data.local.BadgeCaseEntity
 import com.example.data.local.TrainerProfileEntity
 import com.example.data.local.TtrpgPinEntity
 import com.example.data.local.TtrpgRegionEntity
@@ -38,6 +40,8 @@ import com.example.domain.MoveCategory
 import com.example.domain.MoveDetail
 import com.example.domain.MoveIndexItem
 import com.example.domain.Nature
+import com.example.domain.CampaignBadgeSlot
+import com.example.domain.LivingDexStatus
 import com.example.domain.PcBoxEntry
 import com.example.domain.PokeType
 import com.example.domain.TrainerProfile
@@ -104,25 +108,33 @@ class DexRepository(
         "x-y"
     )
 
+    private val typesCsvCache = java.util.concurrent.ConcurrentHashMap<String, List<PokeType>>(64)
+
     val pokemonIndex: Flow<List<PokemonSummary>> = combine(
         dao.observePokemonIndex(),
         dao.observeAllUserMeta()
     ) { rows, metaRows ->
-        val metaMap = metaRows.associateBy { it.pokemonId }
-        rows.map { row ->
-            val meta = metaMap[row.id]
-            PokemonSummary(
-                id = row.id,
-                apiName = row.apiName,
-                displayName = row.displayName,
-                types = parseTypesCsv(row.typesCsv),
-                isCached = row.isCached,
-                bst = row.bst,
-                baseStats = StatsBlock(row.baseHp, row.baseAtk, row.baseDef, row.baseSpa, row.baseSpd, row.baseSpe),
-                isFavorite = meta?.isFavorite ?: false,
-                hasNote = !meta?.personalNote.isNullOrBlank(),
-                lastViewedAt = meta?.lastViewedAt ?: 0L
-            )
+        val metaMap = HashMap<Int, PokemonUserMetaEntity>(metaRows.size * 2)
+        for (m in metaRows) metaMap[m.pokemonId] = m
+        ArrayList<PokemonSummary>(rows.size).also { out ->
+            for (row in rows) {
+                val meta = metaMap[row.id]
+                val types = typesCsvCache.getOrPut(row.typesCsv) { parseTypesCsv(row.typesCsv) }
+                out.add(
+                    PokemonSummary(
+                        id = row.id,
+                        apiName = row.apiName,
+                        displayName = row.displayName,
+                        types = types,
+                        isCached = row.isCached,
+                        bst = row.bst,
+                        baseStats = StatsBlock(row.baseHp, row.baseAtk, row.baseDef, row.baseSpa, row.baseSpd, row.baseSpe),
+                        isFavorite = meta?.isFavorite ?: false,
+                        hasNote = !meta?.personalNote.isNullOrBlank(),
+                        lastViewedAt = meta?.lastViewedAt ?: 0L
+                    )
+                )
+            }
         }
     }.flowOn(Dispatchers.Default)
 
@@ -1151,7 +1163,8 @@ class DexRepository(
             linksSerialized = serializeLinks(world.links),
             gmNotes = world.gmNotes,
             createdAt = world.createdAt,
-            updatedAt = now
+            updatedAt = now,
+            generatorVersion = com.example.domain.PlanetaryWorldEngine.GENERATOR_VERSION
         )
         val regionEntities = world.regions.map { r ->
             TtrpgRegionEntity(
@@ -1176,7 +1189,8 @@ class DexRepository(
                 routeLabelsSerialized = serializeRouteLabels(r.routeLabels),
                 fogEncoded = GridLayerCodec.encode(r.fogOfWar),
                 partyX = r.partyX,
-                partyY = r.partyY
+                partyY = r.partyY,
+                fogBitsetBlob = com.example.domain.PlanetBlobCodec.encodeFogBitset(r.fogOfWar)
             )
         }
         val pinEntities = world.pins.map { it.toEntity() }
@@ -1199,6 +1213,90 @@ class DexRepository(
     suspend fun deleteTtrpgPin(worldId: String, pinId: String) = withContext(Dispatchers.IO) {
         dao.deleteTtrpgPin(pinId)
         dao.touchTtrpgWorld(worldId)
+    }
+
+    /** Rebuilds the Room v9 FTS4 index across Pokémon, Moves, Abilities, Regions, and Pins off the main thread. */
+    suspend fun rebuildFtsIndex() = withContext(Dispatchers.IO) {
+        val entries = ArrayList<SearchIndexFtsEntity>(2048)
+        dao.getPokemonIndexSnapshot().forEach { p ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "pokemon:${p.id}",
+                    category = "POKEMON",
+                    title = p.displayName,
+                    subtitle = "#${p.id} · ${p.typesCsv.replace(",", " / ").uppercase()}"
+                )
+            )
+        }
+        dao.getMoveIndexSnapshot().forEach { m ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "move:${m.apiName}",
+                    category = "MOVE",
+                    title = m.displayName,
+                    subtitle = "Move · ${m.apiName}"
+                )
+            )
+        }
+        dao.getAbilityIndexSnapshot().forEach { a ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "ability:${a.apiName}",
+                    category = "ABILITY",
+                    title = a.displayName,
+                    subtitle = "Ability · ${a.apiName}"
+                )
+            )
+        }
+        val regionById = HashMap<String, TtrpgRegionEntity>()
+        dao.getAllTtrpgRegionsSnapshot().forEach { r ->
+            regionById[r.id] = r
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "region:${r.worldId}:${r.id}",
+                    category = "REGION",
+                    title = r.name,
+                    subtitle = "Lv ${r.minLevel}-${r.maxLevel} · ${r.climateName}"
+                )
+            )
+        }
+        dao.getAllTtrpgPinsSnapshot().forEach { pin ->
+            val reg = regionById[pin.regionId]
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "pin:${reg?.worldId.orEmpty()}:${pin.regionId}:${pin.id}",
+                    category = "PIN",
+                    title = pin.title,
+                    subtitle = "${pin.categoryName} · ${reg?.name ?: "Region"} Lv ${pin.recommendedLevel}"
+                )
+            )
+        }
+        dao.clearFts()
+        if (entries.isNotEmpty()) {
+            entries.chunked(400).forEach { batch -> dao.insertFtsBatch(batch) }
+        }
+    }
+
+    suspend fun ensureFtsIndexed() = withContext(Dispatchers.IO) {
+        if (dao.countFtsRows() == 0) rebuildFtsIndex()
+    }
+
+    /** Safe prefix FTS4 search with token sanitization so punctuation never throws SQLiteException. */
+    suspend fun searchGlobalFts(
+        rawQuery: String,
+        categoryFilter: String? = null,
+        limit: Int = 50
+    ): List<SearchIndexFtsEntity> = withContext(Dispatchers.IO) {
+        val tokens = rawQuery.trim()
+            .replace(Regex("[^A-Za-z0-9 ]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return@withContext emptyList()
+        val matchExpr = tokens.joinToString(" ") { "$it*" }
+        val hits = runCatching { dao.searchFts(matchExpr, limit * 2) }.getOrDefault(emptyList())
+        val filtered = if (categoryFilter.isNullOrBlank() || categoryFilter == "ALL") hits
+        else hits.filter { it.category.equals(categoryFilter, ignoreCase = true) }
+        filtered.take(limit)
     }
 
     suspend fun updateRegionExploration(
@@ -1354,16 +1452,47 @@ class DexRepository(
         dao.deletePcBoxEntry(id)
     }
 
+    // Living Dex persistence
+    suspend fun setDexStatus(pokemonId: Int, status: LivingDexStatus) = withContext(Dispatchers.IO) {
+        val current = dao.getUserMeta(pokemonId) ?: PokemonUserMetaEntity(pokemonId = pokemonId)
+        val caughtAt = if (status.isCaughtOrShiny && current.caughtAt == 0L) System.currentTimeMillis() else current.caughtAt
+        dao.upsertUserMeta(current.copy(dexStatus = status.name, caughtAt = caughtAt))
+    }
+
+    suspend fun setDexStatusBatch(ids: Collection<Int>, status: LivingDexStatus) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        val now = System.currentTimeMillis()
+        val updated = ids.distinct().map { id ->
+            val current = dao.getUserMeta(id) ?: PokemonUserMetaEntity(pokemonId = id)
+            current.copy(
+                dexStatus = status.name,
+                caughtAt = if (status.isCaughtOrShiny && current.caughtAt == 0L) now else current.caughtAt
+            )
+        }
+        dao.upsertUserMetaBatch(updated)
+    }
+
     // Trainer Profile & Badge Case
     val trainerProfile: Flow<TrainerProfile> = dao.observeTrainerProfile().map { entity ->
         if (entity == null) {
-            TrainerProfile()
+            TrainerProfile(startedAt = System.currentTimeMillis())
         } else {
             TrainerProfile(
                 name = entity.name.ifBlank { "Ace Trainer" },
                 pokeDollars = entity.pokeDollars.coerceAtLeast(0),
                 earnedBadgeIds = entity.earnedBadgesCsv.split(',').filter { it.isNotBlank() }.toSet(),
-                bagItems = ExpeditionLogCodec.decodeBagMap(entity.bagSerialized)
+                bagItems = ExpeditionLogCodec.decodeBagMap(entity.bagSerialized),
+                trainerIdCode = entity.trainerIdCode,
+                title = entity.title.ifBlank { "Ace Trainer" },
+                motto = entity.motto,
+                battleWins = entity.battleWins.coerceAtLeast(0),
+                battleLosses = entity.battleLosses.coerceAtLeast(0),
+                totalKos = entity.totalKos.coerceAtLeast(0),
+                migrationsSeen = entity.migrationsSeen.coerceAtLeast(0),
+                startedAt = entity.startedAt,
+                badgeChimeEnabled = entity.badgeChimeEnabled,
+                cardBackDefault = entity.cardBackDefault,
+                badgePolishLevels = TrainerProfile.decodePolishMap(entity.badgePolishCsv)
             )
         }
     }
@@ -1375,9 +1504,76 @@ class DexRepository(
                 name = profile.name.trim().ifBlank { "Ace Trainer" },
                 pokeDollars = profile.pokeDollars.coerceAtLeast(0),
                 earnedBadgesCsv = profile.earnedBadgeIds.sorted().joinToString(","),
-                bagSerialized = ExpeditionLogCodec.encodeBagMap(profile.bagItems)
+                bagSerialized = ExpeditionLogCodec.encodeBagMap(profile.bagItems),
+                trainerIdCode = profile.trainerIdCode,
+                title = profile.title.trim().ifBlank { "Ace Trainer" },
+                motto = profile.motto.trim().take(80),
+                battleWins = profile.battleWins.coerceAtLeast(0),
+                battleLosses = profile.battleLosses.coerceAtLeast(0),
+                totalKos = profile.totalKos.coerceAtLeast(0),
+                migrationsSeen = profile.migrationsSeen.coerceAtLeast(0),
+                startedAt = if (profile.startedAt > 0L) profile.startedAt else System.currentTimeMillis(),
+                badgeChimeEnabled = profile.badgeChimeEnabled,
+                cardBackDefault = profile.cardBackDefault,
+                badgePolishCsv = TrainerProfile.encodePolishMap(profile.badgePolishLevels)
             )
         )
+    }
+
+    val badgeCaseEntries: Flow<List<CampaignBadgeSlot>> = dao.observeBadgeCase().map { list ->
+        list.map { e ->
+            CampaignBadgeSlot(
+                id = e.badgeId,
+                title = e.title,
+                type = PokeType.fromApi(e.typeApi) ?: PokeType.NORMAL,
+                leaderName = e.leaderName,
+                regionName = e.regionName,
+                earned = e.earned,
+                earnedAt = e.earnedAt,
+                polishLevel = e.polishLevel.coerceIn(0, 3)
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+
+    suspend fun upsertBadgeEntry(slot: CampaignBadgeSlot) = withContext(Dispatchers.IO) {
+        dao.upsertBadgeEntry(
+            BadgeCaseEntity(
+                badgeId = slot.id,
+                title = slot.title,
+                typeApi = slot.type.apiName,
+                leaderName = slot.leaderName,
+                regionName = slot.regionName,
+                earned = slot.earned,
+                earnedAt = slot.earnedAt,
+                polishLevel = slot.polishLevel.coerceIn(0, 3)
+            )
+        )
+    }
+
+    suspend fun upsertBadgeBatch(slots: List<CampaignBadgeSlot>) = withContext(Dispatchers.IO) {
+        if (slots.isEmpty()) return@withContext
+        dao.upsertBadgeBatch(
+            slots.map { slot ->
+                BadgeCaseEntity(
+                    badgeId = slot.id,
+                    title = slot.title,
+                    typeApi = slot.type.apiName,
+                    leaderName = slot.leaderName,
+                    regionName = slot.regionName,
+                    earned = slot.earned,
+                    earnedAt = slot.earnedAt,
+                    polishLevel = slot.polishLevel.coerceIn(0, 3)
+                )
+            }
+        )
+    }
+
+    suspend fun updateBadgePolish(badgeId: String, level: Int) = withContext(Dispatchers.IO) {
+        dao.updateBadgePolish(badgeId, level.coerceIn(0, 3))
+    }
+
+    suspend fun updateBadgeEarned(badgeId: String, earned: Boolean) = withContext(Dispatchers.IO) {
+        dao.updateBadgeEarned(badgeId, earned, if (earned) System.currentTimeMillis() else 0L)
     }
 
     // Expedition / Hex-Crawl Campaign Log

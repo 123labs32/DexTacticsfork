@@ -99,7 +99,129 @@ object WorldAtlasGenerator {
             seed = config.seed,
             sizePreset = config.sizePreset,
             allowedGenerations = config.allowedGenerations.ifEmpty { (1..9).toSet() },
-            gmNotes = "Seed ${config.seed}. ${regions.size} regions using authentic Pokémon naming traditions. Toggle GM View for hidden shrines & roaming paths.",
+            gmNotes = "Seed ${config.seed}. ${regions.size} regions. Toggle GM View for shrines & roamers.",
+            createdAt = now,
+            updatedAt = now,
+            regions = regions,
+            links = links,
+            pins = pins
+        )
+    }
+
+    /**
+     * Generates a playable TtrpgWorld with a strict 1:1 mapping to every landmass on the planet:
+     * EVERY PlanetaryRegion (continent, island, archipelago, or solitary atoll) gets its own
+     * tile map, climate, routes, towns, ports, gyms, dungeons, and pins.
+     */
+    fun generateWorldFromPlanet(
+        atlas: PlanetaryAtlas,
+        config: TtrpgWorldConfig,
+        allPokemon: List<PokemonSummary> = emptyList()
+    ): TtrpgWorld {
+        if (atlas.regions.isEmpty()) return generateWorld(config, allPokemon)
+        val worldId = "world_${config.seed.toULong().toString(16)}"
+        var rng = BattleRngState(config.seed)
+        val ordered = atlas.regions.sortedBy { it.regionId }
+        val count = ordered.size
+        val cultures = WorldNamingEngine.pickCulturesForWorld(count, config.preferredNamingCulture, rng)
+            .let { (list, next) -> rng = next; list }
+        val usedLegendaries = mutableSetOf<Int>()
+        val usedRoamers = mutableSetOf<Int>()
+        val regions = ArrayList<TtrpgRegion>(count)
+        val pins = ArrayList<TtrpgPin>(count * 10)
+        val regionIdByNumeric = HashMap<Short, String>(count)
+
+        val maxArea = ordered.maxOfOrNull { it.areaWeight }?.coerceAtLeast(0.01f) ?: 1f
+        for (i in ordered.indices) {
+            val pr = ordered[i]
+            val rSeed = config.seed xor ((pr.regionId.toLong() + 1L) * 0x9E3779B97F4A7C15UL.toLong())
+            val climate = when (pr.dominantBiome) {
+                TtrpgBiome.SNOW_ALPINE, TtrpgBiome.TUNDRA -> RegionClimateBias.ALPINE
+                TtrpgBiome.JUNGLE, TtrpgBiome.SWAMP_MARSH -> RegionClimateBias.TROPICAL
+                TtrpgBiome.DESERT_DUNES, TtrpgBiome.BADLANDS_CANYON -> RegionClimateBias.ARID
+                TtrpgBiome.VOLCANIC_CALDERA -> RegionClimateBias.VOLCANIC
+                TtrpgBiome.BEACH_COAST, TtrpgBiome.COASTAL_SEA, TtrpgBiome.DEEP_OCEAN -> RegionClimateBias.ARCHIPELAGO
+                else -> if (pr.tier == PlanetaryRegionTier.ARCHIPELAGO) RegionClimateBias.ARCHIPELAGO else RegionClimateBias.TEMPERATE
+            }
+            val silhouette = when (pr.tier) {
+                PlanetaryRegionTier.ARCHIPELAGO -> RegionSilhouette.ATOLL_RING
+                PlanetaryRegionTier.ISLAND -> if (i % 2 == 0) RegionSilhouette.TWIN_ISLANDS else RegionSilhouette.CRESCENT_BAY
+                PlanetaryRegionTier.CONTINENT -> when (i % 4) {
+                    0 -> RegionSilhouette.CONTINENT_PENINSULA
+                    1 -> RegionSilhouette.HIGHLAND_SPINE
+                    2 -> RegionSilhouette.INLAND_SEA
+                    else -> RegionSilhouette.CRESCENT_BAY
+                }
+            }
+            val sizePreset = when (pr.tier) {
+                PlanetaryRegionTier.CONTINENT -> config.sizePreset
+                PlanetaryRegionTier.ISLAND -> if (config.sizePreset == RegionSizePreset.LARGE || config.sizePreset == RegionSizePreset.HUGE) RegionSizePreset.STANDARD else RegionSizePreset.COMPACT
+                PlanetaryRegionTier.ARCHIPELAGO -> RegionSizePreset.COMPACT
+            }
+            val areaFrac = (pr.areaWeight / maxArea).coerceIn(0.05f, 1f)
+            val baseLow = when (pr.tier) {
+                PlanetaryRegionTier.CONTINENT -> 3 + ((i % 4) * 5)
+                PlanetaryRegionTier.ISLAND -> 14 + ((i % 5) * 6)
+                PlanetaryRegionTier.ARCHIPELAGO -> 22 + ((i % 5) * 7)
+            }.coerceIn(3, 56)
+            val baseHigh = (baseLow + 22 + (areaFrac * 24f).toInt()).coerceIn(baseLow + 14, 86)
+            val ax = (((pr.anchorCoord.lonDeg + 180f) / 360f)).coerceIn(0.05f, 0.95f)
+            val ay = (((90f - pr.anchorCoord.latDeg) / 180f)).coerceIn(0.08f, 0.92f)
+            val ttrpgId = "${worldId}_r${pr.regionId - 1}"
+            regionIdByNumeric[pr.regionId] = ttrpgId
+            val shrines = when (pr.tier) {
+                PlanetaryRegionTier.CONTINENT -> config.shrineDensity.coerceIn(1, 3)
+                else -> 1
+            }
+            val roamers = when (pr.tier) {
+                PlanetaryRegionTier.CONTINENT -> config.roamingPerRegion.coerceIn(0, 3)
+                PlanetaryRegionTier.ISLAND -> min(1, config.roamingPerRegion)
+                PlanetaryRegionTier.ARCHIPELAGO -> 0
+            }
+            val (region, regionPins) = generateRegion(
+                regionId = ttrpgId,
+                worldId = worldId,
+                orderIndex = pr.regionId - 1,
+                name = pr.name,
+                seed = rSeed,
+                size = sizePreset,
+                climate = climate,
+                culture = cultures[i],
+                silhouette = silhouette,
+                minLevel = baseLow,
+                maxLevel = baseHigh,
+                atlasX = ax,
+                atlasY = ay,
+                allowedGens = config.allowedGenerations,
+                shrineCount = shrines,
+                roamingCount = roamers,
+                includeUrban = config.includeUrban && pr.tier != PlanetaryRegionTier.ARCHIPELAGO,
+                allPokemon = allPokemon,
+                usedLegendaries = usedLegendaries,
+                usedRoamers = usedRoamers
+            )
+            regions += region
+            pins += regionPins
+        }
+
+        val links = atlas.links.mapNotNull { pl ->
+            val from = regionIdByNumeric[pl.fromRegionId] ?: return@mapNotNull null
+            val to = regionIdByNumeric[pl.toRegionId] ?: return@mapNotNull null
+            val label = if (pl.isAirship) "Air Route" else "Sea Lane"
+            TtrpgRegionLink(from, to, "$label (${pl.travelDays}d)")
+        }.ifEmpty { buildAtlasLinks(regions) }
+
+        val contCount = ordered.count { it.tier == PlanetaryRegionTier.CONTINENT }
+        val islCount = ordered.count { it.tier == PlanetaryRegionTier.ISLAND }
+        val archCount = ordered.count { it.tier == PlanetaryRegionTier.ARCHIPELAGO }
+        val now = System.currentTimeMillis()
+        return TtrpgWorld(
+            id = worldId,
+            name = config.worldName.trim().ifBlank { "${regions.first().name} Atlas" },
+            seed = config.seed,
+            sizePreset = config.sizePreset,
+            allowedGenerations = config.allowedGenerations.ifEmpty { (1..9).toSet() },
+            gmNotes = "Seed ${config.seed}. $contCount continents, $islCount islands, $archCount archipelagos.",
             createdAt = now,
             updatedAt = now,
             regions = regions,
@@ -574,18 +696,20 @@ object WorldAtlasGenerator {
             )
         }
 
-        // Hidden Roaming Sightings
+        // Hidden Roaming Sightings (cross-excluded from shrines, never raw #ID names)
         val roamerPool = PokemonEcologyEngine.roamingIconicIds.filter {
-            PokemonEcologyEngine.generationOf(it) in allowedGens
+            PokemonEcologyEngine.generationOf(it) in allowedGens && it !in usedLegendaries
+        }.ifEmpty {
+            PokemonEcologyEngine.roamingIconicIds.filter { PokemonEcologyEngine.generationOf(it) in allowedGens }
         }.ifEmpty { PokemonEcologyEngine.roamingIconicIds.toList() }
         repeat(roamingCount) {
             val c = pickSpread(landTiles, minPoiDist * 0.75) ?: return@repeat
-            val avail = roamerPool.filter { it !in usedRoamers }.ifEmpty { roamerPool }
+            val avail = roamerPool.filter { it !in usedRoamers && it !in usedLegendaries }.ifEmpty { roamerPool }
             val (pickIdx, nextR) = rng.nextInt(avail.size)
             rng = nextR
             val roamerId = avail[pickIdx]
             usedRoamers += roamerId
-            val display = allPokemon.firstOrNull { it.id == roamerId }?.displayName ?: "Roaming #$roamerId"
+            val display = PokemonTaxonomy.curatedName(roamerId, allPokemon.firstOrNull { it.id == roamerId }?.displayName)
             pins += TtrpgPin(
                 id = nextPinId(),
                 regionId = regionId,

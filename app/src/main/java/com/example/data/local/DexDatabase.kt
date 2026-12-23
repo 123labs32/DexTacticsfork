@@ -26,9 +26,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TtrpgPinEntity::class,
         PcBoxEntity::class,
         TrainerProfileEntity::class,
-        ExpeditionLogEntity::class
+        BadgeCaseEntity::class,
+        ExpeditionLogEntity::class,
+        SearchIndexFtsEntity::class
     ],
-    version = 8,
+    version = 11,
     exportSchema = false
 )
 abstract class DexDatabase : RoomDatabase() {
@@ -220,6 +222,90 @@ abstract class DexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `ttrpg_worlds` ADD COLUMN `generatorVersion` INTEGER NOT NULL DEFAULT 2")
+                db.execSQL("ALTER TABLE `ttrpg_worlds` ADD COLUMN `planetSettingsJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ttrpg_worlds` ADD COLUMN `regionIdMapBlob` BLOB DEFAULT NULL")
+
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `tierName` TEXT NOT NULL DEFAULT 'CONTINENT'")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `areaWeight` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `anchorLat` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `anchorLon` REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `colorArgb` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `fogBitsetBlob` BLOB DEFAULT NULL")
+                db.execSQL("ALTER TABLE `ttrpg_regions` ADD COLUMN `isArchipelago` INTEGER NOT NULL DEFAULT 0")
+
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `dex_search_fts` USING FTS4(`docKey` TEXT NOT NULL, `category` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL)"
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_isCached` ON `pokemon_index` (`isCached`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_team_members_teamId_slotOrder_id` ON `team_members` (`teamId`, `slotOrder`, `id`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_regions_worldId_orderIndex` ON `ttrpg_regions` (`worldId`, `orderIndex`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pc_box_entries_boxName_caughtAt` ON `pc_box_entries` (`boxName`, `caughtAt`)")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Living Dex tracking on pokemon_user_meta
+                db.execSQL("ALTER TABLE `pokemon_user_meta` ADD COLUMN `dexStatus` TEXT NOT NULL DEFAULT 'UNSEEN'")
+                db.execSQL("ALTER TABLE `pokemon_user_meta` ADD COLUMN `caughtAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_user_meta_dexStatus` ON `pokemon_user_meta` (`dexStatus`)")
+
+                // DS Trainer Card extended stats & preferences
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `trainerIdCode` INTEGER NOT NULL DEFAULT 40712")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `title` TEXT NOT NULL DEFAULT 'Ace Trainer'")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `motto` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `battleWins` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `battleLosses` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `totalKos` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `migrationsSeen` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `startedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `badgeChimeEnabled` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `cardBackDefault` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `trainer_profile` ADD COLUMN `badgePolishCsv` TEXT NOT NULL DEFAULT ''")
+
+                // Structured Badge Case table
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `badge_case_entries` (
+                        `badgeId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `typeApi` TEXT NOT NULL,
+                        `leaderName` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `earned` INTEGER NOT NULL,
+                        `earnedAt` INTEGER NOT NULL,
+                        `polishLevel` INTEGER NOT NULL,
+                        PRIMARY KEY(`badgeId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_badge_case_entries_earned` ON `badge_case_entries` (`earned`)")
+
+                // Composite query performance indexes
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_index_isCached_bst` ON `pokemon_index` (`isCached`, `bst`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pokemon_detail_cache_evolutionChainId` ON `pokemon_detail_cache` (`evolutionChainId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_move_cache_typeApiName_categoryApiName` ON `move_cache` (`typeApiName`, `categoryApiName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_regionId_categoryName` ON `ttrpg_pins` (`regionId`, `categoryName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ttrpg_pins_regionId_discovered` ON `ttrpg_pins` (`regionId`, `discovered`)")
+            }
+        }
+
+        private val perfCallback = object : Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                super.onOpen(db)
+                // Keep temp sorting/grouping tables in RAM (mmap_size intentionally left at 0 for flash safety).
+                runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+            }
+        }
+
         fun getInstance(context: Context): DexDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -227,7 +313,12 @@ abstract class DexDatabase : RoomDatabase() {
                     DexDatabase::class.java,
                     "dextactics.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .addCallback(perfCallback)
+                    .addMigrations(
+                        MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+                        MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

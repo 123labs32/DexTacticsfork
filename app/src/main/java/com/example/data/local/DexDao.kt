@@ -263,12 +263,31 @@ interface DexDao {
     @Query("DELETE FROM pc_box_entries WHERE id = :id")
     suspend fun deletePcBoxEntry(id: Long)
 
+    // Living Dex batch upsert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUserMetaBatch(items: List<PokemonUserMetaEntity>)
+
     // Trainer Profile & Badge Case
     @Query("SELECT * FROM trainer_profile WHERE id = 1 LIMIT 1")
     fun observeTrainerProfile(): Flow<TrainerProfileEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrainerProfile(profile: TrainerProfileEntity)
+
+    @Query("SELECT * FROM badge_case_entries ORDER BY badgeId ASC")
+    fun observeBadgeCase(): Flow<List<BadgeCaseEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBadgeEntry(entry: BadgeCaseEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBadgeBatch(entries: List<BadgeCaseEntity>)
+
+    @Query("UPDATE badge_case_entries SET polishLevel = :polishLevel WHERE badgeId = :badgeId")
+    suspend fun updateBadgePolish(badgeId: String, polishLevel: Int)
+
+    @Query("UPDATE badge_case_entries SET earned = :earned, earnedAt = :earnedAt WHERE badgeId = :badgeId")
+    suspend fun updateBadgeEarned(badgeId: String, earned: Boolean, earnedAt: Long)
 
     // Expedition / Hex-Crawl Campaign Log
     @Query("SELECT * FROM expedition_log ORDER BY createdAt DESC LIMIT 200")
@@ -279,5 +298,33 @@ interface DexDao {
 
     @Query("DELETE FROM expedition_log WHERE id = :id")
     suspend fun deleteExpeditionLog(id: Long)
+
+    // FTS4 unified offline prefix search (Pokémon, moves, abilities, towns, notes)
+    @Insert
+    suspend fun insertFtsBatch(entries: List<SearchIndexFtsEntity>)
+
+    @Query("DELETE FROM dex_search_fts")
+    suspend fun clearFts()
+
+    @Query("SELECT docKey, category, title, subtitle FROM dex_search_fts WHERE dex_search_fts MATCH :ftsQuery LIMIT :limit")
+    suspend fun searchFts(ftsQuery: String, limit: Int = 40): List<SearchIndexFtsEntity>
+
+    @Query("SELECT COUNT(*) FROM dex_search_fts")
+    suspend fun countFtsRows(): Int
+
+    @Query("SELECT * FROM pokemon_index ORDER BY id ASC")
+    suspend fun getPokemonIndexSnapshot(): List<PokemonIndexEntity>
+
+    @Query("SELECT * FROM move_index ORDER BY displayName ASC")
+    suspend fun getMoveIndexSnapshot(): List<MoveIndexEntity>
+
+    @Query("SELECT * FROM ability_index ORDER BY displayName ASC")
+    suspend fun getAbilityIndexSnapshot(): List<AbilityIndexEntity>
+
+    @Query("SELECT * FROM ttrpg_regions ORDER BY orderIndex ASC")
+    suspend fun getAllTtrpgRegionsSnapshot(): List<TtrpgRegionEntity>
+
+    @Query("SELECT * FROM ttrpg_pins ORDER BY title ASC")
+    suspend fun getAllTtrpgPinsSnapshot(): List<TtrpgPinEntity>
 }
 

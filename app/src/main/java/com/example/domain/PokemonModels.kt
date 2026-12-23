@@ -1,6 +1,7 @@
 package com.example.domain
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 enum class PokeType(
     val apiName: String,
@@ -27,6 +28,8 @@ enum class PokeType(
     DARK("dark", "Dark", "DRK", Color(0xFF334155), Color.White),
     STEEL("steel", "Steel", "STL", Color(0xFF475569), Color.White),
     FAIRY("fairy", "Fairy", "FAI", Color(0xFFE11D74), Color.White);
+
+    val colorHex: Long get() = color.toArgb().toLong() and 0xFFFFFFFFL
 
     companion object {
         fun fromApi(name: String?): PokeType? {

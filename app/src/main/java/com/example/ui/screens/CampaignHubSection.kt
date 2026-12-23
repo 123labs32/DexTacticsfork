@@ -86,8 +86,9 @@ import com.example.ui.theme.TacticalSurface
 
 private enum class CampaignSubTab(val label: String) {
     PC_BOX("PC Box"),
-    TRAINER("Trainer & Bag"),
-    LOG("Expedition Log")
+    TRAINER("Card"),
+    LIVING_DEX("Dex"),
+    LOG("Log")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -108,9 +109,19 @@ fun CampaignHubSection(
     onAdjustBagItem: (String, Int) -> Unit,
     onAddExpeditionLog: (ExpeditionLogEntry) -> Unit,
     onDeleteExpeditionLog: (Long) -> Unit,
+    badgeCaseEntries: List<com.example.domain.CampaignBadgeSlot> = emptyList(),
+    livingDexSummary: com.example.domain.LivingDexSummary = com.example.domain.LivingDexSummary(),
+    locatorIndex: com.example.domain.DexLocatorIndex? = null,
+    onSaveTrainerProfile: (TrainerProfile) -> Unit = {},
+    onSetBadgeEarned: (String, Boolean) -> Unit = { id, _ -> onToggleBadge(id) },
+    onUpdateBadgePolish: (String, Int) -> Unit = { _, _ -> },
+    onSetLivingDexStatus: (Int, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
+    onSetLivingDexBatch: (List<Int>, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
+    onJumpToHabitat: (String, Int, Int, com.example.domain.EncounterMethod, com.example.domain.DayWindow) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var subTab by remember { mutableStateOf(CampaignSubTab.PC_BOX) }
+    var locateTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var selectedBox by remember { mutableStateOf("Box 1") }
     var showAddCatchSheet by remember { mutableStateOf(false) }
     var showAddLogSheet by remember { mutableStateOf(false) }
@@ -151,6 +162,17 @@ fun CampaignHubSection(
             }
         }
         HorizontalDivider(color = TacticalBorder)
+
+        locateTarget?.let { (pid, pName) ->
+            DexLocatorDialog(
+                pokemonId = pid,
+                pokemonName = pName,
+                locatorIndex = locatorIndex,
+                shinyMode = shinyMode,
+                onJumpToRegion = onJumpToHabitat,
+                onDismiss = { locateTarget = null }
+            )
+        }
 
         when (subTab) {
             CampaignSubTab.PC_BOX -> {
@@ -266,119 +288,51 @@ fun CampaignHubSection(
             }
 
             CampaignSubTab.TRAINER -> {
-                var nameDraft by remember(trainerProfile.name) { mutableStateOf(trainerProfile.name) }
+                val resolvedBadges = remember(badgeCaseEntries, trainerProfile) {
+                    if (badgeCaseEntries.isNotEmpty()) badgeCaseEntries
+                    else TrainerProfile.defaultBadges.map { (id, pair) ->
+                        com.example.domain.CampaignBadgeSlot(
+                            id = id,
+                            title = pair.first,
+                            type = pair.second,
+                            earned = id in trainerProfile.earnedBadgeIds,
+                            polishLevel = trainerProfile.badgePolishLevels[id] ?: 0
+                        )
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
-                        LcdWell(modifier = Modifier.fillMaxWidth()) {
-                            Text("Trainer Card", style = MaterialTheme.typography.labelMedium, color = SlateMuted)
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = nameDraft,
-                                    onValueChange = { nameDraft = it },
-                                    singleLine = true,
-                                    label = { Text("Trainer Name") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = { onUpdateTrainerName(nameDraft) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text("Save")
-                                }
+                    item(key = "ds_trainer_card") {
+                        DsTrainerCardPanel(
+                            profile = trainerProfile,
+                            badges = resolvedBadges,
+                            livingDex = livingDexSummary,
+                            activeTeam = teams.firstOrNull(),
+                            expeditionCount = expeditionLog.size,
+                            onSaveProfile = { next ->
+                                onSaveTrainerProfile(next)
+                                onUpdateTrainerName(next.name)
                             }
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text("PokeDollars", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
-                                    Text(
-                                        "₽ ${trainerProfile.pokeDollars}",
-                                        fontFamily = IbmPlexMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 22.sp,
-                                        color = TacticalAmber
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf(-500 to "-500", 500 to "+500", 1000 to "+1k").forEach { (delta, lbl) ->
-                                        OutlinedButton(
-                                            onClick = { onAdjustPokeDollars(delta) },
-                                            shape = RoundedCornerShape(6.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(lbl, fontFamily = IbmPlexMonoFontFamily, fontSize = 11.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
 
-                    // 8-slot Badge Case
-                    item {
-                        val earnedCount = trainerProfile.earnedBadgeIds.size
-                        SectionEyebrow("Badge Case ($earnedCount / ${TrainerProfile.defaultBadges.size})", accent = TacticalAmber)
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            TrainerProfile.defaultBadges.forEach { (id, info) ->
-                                val (title, type) = info
-                                val earned = id in trainerProfile.earnedBadgeIds
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (earned) type.color.copy(alpha = 0.2f) else TacticalPanel,
-                                    border = BorderStroke(if (earned) 1.5.dp else 1.dp, if (earned) type.color else TacticalBorder),
-                                    modifier = Modifier
-                                        .width(104.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onToggleBadge(id) }
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(if (earned) type.color else TacticalBorder)
-                                                .border(1.5.dp, if (earned) IceWhite else TacticalBorder, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.MilitaryTech,
-                                                contentDescription = title,
-                                                tint = if (earned) DarkInk else SlateMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        Text(
-                                            title.replace(" Badge", ""),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (earned) IceWhite else SlateMuted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+                    item(key = "ds_badge_case") {
+                        DsBadgeCasePanel(
+                            badges = resolvedBadges,
+                            chimeEnabled = trainerProfile.badgeChimeEnabled,
+                            onToggleBadgeEarned = onSetBadgeEarned,
+                            onUpdateBadgePolish = onUpdateBadgePolish
+                        )
+                    }
+
+                    item(key = "wallet_row") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onAdjustPokeDollars(-500) }, modifier = Modifier.weight(1f)) { Text("-500", fontFamily = IbmPlexMonoFontFamily) }
+                            OutlinedButton(onClick = { onAdjustPokeDollars(500) }, modifier = Modifier.weight(1f)) { Text("+500", fontFamily = IbmPlexMonoFontFamily) }
+                            OutlinedButton(onClick = { onAdjustPokeDollars(2000) }, modifier = Modifier.weight(1f)) { Text("+2000", fontFamily = IbmPlexMonoFontFamily) }
                         }
                     }
 
@@ -424,6 +378,25 @@ fun CampaignHubSection(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            CampaignSubTab.LIVING_DEX -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "living_dex_panel") {
+                        LivingDexTrackerSection(
+                            allPokemon = allPokemon,
+                            summary = livingDexSummary,
+                            locatorIndex = locatorIndex,
+                            onSetStatus = onSetLivingDexStatus,
+                            onSetBatchStatus = onSetLivingDexBatch,
+                            onOpenLocator = { pid, name -> locateTarget = pid to name }
+                        )
                     }
                 }
             }

@@ -83,18 +83,18 @@ fun FieldSheet(
         sheetState = sheetState,
         containerColor = TacticalSurface,
         contentColor = IceWhite,
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
         dragHandle = {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .width(42.dp)
+                        .width(36.dp)
                         .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
                         .background(TacticalBorderBright)
+                        .border(1.dp, DarkInk.copy(alpha = 0.25f))
                 )
             }
         },
@@ -114,10 +114,9 @@ fun FieldSheet(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
+                        .size(10.dp)
                         .background(accent)
-                        .border(2.dp, TacticalBorderBright, CircleShape)
+                        .border(1.5.dp, TacticalBorderBright)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -175,9 +174,9 @@ fun LcdWell(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(2.dp),
         color = backgroundColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.5.dp, borderColor),
         shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
@@ -253,21 +252,20 @@ fun PokedexLensBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Iconic subtle hardware lens + triple mini LED pips
+                // Crisp DS cartridge header indicator blocks
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
+                            .size(10.dp)
                             .background(primaryLensColor)
-                            .border(2.dp, TacticalBorderBright, CircleShape)
+                            .border(1.5.dp, TacticalBorderBright)
                     )
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(SensorCrimson))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(TacticalAmber))
-                    Box(Modifier.size(5.dp).clip(CircleShape).background(TacticalEmerald))
+                    Box(Modifier.size(4.dp).background(SensorCrimson))
+                    Box(Modifier.size(4.dp).background(TacticalAmber))
+                    Box(Modifier.size(4.dp).background(TacticalEmerald))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -309,9 +307,9 @@ fun HardwareBadge(
     val fg = if (filled) DarkInk else accent
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(2.dp))
             .background(bg)
-            .border(1.dp, accent.copy(alpha = if (filled) 0.9f else 0.45f), RoundedCornerShape(4.dp))
+            .border(1.dp, accent.copy(alpha = if (filled) 0.9f else 0.55f), RoundedCornerShape(2.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {

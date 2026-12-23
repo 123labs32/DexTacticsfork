@@ -227,7 +227,7 @@ fun TeamMemberEditorScreen(
                     Text("TERA TYPE", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(PokeType.entries) { t ->
+                        items(PokeType.entries, key = { it.name }) { t ->
                             SelectableTypeChip(t, teraType == t, { teraType = if (teraType == t) null else t }, compact = true)
                         }
                     }

@@ -59,18 +59,90 @@ data class ResolvedPerfProfile(
 )
 
 /**
+ * Fixed-capacity primitive ring buffer capturing real on-device frame durations (zero hot-path allocations).
+ */
+class FrameMetricsSnapshot(
+    val sampleCount: Int,
+    val avgMs: Float,
+    val p50Ms: Float,
+    val p90Ms: Float,
+    val p95Ms: Float,
+    val p99Ms: Float,
+    val overBudgetCount: Int // frames > 16.67ms
+)
+
+class FrameMetricsRingBuffer(private val capacity: Int = 240) {
+    private val samplesNs = LongArray(capacity)
+    private var writeIdx = 0
+    private var count = 0
+    private val lock = Any()
+
+    fun record(elapsedNs: Long) {
+        if (elapsedNs <= 0L) return
+        synchronized(lock) {
+            samplesNs[writeIdx] = elapsedNs
+            writeIdx = (writeIdx + 1) % capacity
+            if (count < capacity) count++
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            writeIdx = 0
+            count = 0
+        }
+    }
+
+    fun snapshot(budgetNs: Long = 16_666_667L): FrameMetricsSnapshot {
+        val copy: LongArray
+        val n: Int
+        synchronized(lock) {
+            n = count
+            if (n == 0) return FrameMetricsSnapshot(0, 0f, 0f, 0f, 0f, 0f, 0)
+            copy = LongArray(n)
+            for (i in 0 until n) copy[i] = samplesNs[i]
+        }
+        copy.sort()
+        var sum = 0.0
+        var over = 0
+        for (v in copy) {
+            sum += v
+            if (v > budgetNs) over++
+        }
+        fun pct(p: Float): Float {
+            val idx = ((p * (n - 1)).toInt()).coerceIn(0, n - 1)
+            return copy[idx] / 1_000_000f
+        }
+        return FrameMetricsSnapshot(
+            sampleCount = n,
+            avgMs = (sum / n / 1_000_000.0).toFloat(),
+            p50Ms = pct(0.50f),
+            p90Ms = pct(0.90f),
+            p95Ms = pct(0.95f),
+            p99Ms = pct(0.99f),
+            overBudgetCount = over
+        )
+    }
+}
+
+/**
  * Thread-safe zero-allocation telemetry counters surfaced in the Perf & Style sheet.
  */
 object AtlasRenderStats {
+    val globeMetrics = FrameMetricsRingBuffer(240)
     @Volatile var lastChunkBuildMs: Float = 0f
     @Volatile var totalChunksBuilt: Int = 0
     @Volatile var poolReuses: Int = 0
     @Volatile var isIdleLoopSleeping: Boolean = false
+    @Volatile var skippedIdleFrames: Long = 0L
     @Volatile var globeFrameMs: Float = 0f
     @Volatile var globeResolutionPx: Int = 0
     @Volatile var trimEventCount: Int = 0
     @Volatile var displayRefreshHz: Int = 60
     @Volatile var prewarmComplete: Boolean = false
+    @Volatile var glRendererName: String = "Software Fallback"
+    @Volatile var glVramBytes: Long = 0L
+    @Volatile var hdBakeMs: Float = 0f
 
     fun recordChunkBuild(elapsedNs: Long, reusedFromPool: Boolean) {
         lastChunkBuildMs = elapsedNs / 1_000_000f
@@ -81,6 +153,7 @@ object AtlasRenderStats {
     fun recordGlobeFrame(elapsedNs: Long, resolutionPx: Int) {
         globeFrameMs = elapsedNs / 1_000_000f
         globeResolutionPx = resolutionPx
+        globeMetrics.record(elapsedNs)
     }
 
     fun recordTrim() {
@@ -92,9 +165,11 @@ object AtlasRenderStats {
         totalChunksBuilt = 0
         poolReuses = 0
         isIdleLoopSleeping = false
+        skippedIdleFrames = 0L
         globeFrameMs = 0f
         globeResolutionPx = 0
         trimEventCount = 0
+        globeMetrics.clear()
     }
 }
 

@@ -9,11 +9,18 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 /**
- * Handheld Pokedex Hardware typography pairing bundled locally via font-util:
- * - Rubik: warm industrial grotesque for chassis headings and screen titles.
+ * DS Gen 4-5 inspired typography pairing bundled locally via font-util:
+ * - Silkscreen: crisp pixel display font for screen titles, headers, and game stamps.
  * - IBM Plex Sans: crisp utilitarian body, tab, button, and ledger copy.
  * - IBM Plex Mono: reserved strictly for numeric readouts (Dex #, HP, stats, %, odds, coords).
  */
+val SilkscreenFontFamily = FontFamily(
+    Font(R.font.silkscreen, FontWeight.Normal),
+    Font(R.font.silkscreen, FontWeight.Medium),
+    Font(R.font.silkscreen, FontWeight.SemiBold),
+    Font(R.font.silkscreen, FontWeight.Bold)
+)
+
 val RubikFontFamily = FontFamily(
     Font(R.font.rubik, FontWeight.Normal),
     Font(R.font.rubik, FontWeight.Medium),
@@ -40,38 +47,38 @@ val JetBrainsMonoFontFamily: FontFamily = IbmPlexMonoFontFamily
 
 val TacticalTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = RubikFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.4).sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = RubikFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.2).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = RubikFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = SilkscreenFontFamily,
+        fontWeight = FontWeight.Normal,
         fontSize = 20.sp,
         lineHeight = 26.sp,
         letterSpacing = 0.sp
     ),
-    headlineSmall = TextStyle(
-        fontFamily = RubikFontFamily,
-        fontWeight = FontWeight.SemiBold,
+    headlineLarge = TextStyle(
+        fontFamily = SilkscreenFontFamily,
+        fontWeight = FontWeight.Normal,
         fontSize = 17.sp,
-        lineHeight = 23.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = SilkscreenFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = SilkscreenFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.5.sp,
+        lineHeight = 17.sp,
         letterSpacing = 0.sp
     ),
     titleLarge = TextStyle(
         fontFamily = RubikFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.sp
     ),
     titleMedium = TextStyle(

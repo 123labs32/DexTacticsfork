@@ -117,12 +117,12 @@ fun WorldClockWeatherPill(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = TacticalSurface.copy(alpha = 0.90f),
-        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(3.dp),
+        color = TacticalSurface.copy(alpha = 0.94f),
+        shadowElevation = 0.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .border(1.dp, TacticalBorder, RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(3.dp))
+            .border(1.5.dp, TacticalBorder, RoundedCornerShape(3.dp))
             .clickable(onClick = onClick)
             .testTag("atlas_clock_weather_pill")
     ) {
@@ -156,7 +156,7 @@ fun WorldClockWeatherDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = TacticalSurface, tonalElevation = 6.dp) {
+        Surface(shape = RoundedCornerShape(4.dp), color = TacticalSurface, tonalElevation = 0.dp, modifier = Modifier.border(1.5.dp, TacticalBorder, RoundedCornerShape(4.dp))) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
@@ -314,12 +314,12 @@ fun RulerMeasurementBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(3.dp),
         color = TacticalSurface.copy(alpha = 0.96f),
-        shadowElevation = 8.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, TacticalAmber.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .border(1.5.dp, TacticalAmber.copy(alpha = 0.72f), RoundedCornerShape(3.dp))
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -456,7 +456,7 @@ fun LivingActorDialog(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { onOpenDossier(r.speciesId); onDismiss() }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
+                        OutlinedButton(onClick = { onOpenDossier(r.speciesId); onDismiss() }, shape = RoundedCornerShape(3.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dex Entry") }
                         Button(
                             onClick = { onSendToArena(r.speciesId, r.level, weather); onDismiss() },
                             shape = RoundedCornerShape(6.dp),
@@ -480,7 +480,7 @@ fun LivingActorDialog(
                     }
                     Text("Mass sighting inside ${ob.biomeName} (${ob.tileX}, ${ob.tileY}). Weather: ${weather.label}.", style = MaterialTheme.typography.bodySmall, color = SlateLight)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { onOpenDossier(ob.speciesId); onDismiss() }, shape = RoundedCornerShape(6.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dossier") }
+                        OutlinedButton(onClick = { onOpenDossier(ob.speciesId); onDismiss() }, shape = RoundedCornerShape(3.dp), modifier = Modifier.weight(1f).height(48.dp)) { Text("Dex Entry") }
                         Button(
                             onClick = { onSendToArena(ob.speciesId, ob.level, weather); onDismiss() },
                             shape = RoundedCornerShape(6.dp),

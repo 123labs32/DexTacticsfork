@@ -7,26 +7,8 @@ package com.example.domain
  */
 object PokemonEcologyEngine {
 
-    val legendaryAndMythicalIds: Set<Int> = setOf(
-        // Gen 1
-        144, 145, 146, 150, 151,
-        // Gen 2
-        243, 244, 245, 249, 250, 251,
-        // Gen 3
-        377, 378, 379, 380, 381, 382, 383, 384, 385, 386,
-        // Gen 4
-        480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493,
-        // Gen 5
-        494, 638, 639, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649,
-        // Gen 6
-        716, 717, 718, 719, 720, 721,
-        // Gen 7
-        772, 773, 785, 786, 787, 788, 789, 790, 791, 792, 800, 801, 802, 807, 808, 809,
-        // Gen 8
-        888, 889, 890, 891, 892, 893, 894, 895, 896, 897, 898, 905,
-        // Gen 9
-        1001, 1002, 1003, 1004, 1007, 1008, 1014, 1015, 1016, 1017, 1024, 1025
-    )
+    /** Includes Box Legendaries, Mythicals, Sub-Legendaries, Ultra Beasts, and Paradox Pokémon. */
+    val legendaryAndMythicalIds: Set<Int> get() = PokemonTaxonomy.nonWildRestrictedIds
 
     val roamingIconicIds: Set<Int> = setOf(
         144, 145, 146, 243, 244, 245, 380, 381, 481, 488, 641, 642, 645, 894, 895, 1001, 1002, 1003, 1004
@@ -44,7 +26,7 @@ object PokemonEcologyEngine {
         else -> 9
     }
 
-    /** Returns affinity score (0..10) for how naturally a Pokémon belongs in `biome`. */
+    /** Returns affinity score (0..12) for how naturally a Pokémon belongs in `biome`. */
     fun biomeAffinity(types: List<PokeType>, pokemonId: Int, biome: TtrpgBiome): Int {
         if (types.isEmpty()) return if (biome == TtrpgBiome.GRASSLAND) 3 else 1
         val preferredTypes: Set<PokeType> = when (biome) {
@@ -69,16 +51,23 @@ object PokemonEcologyEngine {
             TtrpgBiome.VICTORY_PASS -> setOf(PokeType.DRAGON, PokeType.FIGHTING, PokeType.ROCK, PokeType.STEEL, PokeType.GROUND, PokeType.PSYCHIC)
             TtrpgBiome.HARBOR_PIER -> setOf(PokeType.WATER, PokeType.FLYING, PokeType.ELECTRIC, PokeType.STEEL, PokeType.NORMAL)
         }
-        var score = 0
-        types.forEachIndexed { idx, t ->
-            if (t in preferredTypes) score += if (idx == 0) 5 else 3
-        }
-        // Prevent non-Water/Flying land Pokémon from dominating open ocean
+        // Strict habitat exclusion rules prevent land species from spawning in ocean or fire mons in glaciers
         if (biome == TtrpgBiome.DEEP_OCEAN && PokeType.WATER !in types && PokeType.DRAGON !in types) return 0
         if (biome == TtrpgBiome.COASTAL_SEA && PokeType.WATER !in types && PokeType.FLYING !in types) return 0
         if (biome == TtrpgBiome.FRESHWATER_LAKE && PokeType.WATER !in types && PokeType.FLYING !in types && PokeType.GRASS !in types) return 0
-        // Slight diversity nudge so all biomes still pull varied iconic mons
-        if (score > 0 && pokemonId in 1..1025) score += 1
+        if (biome == TtrpgBiome.SNOW_ALPINE && PokeType.FIRE in types && PokeType.ICE !in types) return 0
+        if (biome == TtrpgBiome.VOLCANIC_CALDERA && (PokeType.ICE in types || PokeType.GRASS in types) && PokeType.FIRE !in types) return 0
+
+        var score = 0
+        types.forEachIndexed { idx, t ->
+            if (t in preferredTypes) score += if (idx == 0) 6 else 3
+        }
+        // Fossil species thrive in ancient ruins, canyons, and quarries
+        if (pokemonId in PokemonTaxonomy.fossilIds &&
+            biome in setOf(TtrpgBiome.ANCIENT_RUINS, TtrpgBiome.BADLANDS_CANYON, TtrpgBiome.VOLCANIC_CALDERA)
+        ) {
+            score += 4
+        }
         return score
     }
 
@@ -87,11 +76,19 @@ object PokemonEcologyEngine {
         PokemonSummary(1, "bulbasaur", "Bulbasaur", listOf(PokeType.GRASS, PokeType.POISON), bst = 318),
         PokemonSummary(4, "charmander", "Charmander", listOf(PokeType.FIRE), bst = 309),
         PokemonSummary(7, "squirtle", "Squirtle", listOf(PokeType.WATER), bst = 314),
+        PokemonSummary(10, "caterpie", "Caterpie", listOf(PokeType.BUG), bst = 195),
         PokemonSummary(16, "pidgey", "Pidgey", listOf(PokeType.NORMAL, PokeType.FLYING), bst = 251),
+        PokemonSummary(17, "pidgeotto", "Pidgeotto", listOf(PokeType.NORMAL, PokeType.FLYING), bst = 349),
+        PokemonSummary(19, "rattata", "Rattata", listOf(PokeType.NORMAL), bst = 253),
         PokemonSummary(25, "pikachu", "Pikachu", listOf(PokeType.ELECTRIC), bst = 320),
         PokemonSummary(37, "vulpix", "Vulpix", listOf(PokeType.FIRE), bst = 299),
+        PokemonSummary(43, "oddish", "Oddish", listOf(PokeType.GRASS, PokeType.POISON), bst = 320),
         PokemonSummary(58, "growlithe", "Growlithe", listOf(PokeType.FIRE), bst = 350),
+        PokemonSummary(60, "poliwag", "Poliwag", listOf(PokeType.WATER), bst = 300),
+        PokemonSummary(63, "abra", "Abra", listOf(PokeType.PSYCHIC), bst = 310),
+        PokemonSummary(72, "tentacool", "Tentacool", listOf(PokeType.WATER, PokeType.POISON), bst = 335),
         PokemonSummary(74, "geodude", "Geodude", listOf(PokeType.ROCK, PokeType.GROUND), bst = 300),
+        PokemonSummary(81, "magnemite", "Magnemite", listOf(PokeType.ELECTRIC, PokeType.STEEL), bst = 325),
         PokemonSummary(92, "gastly", "Gastly", listOf(PokeType.GHOST, PokeType.POISON), bst = 310),
         PokemonSummary(129, "magikarp", "Magikarp", listOf(PokeType.WATER), bst = 200),
         PokemonSummary(131, "lapras", "Lapras", listOf(PokeType.WATER, PokeType.ICE), bst = 535),
@@ -99,30 +96,45 @@ object PokemonEcologyEngine {
         PokemonSummary(144, "articuno", "Articuno", listOf(PokeType.ICE, PokeType.FLYING), bst = 580),
         PokemonSummary(145, "zapdos", "Zapdos", listOf(PokeType.ELECTRIC, PokeType.FLYING), bst = 580),
         PokemonSummary(146, "moltres", "Moltres", listOf(PokeType.FIRE, PokeType.FLYING), bst = 580),
+        PokemonSummary(147, "dratini", "Dratini", listOf(PokeType.DRAGON), bst = 300),
+        PokemonSummary(172, "pichu", "Pichu", listOf(PokeType.ELECTRIC), bst = 205),
+        PokemonSummary(179, "mareep", "Mareep", listOf(PokeType.ELECTRIC), bst = 280),
         PokemonSummary(197, "umbreon", "Umbreon", listOf(PokeType.DARK), bst = 525),
         PokemonSummary(212, "scizor", "Scizor", listOf(PokeType.BUG, PokeType.STEEL), bst = 500),
         PokemonSummary(215, "sneasel", "Sneasel", listOf(PokeType.DARK, PokeType.ICE), bst = 430),
+        PokemonSummary(220, "swinub", "Swinub", listOf(PokeType.ICE, PokeType.GROUND), bst = 250),
         PokemonSummary(248, "tyranitar", "Tyranitar", listOf(PokeType.ROCK, PokeType.DARK), bst = 600),
         PokemonSummary(249, "lugia", "Lugia", listOf(PokeType.PSYCHIC, PokeType.FLYING), bst = 680),
+        PokemonSummary(280, "ralts", "Ralts", listOf(PokeType.PSYCHIC, PokeType.FAIRY), bst = 198),
         PokemonSummary(282, "gardevoir", "Gardevoir", listOf(PokeType.PSYCHIC, PokeType.FAIRY), bst = 518),
+        PokemonSummary(304, "aron", "Aron", listOf(PokeType.STEEL, PokeType.ROCK), bst = 330),
         PokemonSummary(306, "aggron", "Aggron", listOf(PokeType.STEEL, PokeType.ROCK), bst = 530),
+        PokemonSummary(328, "trapinch", "Trapinch", listOf(PokeType.GROUND), bst = 290),
         PokemonSummary(330, "flygon", "Flygon", listOf(PokeType.GROUND, PokeType.DRAGON), bst = 520),
         PokemonSummary(359, "absol", "Absol", listOf(PokeType.DARK), bst = 465),
         PokemonSummary(376, "metagross", "Metagross", listOf(PokeType.STEEL, PokeType.PSYCHIC), bst = 600),
         PokemonSummary(384, "rayquaza", "Rayquaza", listOf(PokeType.DRAGON, PokeType.FLYING), bst = 680),
+        PokemonSummary(443, "gible", "Gible", listOf(PokeType.DRAGON, PokeType.GROUND), bst = 300),
         PokemonSummary(445, "garchomp", "Garchomp", listOf(PokeType.DRAGON, PokeType.GROUND), bst = 600),
+        PokemonSummary(447, "riolu", "Riolu", listOf(PokeType.FIGHTING), bst = 285),
         PokemonSummary(448, "lucario", "Lucario", listOf(PokeType.FIGHTING, PokeType.STEEL), bst = 525),
         PokemonSummary(473, "mamoswine", "Mamoswine", listOf(PokeType.ICE, PokeType.GROUND), bst = 530),
         PokemonSummary(479, "rotom", "Rotom", listOf(PokeType.ELECTRIC, PokeType.GHOST), bst = 440),
+        PokemonSummary(551, "sandile", "Sandile", listOf(PokeType.GROUND, PokeType.DARK), bst = 292),
         PokemonSummary(553, "krookodile", "Krookodile", listOf(PokeType.GROUND, PokeType.DARK), bst = 519),
+        PokemonSummary(607, "litwick", "Litwick", listOf(PokeType.GHOST, PokeType.FIRE), bst = 275),
         PokemonSummary(609, "chandelure", "Chandelure", listOf(PokeType.GHOST, PokeType.FIRE), bst = 520),
         PokemonSummary(637, "volcarona", "Volcarona", listOf(PokeType.BUG, PokeType.FIRE), bst = 550),
         PokemonSummary(658, "greninja", "Greninja", listOf(PokeType.WATER, PokeType.DARK), bst = 530),
+        PokemonSummary(679, "honedge", "Honedge", listOf(PokeType.STEEL, PokeType.GHOST), bst = 325),
         PokemonSummary(681, "aegislash-shield", "Aegislash", listOf(PokeType.STEEL, PokeType.GHOST), bst = 500),
+        PokemonSummary(742, "cutiefly", "Cutiefly", listOf(PokeType.BUG, PokeType.FAIRY), bst = 304),
         PokemonSummary(745, "lycanroc-midday", "Lycanroc", listOf(PokeType.ROCK), bst = 487),
         PokemonSummary(778, "mimikyu-disguised", "Mimikyu", listOf(PokeType.GHOST, PokeType.FAIRY), bst = 476),
+        PokemonSummary(821, "rookidee", "Rookidee", listOf(PokeType.FLYING), bst = 245),
         PokemonSummary(823, "corviknight", "Corviknight", listOf(PokeType.FLYING, PokeType.STEEL), bst = 495),
         PokemonSummary(887, "dragapult", "Dragapult", listOf(PokeType.DRAGON, PokeType.GHOST), bst = 600),
+        PokemonSummary(957, "tinkatink", "Tinkatink", listOf(PokeType.FAIRY, PokeType.STEEL), bst = 297),
         PokemonSummary(959, "tinkaton", "Tinkaton", listOf(PokeType.FAIRY, PokeType.STEEL), bst = 506),
         PokemonSummary(987, "flutter-mane", "Flutter Mane", listOf(PokeType.GHOST, PokeType.FAIRY), bst = 570),
         PokemonSummary(1002, "chien-pao", "Chien-Pao", listOf(PokeType.DARK, PokeType.ICE), bst = 570),
@@ -137,6 +149,7 @@ object PokemonEcologyEngine {
         return filtered.ifEmpty { base }
     }
 
+    /** Returns strictly non-legendary, non-mythical, non-Paradox, non-Ultra-Beast wild species. */
     internal fun usableNonLegendaryPool(allPokemon: List<PokemonSummary>, allowedGens: Set<Int>): List<PokemonSummary> {
         val base = usablePool(allPokemon, allowedGens)
         val nonLeg = base.filter { it.id !in legendaryAndMythicalIds }
@@ -146,8 +159,8 @@ object PokemonEcologyEngine {
     /**
      * Builds a coherent encounter table from a tile's connected [HabitatZone] roster.
      * Nearby tiles in the same zone share the same core Common/Uncommon/Rare species,
-     * with gentle weather/time weight shifts and an optional single border spillover ("Nearby")
-     * from an adjacent compatible zone. STRICTLY zero Legendaries or Mythicals.
+     * with weather/time/season weight shifts and family-deduplicated border spillover ("Nearby").
+     * STRICTLY zero Legendaries, Sub-Legendaries, Mythicals, Paradox Pokémon, or Ultra Beasts.
      */
     fun buildZoneEncounterTable(
         zone: HabitatZone,
@@ -157,7 +170,8 @@ object PokemonEcologyEngine {
         tileDifficulty: Float,
         timeOfDay: TimeOfDay = TimeOfDay.DAY,
         weather: RegionWeather = RegionWeather.CLEAR,
-        activeOutbreak: MassOutbreak? = null
+        activeOutbreak: MassOutbreak? = null,
+        season: WorldSeason = WorldSeason.SPRING
     ): List<EncounterSlot> {
         val span = (regionMaxLevel - regionMinLevel).coerceAtLeast(4)
         val centerLv = (regionMinLevel + span * tileDifficulty.coerceIn(0f, 1f)).toInt()
@@ -170,19 +184,52 @@ object PokemonEcologyEngine {
             TimeOfDay.DAY -> emptySet()
         }
         val weatherBoost = weather.boostedTypes
+        val seasonBoost = when (season) {
+            WorldSeason.WINTER -> setOf(PokeType.ICE, PokeType.STEEL)
+            WorldSeason.SPRING -> setOf(PokeType.FAIRY, PokeType.GRASS)
+            WorldSeason.SUMMER -> setOf(PokeType.FIRE, PokeType.BUG)
+            WorldSeason.AUTUMN -> setOf(PokeType.GHOST, PokeType.DARK)
+        }
 
         fun weightMod(p: PokemonSummary, baseWeight: Int): Int {
             var w = baseWeight
             if (p.types.any { it in nightBoost }) w += 4
             if (p.types.any { it in weatherBoost }) w += 6
+            if (p.types.any { it in seasonBoost }) w += 3
             return w.coerceAtLeast(1)
         }
 
-        val used = HashSet<Int>()
+        val usedIds = HashSet<Int>()
+        val usedFamilies = HashSet<Int>()
         val result = ArrayList<EncounterSlot>(10)
 
+        fun tryAdd(p: PokemonSummary, rarity: String, weight: Int, minL: Int, maxL: Int) {
+            if (p.id in legendaryAndMythicalIds || p.id in usedIds) return
+            val prof = PokemonTaxonomy.classify(p)
+            if (rarity != "Outbreak" && prof.tier == EcologicalTier.PSEUDO_APEX && tileDifficulty < 0.72f) return
+            if (prof.familyRoot in usedFamilies && rarity != "Outbreak") return
+            usedIds.add(p.id)
+            usedFamilies.add(prof.familyRoot)
+            result.add(
+                EncounterSlot(
+                    pokemonId = p.id,
+                    displayName = p.displayName,
+                    types = p.types,
+                    rarityLabel = rarity,
+                    weight = weight,
+                    minLevel = minL,
+                    maxLevel = maxL,
+                    generation = generationOf(p.id)
+                )
+            )
+        }
+
         if (activeOutbreak != null && activeOutbreak.speciesId !in legendaryAndMythicalIds) {
-            used.add(activeOutbreak.speciesId)
+            val obProf = PokemonTaxonomy.classify(
+                PokemonSummary(activeOutbreak.speciesId, activeOutbreak.displayName.lowercase(), activeOutbreak.displayName, activeOutbreak.types)
+            )
+            usedIds.add(activeOutbreak.speciesId)
+            usedFamilies.add(obProf.familyRoot)
             result.add(
                 EncounterSlot(
                     pokemonId = activeOutbreak.speciesId,
@@ -198,100 +245,132 @@ object PokemonEcologyEngine {
         }
 
         zone.commonRoster.forEach { p ->
-            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
-            result.add(EncounterSlot(p.id, p.displayName, p.types, "Common", weightMod(p, 22), lvLow, (lvLow + 4).coerceAtMost(lvHigh), generationOf(p.id)))
+            tryAdd(p, "Common", weightMod(p, 22), lvLow, (lvLow + 4).coerceAtMost(lvHigh))
         }
         zone.uncommonRoster.forEach { p ->
-            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
-            result.add(EncounterSlot(p.id, p.displayName, p.types, "Uncommon", weightMod(p, 13), (lvLow + 1).coerceAtMost(lvHigh), lvHigh, generationOf(p.id)))
+            tryAdd(p, "Uncommon", weightMod(p, 13), (lvLow + 1).coerceAtMost(lvHigh), lvHigh)
         }
         zone.rareRoster.forEach { p ->
-            if (p.id in legendaryAndMythicalIds || !used.add(p.id)) return@forEach
-            result.add(EncounterSlot(p.id, p.displayName, p.types, "Rare", weightMod(p, 6), centerLv.coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id)))
+            tryAdd(p, "Rare", weightMod(p, 6), centerLv.coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100))
         }
 
-        // Organic spillover: at zone borders, 1 common species from the neighboring compatible zone drifts in
+        // Organic spillover: at zone borders, 1 compatible non-duplicate-family species drifts in
         if (borderNeighbor != null) {
-            val stray = borderNeighbor.commonRoster.firstOrNull { it.id !in used && it.id !in legendaryAndMythicalIds }
+            val stray = borderNeighbor.commonRoster.firstOrNull { cand ->
+                cand.id !in usedIds && cand.id !in legendaryAndMythicalIds &&
+                    PokemonTaxonomy.classify(cand).familyRoot !in usedFamilies
+            }
             if (stray != null) {
-                used.add(stray.id)
-                result.add(EncounterSlot(stray.id, stray.displayName, stray.types, "Nearby", weightMod(stray, 8), lvLow, lvHigh, generationOf(stray.id)))
+                tryAdd(stray, "Nearby", weightMod(stray, 8), lvLow, lvHigh)
             }
         }
         return result
     }
 
     /**
-     * Builds a deterministic, level-scaled, biome-matched encounter table for any tile on a region map.
-     * STRICT RULE: Legendary and Mythical species are NEVER included on random wild tiles.
-     * They appear exclusively at Shrine pins and as Roaming Legendaries.
+     * Builds a deterministic, AAA-balanced, biome- and progression-matched encounter table.
+     * STRICT RULES:
+     * - Zero Legendaries, Sub-Legendaries, Mythicals, Paradox Pokémon, or Ultra Beasts.
+     * - Zero final-stage Pseudo-Legendaries (BST 600) or Stage 3 Apexes on early routes.
+     * - One representative per evolutionary family per table.
+     * - Ecological role caps keep Foragers & Flocks dominant over Predators & Apex threats.
      */
     fun buildEncounterTable(
         allPokemon: List<PokemonSummary>,
         biome: TtrpgBiome,
         regionMinLevel: Int,
         regionMaxLevel: Int,
-        tileDifficulty: Float, // 0.0 (starter edge) .. 1.0 (deep/late-game)
+        tileDifficulty: Float,
         allowedGens: Set<Int>,
         seed: Long,
         timeOfDay: TimeOfDay = TimeOfDay.DAY,
         weather: RegionWeather = RegionWeather.CLEAR,
-        activeOutbreak: MassOutbreak? = null
+        activeOutbreak: MassOutbreak? = null,
+        season: WorldSeason = WorldSeason.SPRING,
+        absLatDeg: Float = 28f,
+        elevation: Int = 45,
+        isIsolatedIsland: Boolean = false
     ): List<EncounterSlot> {
         val nonLeg = usableNonLegendaryPool(allPokemon, allowedGens)
-        val nightBoost = if (timeOfDay == TimeOfDay.NIGHT || timeOfDay == TimeOfDay.DUSK) {
-            setOf(PokeType.GHOST, PokeType.DARK, PokeType.PSYCHIC, PokeType.FAIRY)
-        } else if (timeOfDay == TimeOfDay.DAWN) {
-            setOf(PokeType.FLYING, PokeType.BUG, PokeType.GRASS, PokeType.NORMAL)
-        } else {
-            emptySet()
+        val nightBoost = when (timeOfDay) {
+            TimeOfDay.NIGHT, TimeOfDay.DUSK -> setOf(PokeType.GHOST, PokeType.DARK, PokeType.PSYCHIC, PokeType.FAIRY)
+            TimeOfDay.DAWN -> setOf(PokeType.FLYING, PokeType.BUG, PokeType.GRASS, PokeType.NORMAL)
+            TimeOfDay.DAY -> emptySet()
         }
         val weatherBoost = weather.boostedTypes
 
         val scored = nonLeg.mapNotNull { p ->
             var aff = biomeAffinity(p.types, p.id, biome)
             if (aff <= 0) return@mapNotNull null
+            val prof = PokemonTaxonomy.classify(p)
+            aff += PokemonTaxonomy.environmentBonus(prof, p.types, absLatDeg, elevation, isIsolatedIsland, season)
             if (p.types.any { it in nightBoost }) aff += 2
             if (p.types.any { it in weatherBoost }) aff += 3
-            p to aff
-        }.ifEmpty { nonLeg.map { it to 1 } }
+            Triple(p, prof, aff.coerceAtLeast(1))
+        }.ifEmpty {
+            nonLeg.map { p -> Triple(p, PokemonTaxonomy.classify(p), 1) }
+        }
 
-        val targetBst = 280 + (tileDifficulty.coerceIn(0f, 1f) * 240).toInt()
         val span = (regionMaxLevel - regionMinLevel).coerceAtLeast(4)
         val centerLv = (regionMinLevel + span * tileDifficulty.coerceIn(0f, 1f)).toInt()
         val lvLow = (centerLv - 4).coerceAtLeast(1)
         val lvHigh = (centerLv + 4).coerceAtMost(100)
 
         var rng = BattleRngState(seed)
-        fun pickWeighted(candidates: List<Pair<PokemonSummary, Int>>, count: Int, excludeIds: MutableSet<Int>): List<PokemonSummary> {
-            val picked = mutableListOf<PokemonSummary>()
-            val avail = candidates.filter { it.first.id !in excludeIds }.toMutableList()
+        val usedIds = HashSet<Int>()
+        val usedFamilies = HashSet<Int>()
+        val roleCounts = HashMap<EcologicalRole, Int>()
+
+        fun pickWeighted(
+            candidates: List<Triple<PokemonSummary, SpeciesProfile, Int>>,
+            count: Int
+        ): List<PokemonSummary> {
+            val picked = ArrayList<PokemonSummary>(count)
+            val avail = candidates.filter { it.first.id !in usedIds && it.second.familyRoot !in usedFamilies }.toMutableList()
             repeat(count) {
-                if (avail.isEmpty()) return@repeat
-                val total = avail.sumOf { it.second.coerceAtLeast(1) }
+                val eligible = avail.filter {
+                    it.first.id !in usedIds &&
+                        it.second.familyRoot !in usedFamilies &&
+                        (roleCounts[it.second.role] ?: 0) < it.second.role.maxPerZone
+                }.ifEmpty {
+                    avail.filter { it.first.id !in usedIds && it.second.familyRoot !in usedFamilies }
+                }
+                if (eligible.isEmpty()) return@repeat
+                val total = eligible.sumOf { it.third.coerceAtLeast(1) }
                 val (r, next) = rng.nextInt(total)
                 rng = next
                 var acc = 0
-                var chosenIdx = 0
-                for (i in avail.indices) {
-                    acc += avail[i].second.coerceAtLeast(1)
-                    if (r < acc) { chosenIdx = i; break }
+                var chosen = eligible.first()
+                for (item in eligible) {
+                    acc += item.third.coerceAtLeast(1)
+                    if (r < acc) { chosen = item; break }
                 }
-                val item = avail.removeAt(chosenIdx).first
-                picked += item
-                excludeIds += item.id
+                picked += chosen.first
+                usedIds += chosen.first.id
+                usedFamilies += chosen.second.familyRoot
+                roleCounts[chosen.second.role] = (roleCounts[chosen.second.role] ?: 0) + 1
+                avail.removeAll { it.second.familyRoot == chosen.second.familyRoot }
             }
             return picked
         }
 
-        val used = mutableSetOf<Int>()
-        val commonCand = scored.filter { it.first.bst == 0 || it.first.bst <= targetBst + 50 }.ifEmpty { scored }
-        val uncommonCand = scored.filter { it.first.bst == 0 || it.first.bst in (targetBst - 90)..(targetBst + 110) }.ifEmpty { scored }
-        val rareCand = scored.filter { it.first.bst == 0 || it.first.bst >= 460 }.ifEmpty { scored }
+        val commonCand = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Common") }
+            .ifEmpty { scored.filter { it.second.tier.wildAllowed && it.second.stage <= 2 } }
+            .ifEmpty { scored }
+        val uncommonCand = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Uncommon") }
+            .ifEmpty { scored.filter { it.second.tier.wildAllowed && it.second.tier != EcologicalTier.PSEUDO_APEX } }
+            .ifEmpty { scored }
+        val rareCand = scored.filter { PokemonTaxonomy.isAllowedInSlot(it.second, biome, tileDifficulty, "Rare") }
+            .ifEmpty { scored.filter { it.second.tier.wildAllowed && (tileDifficulty >= 0.72f || it.second.tier != EcologicalTier.PSEUDO_APEX) } }
+            .ifEmpty { scored }
 
-        val result = mutableListOf<EncounterSlot>()
+        val result = ArrayList<EncounterSlot>(8)
         if (activeOutbreak != null && activeOutbreak.speciesId !in legendaryAndMythicalIds) {
-            used += activeOutbreak.speciesId
+            val obProf = PokemonTaxonomy.classify(
+                PokemonSummary(activeOutbreak.speciesId, activeOutbreak.displayName.lowercase(), activeOutbreak.displayName, activeOutbreak.types)
+            )
+            usedIds += activeOutbreak.speciesId
+            usedFamilies += obProf.familyRoot
             result += EncounterSlot(
                 pokemonId = activeOutbreak.speciesId,
                 displayName = activeOutbreak.displayName,
@@ -303,14 +382,14 @@ object PokemonEcologyEngine {
                 generation = generationOf(activeOutbreak.speciesId)
             )
         }
-        pickWeighted(commonCand, 3, used).forEach { p ->
+        pickWeighted(commonCand, 3).forEach { p ->
             result += EncounterSlot(p.id, p.displayName, p.types, "Common", 20, lvLow, (lvLow + 4).coerceAtMost(lvHigh), generationOf(p.id))
         }
-        pickWeighted(uncommonCand, 2, used).forEach { p ->
+        pickWeighted(uncommonCand, 2).forEach { p ->
             result += EncounterSlot(p.id, p.displayName, p.types, "Uncommon", 14, (lvLow + 1).coerceAtMost(lvHigh), lvHigh, generationOf(p.id))
         }
-        pickWeighted(rareCand, 2, used).forEach { p ->
-            result += EncounterSlot(p.id, p.displayName, p.types, "Rare", 7, (centerLv).coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id))
+        pickWeighted(rareCand, 2).forEach { p ->
+            result += EncounterSlot(p.id, p.displayName, p.types, "Rare", 7, centerLv.coerceAtMost(lvHigh), (lvHigh + 2).coerceAtMost(100), generationOf(p.id))
         }
         return result
     }
@@ -323,12 +402,15 @@ object PokemonEcologyEngine {
         rng: BattleRngState
     ): Pair<PokemonSummary, BattleRngState> {
         val pool = usablePool(allPokemon, allowedGens)
-        val legPool = pool.filter { it.id in legendaryAndMythicalIds && it.id !in excludeIds }
-            .ifEmpty { pool.filter { it.id in legendaryAndMythicalIds } }
+        val sacredIds = PokemonTaxonomy.mythicalAndBoxIds + PokemonTaxonomy.subLegendaryIds
+        val legPool = pool.filter { it.id in sacredIds && it.id !in excludeIds }
+            .ifEmpty { pool.filter { it.id in sacredIds } }
             .ifEmpty { pool }
         val matched = legPool.filter { biomeAffinity(it.types, it.id, biome) >= 3 }.ifEmpty { legPool }
         val (idx, next) = rng.nextInt(matched.size)
-        return matched[idx] to next
+        val chosen = matched[idx]
+        val safeName = PokemonTaxonomy.curatedName(chosen.id, chosen.displayName)
+        return chosen.copy(displayName = safeName) to next
     }
 
     fun rollEncounter(
@@ -363,5 +445,32 @@ object PokemonEcologyEngine {
             generation = chosen.generation,
             biomeName = biomeName
         )
+    }
+
+    /** Rolls an ecologically coherent wild pack (alpha leader + companion minions) scaled by role & difficulty. */
+    fun rollPackEncounter(
+        table: List<EncounterSlot>,
+        biomeName: String,
+        tileDifficulty: Float,
+        seed: Long = System.nanoTime(),
+        shinyMultiplier: Int = 1
+    ): List<RolledEncounter> {
+        val leader = rollEncounter(table, biomeName, seed, shinyMultiplier) ?: return emptyList()
+        val prof = PokemonTaxonomy.classify(
+            PokemonSummary(leader.pokemonId, leader.displayName.lowercase(), leader.displayName, leader.types)
+        )
+        val (packSize, _) = PokemonTaxonomy.packSizeFor(prof.role, tileDifficulty, BattleRngState(seed xor 0x51A7L))
+        if (packSize <= 1) return listOf(leader)
+        val pack = ArrayList<RolledEncounter>(packSize)
+        pack.add(leader)
+        for (i in 1 until packSize) {
+            pack.add(
+                leader.copy(
+                    level = (leader.level - 2 - (i % 2)).coerceAtLeast(1),
+                    isShiny = false
+                )
+            )
+        }
+        return pack
     }
 }

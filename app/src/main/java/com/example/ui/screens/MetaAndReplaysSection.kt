@@ -162,7 +162,7 @@ fun OneVsAllMetaSection(
                 Text("Attack Power: $movePower BP (${moveType.displayName} ${moveCategory.label})", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = SlateMuted)
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    items(PokeType.entries) { t -> SelectableTypeChip(t, moveType == t, { moveType = t }, compact = true) }
+                    items(PokeType.entries, key = { it.name }) { t -> SelectableTypeChip(t, moveType == t, { moveType = t }, compact = true) }
                 }
             }
         }
