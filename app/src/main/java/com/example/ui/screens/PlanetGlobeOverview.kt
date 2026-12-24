@@ -280,6 +280,7 @@ fun PlanetGlobeOverview(
     var pixelScale by remember { mutableStateOf(3f) }
     var showMoon by remember { mutableStateOf(true) }
     var showMigrations by remember { mutableStateOf(true) }
+    var showGraticule by remember { mutableStateOf(false) }
     var inspectedMigration by remember { mutableStateOf<com.example.domain.MigrationArc?>(null) }
     var inspectedEndemic by remember { mutableStateOf<com.example.domain.EndemicStampPin?>(null) }
     var hudLatDeg by remember(world.id) { mutableIntStateOf(8) }
@@ -388,6 +389,7 @@ fun PlanetGlobeOverview(
         glFrameState.showWaves = showCurrents
         glFrameState.darkTheme = darkTheme
         glFrameState.pixelScale = pixelScale
+        glFrameState.showGraticule = showGraticule
         glViewRef?.requestRender()
     }
 
@@ -603,8 +605,8 @@ fun PlanetGlobeOverview(
             }
             OrbitalChipButton(
                 icon = Icons.Rounded.Tune,
-                label = "Forge",
-                contentDesc = "Open World Forge settings and share codes",
+                label = "Settings",
+                contentDesc = "Open Map Settings and share codes",
                 tint = TacticalAmber,
                 tag = "planet_forge_btn",
                 onClick = onOpenWorldForge
@@ -846,6 +848,46 @@ fun PlanetGlobeOverview(
                         drawCircle(arcColor.copy(alpha = 0.35f), radius = 6.5f, center = Offset(headX, headY))
                         drawCircle(Color.White, radius = 2.8f, center = Offset(headX, headY))
                     }
+                }
+
+                // Live advecting Weather Fronts (swirling pixel cyclone rings & heat/blizzard fronts)
+                val activeFronts = com.example.domain.WorldFrontsAndFactionsEngine.computeActiveFronts(
+                    worldSeed = world.seed,
+                    worldDay = clock.dayCount,
+                    hourOfDay = clock.hour
+                )
+                activeFronts.forEach { wf ->
+                    val fp = PlanetAtlasEngine.projectPoint(
+                        wf.latDeg, wf.lonDeg, curYaw, curPitch, radiusPx, centerX, centerY, altitudeScale = 1.03f
+                    )
+                    if (!fp.visible) return@forEach
+                    val fCol = Color(wf.kind.colorArgb)
+                    val spinAng = (camera.timeSec * (if (reducedMotion) 0f else 1.8f))
+                    val fRad = (radiusPx * 0.085f).coerceIn(10f, 24f)
+                    if (wf.kind == com.example.domain.WeatherFrontKind.CYCLONE) {
+                        drawCircle(fCol.copy(alpha = 0.72f), fRad, Offset(fp.x, fp.y), style = Stroke(2.2f))
+                        for (arm in 0 until 3) {
+                            val a = spinAng + arm * 2.094f
+                            val ax = fp.x + kotlin.math.cos(a.toDouble()).toFloat() * (fRad * 0.65f)
+                            val ay = fp.y + kotlin.math.sin(a.toDouble()).toFloat() * (fRad * 0.65f)
+                            drawRect(Color.White, Offset(ax - 2f, ay - 2f), androidx.compose.ui.geometry.Size(4f, 4f))
+                        }
+                        drawRect(Color(0xFF0A0F1A), Offset(fp.x - 2f, fp.y - 2f), androidx.compose.ui.geometry.Size(4f, 4f))
+                    } else {
+                        drawCircle(fCol.copy(alpha = 0.34f), fRad * 0.85f, Offset(fp.x, fp.y), style = Stroke(1.8f, pathEffect = dash))
+                    }
+                }
+
+                // Live pixel Trade Ships sailing great-circle lanes between world regions
+                val tradeShips = com.example.domain.WorldFrontsAndFactionsEngine.computeTradeShips(placements, camera.timeSec)
+                tradeShips.forEach { ship ->
+                    val sp = PlanetAtlasEngine.projectPoint(
+                        ship.latDeg, ship.lonDeg, curYaw, curPitch, radiusPx, centerX, centerY, altitudeScale = 1.01f
+                    )
+                    if (!sp.visible) return@forEach
+                    drawRect(Color(0xFF0A0F1A), Offset(sp.x - 4f, sp.y - 2f), androidx.compose.ui.geometry.Size(8f, 5f))
+                    drawRect(Color.White, Offset(sp.x - 3f, sp.y - 1f), androidx.compose.ui.geometry.Size(6f, 3f))
+                    drawRect(Color(0xFFFDE047), Offset(sp.x - 1f, sp.y - 4f), androidx.compose.ui.geometry.Size(2f, 3f))
                 }
 
                 // Live DS pixel-stepped seasonal Migration Arcs & Endemic Stamp Pins
@@ -1231,6 +1273,14 @@ fun PlanetGlobeOverview(
                         icon = Icons.Rounded.Public,
                         modifier = Modifier.weight(1f),
                         onClick = { showMigrations = !showMigrations }
+                    )
+                    LayerToggleChip(
+                        label = "Grid",
+                        active = showGraticule,
+                        accent = ScannerCyan,
+                        icon = Icons.Rounded.Layers,
+                        modifier = Modifier.weight(1f),
+                        onClick = { showGraticule = !showGraticule }
                     )
                 }
                 if (migrationSnapshot != null && migrationSnapshot.arcs.isNotEmpty()) {

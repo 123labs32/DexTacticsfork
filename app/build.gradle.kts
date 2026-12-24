@@ -14,7 +14,7 @@ android {
     minSdk = 23
     targetSdk = 37
     versionCode = 1
-    versionName = "1.0"
+    versionName = "1.0.0-rc1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -61,6 +61,9 @@ android {
     compose = true
     buildConfig = true
   }
+  composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -103,8 +106,8 @@ dependencies {
   implementation(libs.converter.moshi)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // implementation(libs.logging.interceptor) // Unused in release/debug builds
+  // implementation(libs.moshi.kotlin) // Unused: all DTOs use KSP moshi-kotlin-codegen adapters (drops kotlin-reflect!)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)

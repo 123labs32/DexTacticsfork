@@ -21,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Layers
@@ -98,7 +98,7 @@ fun QuestBoardDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(3.dp),
             color = TacticalSurface,
             tonalElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp)
@@ -110,7 +110,7 @@ fun QuestBoardDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Assignment, contentDescription = null, tint = TacticalAmber)
+                        Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = null, tint = TacticalAmber)
                         Column {
                             Text("Quest & Bounty Board", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = IceWhite)
                             Text(regionName, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
@@ -155,12 +155,12 @@ fun QuestBoardDialog(
                         items(filtered, key = { it.id }) { q ->
                             val badgeColor = Color(q.archetype.colorArgb)
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = TacticalPanel,
                                 modifier = Modifier.fillMaxWidth().border(
                                     1.dp,
                                     if (q.status == QuestStatus.ACTIVE) TacticalAmber.copy(alpha = 0.7f) else TacticalBorder,
-                                    RoundedCornerShape(14.dp)
+                                    RoundedCornerShape(3.dp)
                                 )
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,7 +235,7 @@ fun QuestBoardDialog(
                                         IconButton(
                                             onClick = { onJumpToQuest(q) },
                                             modifier = Modifier
-                                                .border(1.dp, TacticalBorder, RoundedCornerShape(12.dp))
+                                                .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
                                         ) {
                                             Icon(Icons.Rounded.MyLocation, contentDescription = "Show on map", tint = ScannerCyan)
                                         }
@@ -243,7 +243,7 @@ fun QuestBoardDialog(
                                             IconButton(
                                                 onClick = { onBattleTarget(q.targetPokemonId, q.recommendedLevel) },
                                                 modifier = Modifier
-                                                    .border(1.dp, SensorCrimson.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                                                    .border(1.dp, SensorCrimson.copy(alpha = 0.6f), RoundedCornerShape(3.dp))
                                             ) {
                                                 Icon(Icons.Rounded.SportsMma, contentDescription = "Battle target", tint = SensorCrimson)
                                             }
@@ -274,7 +274,7 @@ fun LayerTileInspectorDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(20.dp), color = TacticalSurface, tonalElevation = 6.dp) {
+        Surface(shape = RoundedCornerShape(3.dp), color = TacticalSurface, tonalElevation = 6.dp) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -798,8 +798,8 @@ object WorldAtlasGenerator {
         }
 
         // 10. Initialize Party Token at Starter Town & auto-reveal opening exploration frontier
-        val startX = starterPin?.tileX ?: (w / 2)
-        val startY = starterPin?.tileY ?: (h / 2)
+        val startX = starterPin.tileX
+        val startY = starterPin.tileY
         var initialFog = FogMask.paintCircle(
             source = FogMask.allHidden(total),
             width = w,

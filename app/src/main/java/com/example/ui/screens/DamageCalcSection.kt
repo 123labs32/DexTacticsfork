@@ -47,9 +47,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.BattleEffectsRegistry
+import com.example.domain.CalcExtensions
 import com.example.domain.HeldItem
 import com.example.domain.MainlineMechanics
 import com.example.domain.MoveCategory
+import com.example.domain.MoveDetail
 import com.example.domain.PokeType
 import com.example.domain.PokemonSummary
 import com.example.domain.Terrain
@@ -100,9 +102,13 @@ fun DamageCalcSection(
     onPickUnit: (slotIsA: Boolean, pokemonId: Int) -> Unit,
     onUpdateUnit: (slotIsA: Boolean, (CompareUnit) -> CompareUnit) -> Unit,
     hasActiveBattle: Boolean = false,
-    onLoadFromBattle: () -> Unit = {}
+    onLoadFromBattle: () -> Unit = {},
+    cachedMoves: List<MoveDetail> = emptyList()
 ) {
     var pickingSlotA by remember { mutableStateOf<Boolean?>(null) }
+    var showMovePicker by remember { mutableStateOf(false) }
+    var speedTrickRoom by remember { mutableStateOf(false) }
+    var defBurnedChip by remember { mutableStateOf(false) }
     var moveType by remember { mutableStateOf(PokeType.FIRE) }
     var moveCategory by remember { mutableStateOf(MoveCategory.SPECIAL) }
     var movePower by remember { mutableIntStateOf(95) }
@@ -159,6 +165,39 @@ fun DamageCalcSection(
                 priorResidualDamage = sr + spk
             )
         }
+    }
+
+    val extendedKo = remember(result, defender, stealthRock, spikesLayers, defTeraActive, weather, terrain, defBurnedChip) {
+        if (result == null || defender == null) null
+        else {
+            val ignoresHazards = defender.heldItem == HeldItem.HEAVY_DUTY_BOOTS || BattleEffectsRegistry.hasMagicGuard(defender.ability)
+            val defTypes = if (defTeraActive && defender.teraType != null) listOf(defender.teraType) else defender.types
+            val sr = if (stealthRock) MainlineMechanics.stealthRockDamage(defender.stats.hp, defTypes, ignoresHazards) else 0
+            val spk = if (spikesLayers > 0) MainlineMechanics.spikesDamage(defender.stats.hp, spikesLayers, defTypes, defender.ability, ignoresHazards) else 0
+            val sandChip = if (weather == Weather.SAND) CalcExtensions.sandstormChip(defender.stats.hp, defTypes, defender.ability) else 0
+            val burnChip = if (defBurnedChip) CalcExtensions.burnChip(defender.stats.hp, defender.ability) else 0
+            val recovery = CalcExtensions.leftoversRecovery(defender.stats.hp, defender.heldItem) +
+                CalcExtensions.grassyTerrainRecovery(defender.stats.hp, terrain, defTypes)
+            CalcExtensions.computeExtendedKo(
+                rolls = result.rolls,
+                defenderMaxHp = defender.stats.hp,
+                entryHazardDamage = sr + spk,
+                endOfTurnResidual = sandChip + burnChip,
+                endOfTurnRecovery = recovery
+            )
+        }
+    }
+
+    val evTarget = remember(attacker, defender) {
+        if (attacker == null || defender == null) null
+        else CalcExtensions.computeEvsToOutspeed(
+            baseSpeed = attacker.baseStats.spe,
+            level = attacker.level,
+            nature = attacker.nature,
+            ivSpe = attacker.ivs.spe,
+            targetEffectiveSpeed = defender.stats.spe,
+            hasChoiceScarf = attacker.heldItem == HeldItem.CHOICE_SCARF
+        )
     }
 
     LazyColumn(
@@ -221,7 +260,7 @@ fun DamageCalcSection(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Surface(shape = RoundedCornerShape(10.dp), color = verdictColor) {
+                        Surface(shape = RoundedCornerShape(3.dp), color = verdictColor) {
                             Text(
                                 text = result.koSummary,
                                 fontFamily = JetBrainsMonoFontFamily,
@@ -236,11 +275,15 @@ fun DamageCalcSection(
                     Text(result.formulaBreakdown, fontFamily = JetBrainsMonoFontFamily, fontSize = 10.5.sp, color = SlateMuted)
                     Spacer(Modifier.height(10.dp))
 
-                    // Probability Chips
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RollStatPill("OHKO", "${result.ohkoChancePct}%", TacticalEmerald, Modifier.weight(1f))
-                        RollStatPill("2HKO", "${result.twoHitKoChancePct}%", ScannerCyan, Modifier.weight(1f))
-                        RollStatPill("DEF HP", "${defender.stats.hp}", SideBRed, Modifier.weight(1f))
+                    // Exact OHKO / 2HKO / 3HKO & Residual Breakdown
+                    if (extendedKo != null) {
+                        ExtendedKoSummaryBar(extendedKo)
+                    } else {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RollStatPill("OHKO", "${result.ohkoChancePct}%", TacticalEmerald, Modifier.weight(1f))
+                            RollStatPill("2HKO", "${result.twoHitKoChancePct}%", ScannerCyan, Modifier.weight(1f))
+                            RollStatPill("DEF HP", "${defender.stats.hp}", SideBRed, Modifier.weight(1f))
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
 
@@ -300,10 +343,20 @@ fun DamageCalcSection(
             }
         }
 
-        // Move Quick Presets & Power Controls
+        // Move Quick Presets, Cached Dex Move Picker & Power Controls
         item {
             TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
-                SectionEyebrow("Move Configuration", accent = ScannerCyan)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    SectionEyebrow("Move Configuration", accent = ScannerCyan)
+                    if (cachedMoves.isNotEmpty()) {
+                        TacticalPillButton(
+                            text = "Dex Moves (${cachedMoves.count { (it.power ?: 0) > 0 }})",
+                            selected = showMovePicker,
+                            onClick = { showMovePicker = true },
+                            accentColor = TacticalEmerald
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(calcMovePresets) { preset ->
@@ -353,6 +406,7 @@ fun DamageCalcSection(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     TacticalPillButton("Crit 1.5×", isCrit, { isCrit = !isCrit }, accentColor = TacticalAmber)
                     TacticalPillButton("Burn ½×", isBurned, { isBurned = !isBurned }, accentColor = SensorCrimson)
+                    TacticalPillButton("Def BRN Chip", defBurnedChip, { defBurnedChip = !defBurnedChip }, accentColor = SensorCrimson)
                     TacticalPillButton("Screen", hasScreen, { hasScreen = !hasScreen }, accentColor = ScannerCyan)
                     TacticalPillButton("Doubles ¾×", isDoublesSpread, { isDoublesSpread = !isDoublesSpread }, accentColor = TacticalViolet)
                     TacticalPillButton("Stealth Rock", stealthRock, { stealthRock = !stealthRock }, accentColor = Color(0xFFB45309))
@@ -400,6 +454,21 @@ fun DamageCalcSection(
                 }
             }
         }
+
+        // Integrated Speed Benchmark Matrix & EVs-to-Outspeed Solver
+        if (attacker != null && defender != null) {
+            item {
+                SpeedTierMatrixCard(
+                    attackerName = attacker.name,
+                    defenderName = defender.name,
+                    attackerRawSpe = attacker.stats.spe,
+                    defenderRawSpe = defender.stats.spe,
+                    trickRoom = speedTrickRoom,
+                    evTarget = evTarget,
+                    onToggleTrickRoom = { speedTrickRoom = !speedTrickRoom }
+                )
+            }
+        }
     }
 
     if (pickingSlotA != null) {
@@ -409,6 +478,20 @@ fun DamageCalcSection(
             shinyMode = shinyMode,
             onDismiss = { pickingSlotA = null },
             onPick = { id -> onPickUnit(pickingSlotA!!, id); pickingSlotA = null }
+        )
+    }
+
+    if (showMovePicker) {
+        CachedMovePickerDialog(
+            cachedMoves = cachedMoves,
+            onPick = { mv ->
+                moveLabel = mv.displayName
+                moveType = mv.type
+                moveCategory = mv.category
+                movePower = (mv.power ?: 80).coerceIn(20, 200)
+                showMovePicker = false
+            },
+            onDismiss = { showMovePicker = false }
         )
     }
 }
@@ -423,7 +506,7 @@ private fun CalcUnitCard(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(3.dp),
         color = TacticalSurface,
         border = BorderStroke(1.5.dp, accent.copy(alpha = 0.4f)),
         modifier = modifier.clickable(onClick = onClick)
@@ -445,7 +528,7 @@ private fun CalcUnitCard(
 
 @Composable
 private fun RollStatPill(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(8.dp), color = color.copy(alpha = 0.1f), modifier = modifier) {
+    Surface(shape = RoundedCornerShape(3.dp), color = color.copy(alpha = 0.1f), modifier = modifier) {
         Column(modifier = Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(label, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = color)
             Text(value, fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = color)
@@ -458,7 +541,7 @@ private fun CalcItemDropdown(label: String, current: HeldItem, modifier: Modifie
     var open by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(TacticalPanel).clickable { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(TacticalPanel).clickable { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, fontSize = 10.sp, color = SlateMuted)

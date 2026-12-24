@@ -70,7 +70,33 @@ data class MoveEffectSpec(
     val bypassesProtect: Boolean = false,
     val isSpread: Boolean = false,
     val isContactOverride: Boolean? = null,
-    val thawsUser: Boolean = false
+    val thawsUser: Boolean = false,
+    // Next-gen expanded deterministic battle primitives
+    val isBellyDrum: Boolean = false,
+    val resetsAllStatStages: Boolean = false, // Haze
+    val resetsTargetStatStages: Boolean = false, // Clear Smog
+    val isPainSplit: Boolean = false,
+    val isCourtChange: Boolean = false,
+    val isKnockOff: Boolean = false,
+    val isTrickItem: Boolean = false,
+    val isDestinyBond: Boolean = false,
+    val isPerishSong: Boolean = false,
+    val isEndeavor: Boolean = false,
+    val isFinalGambit: Boolean = false,
+    val fixedDamageLevelBased: Boolean = false, // Seismic Toss / Night Shade
+    val usesDefForAtk: Boolean = false, // Body Press
+    val usesTargetAtk: Boolean = false, // Foul Play
+    val targetsPhysicalDef: Boolean = false, // Psyshock / Psystrike
+    val superEffectiveOnWater: Boolean = false, // Freeze-Dry
+    val doublesOnStatus: Boolean = false, // Hex
+    val doublesOnBurnParPsn: Boolean = false, // Facade
+    val doublesIfNoItem: Boolean = false, // Acrobatics
+    val scalesWithPositiveStages: Boolean = false, // Stored Power / Power Trip
+    val isWeatherBall: Boolean = false,
+    val isTerrainPulse: Boolean = false,
+    val requiresTargetAttacking: Boolean = false, // Sucker Punch
+    val setsFutureSight: Boolean = false,
+    val forcesSwitchOnHit: Boolean = false // Dragon Tail / Circle Throw
 )
 
 data class CoverageAuditEntry(
@@ -304,7 +330,46 @@ object MoveEffectsCatalog {
         MoveEffectSpec("eruption", isSpread = true),
         MoveEffectSpec("water-spout", isSpread = true),
         MoveEffectSpec("origin-pulse", isSpread = true),
-        MoveEffectSpec("precipice-blades", isSpread = true)
+        MoveEffectSpec("precipice-blades", isSpread = true),
+
+        // --- Next-Gen Expanded Setup, Control, Disruption & Scaling Moves ---
+        MoveEffectSpec("belly-drum", isBellyDrum = true, supportNote = "Costs 50% max HP; sets Atk to +6"),
+        MoveEffectSpec("coil", statChanges = listOf(StatStageChange(BattleStatKind.ATK, 1), StatStageChange(BattleStatKind.DEF, 1), StatStageChange(BattleStatKind.ACC, 1))),
+        MoveEffectSpec("cosmic-power", statChanges = listOf(StatStageChange(BattleStatKind.DEF, 1), StatStageChange(BattleStatKind.SPD, 1))),
+        MoveEffectSpec("cotton-guard", statChanges = listOf(StatStageChange(BattleStatKind.DEF, 3))),
+        MoveEffectSpec("shift-gear", statChanges = listOf(StatStageChange(BattleStatKind.ATK, 1), StatStageChange(BattleStatKind.SPE, 2))),
+        MoveEffectSpec("autotomize", statChanges = listOf(StatStageChange(BattleStatKind.SPE, 2))),
+        MoveEffectSpec("victory-dance", statChanges = listOf(StatStageChange(BattleStatKind.ATK, 1), StatStageChange(BattleStatKind.DEF, 1), StatStageChange(BattleStatKind.SPE, 1))),
+        MoveEffectSpec("tidy-up", clearsAllHazardsAndScreens = false, clearsOwnHazards = true, statChanges = listOf(StatStageChange(BattleStatKind.ATK, 1), StatStageChange(BattleStatKind.SPE, 1)), supportNote = "Clears hazards + +1 Atk/Spe"),
+        MoveEffectSpec("haze", resetsAllStatStages = true, supportNote = "Resets all active stat stages to 0"),
+        MoveEffectSpec("clear-smog", resetsTargetStatStages = true, supportNote = "Removes target's stat stage changes"),
+        MoveEffectSpec("pain-split", isPainSplit = true, supportNote = "Averages HP evenly between user & target"),
+        MoveEffectSpec("court-change", isCourtChange = true, supportNote = "Swaps hazards, screens & Tailwind sides"),
+        MoveEffectSpec("knock-off", isKnockOff = true, supportNote = "1.5× power & removes target held item"),
+        MoveEffectSpec("trick", isTrickItem = true, supportNote = "Swaps held items with target"),
+        MoveEffectSpec("switcheroo", isTrickItem = true, supportNote = "Swaps held items with target"),
+        MoveEffectSpec("destiny-bond", isDestinyBond = true, supportNote = "Takes down attacker if KO'd before next move"),
+        MoveEffectSpec("perish-song", isPerishSong = true, isSpread = true, supportNote = "All active Pokémon faint in 3 turns"),
+        MoveEffectSpec("endeavor", isEndeavor = true, supportNote = "Lowers target HP to match user's HP"),
+        MoveEffectSpec("final-gambit", isFinalGambit = true, supportNote = "User faints; deals damage equal to remaining HP"),
+        MoveEffectSpec("seismic-toss", fixedDamageLevelBased = true, supportNote = "Fixed damage equal to user level"),
+        MoveEffectSpec("night-shade", fixedDamageLevelBased = true, supportNote = "Fixed damage equal to user level"),
+        MoveEffectSpec("body-press", usesDefForAtk = true, supportNote = "Uses user Defense stat & stage for damage"),
+        MoveEffectSpec("foul-play", usesTargetAtk = true, supportNote = "Uses target Attack stat & stage for damage"),
+        MoveEffectSpec("psyshock", targetsPhysicalDef = true, supportNote = "Special move targeting physical Defense"),
+        MoveEffectSpec("psystrike", targetsPhysicalDef = true, supportNote = "Special move targeting physical Defense"),
+        MoveEffectSpec("freeze-dry", superEffectiveOnWater = true, ailment = MajorStatus.FREEZE, ailmentChancePct = 10, supportNote = "Super effective vs Water; 10% freeze"),
+        MoveEffectSpec("hex", doublesOnStatus = true, supportNote = "2× power if target has a major status"),
+        MoveEffectSpec("facade", doublesOnBurnParPsn = true, supportNote = "2× power if user is BRN/PAR/PSN; ignores Burn drop"),
+        MoveEffectSpec("acrobatics", doublesIfNoItem = true, supportNote = "2× power if user holds no item"),
+        MoveEffectSpec("stored-power", scalesWithPositiveStages = true, supportNote = "20 + 20 BP per positive stat stage"),
+        MoveEffectSpec("power-trip", scalesWithPositiveStages = true, supportNote = "20 + 20 BP per positive stat stage"),
+        MoveEffectSpec("weather-ball", isWeatherBall = true, supportNote = "100 BP & changes type with weather"),
+        MoveEffectSpec("terrain-pulse", isTerrainPulse = true, supportNote = "100 BP & changes type with terrain"),
+        MoveEffectSpec("sucker-punch", requiresTargetAttacking = true, supportNote = "+1 prio; fails if target isn't attacking"),
+        MoveEffectSpec("future-sight", setsFutureSight = true, supportNote = "Strikes target's side 2 turns later"),
+        MoveEffectSpec("dragon-tail", forcesSwitchOnHit = true, supportNote = "Deals damage & forces target switch (-6 prio)"),
+        MoveEffectSpec("circle-throw", forcesSwitchOnHit = true, supportNote = "Deals damage & forces target switch (-6 prio)")
     ).associateBy { normalize(it.apiName) }
 
     fun curatedSpec(apiName: String): MoveEffectSpec? = curatedMoves[normalize(apiName)]

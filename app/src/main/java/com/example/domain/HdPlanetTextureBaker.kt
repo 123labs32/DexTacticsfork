@@ -69,11 +69,24 @@ object HdPlanetTextureBaker {
     @Volatile private var cachedPlacementsKey: String = ""
     @Volatile private var cachedPlacementsData: List<PlanetRegionPlacement>? = null
 
+    // Reusable bake scratch buffers (eliminates ~3MB transient allocs per 1024x512 bake on 2-3GB phones)
+    private val scratchLock = Any()
+    private var trimEpoch: Int = 0
+    private var scratchHeight: FloatArray? = null
+    private var scratchWater: BooleanArray? = null
+    private var scratchLights: ByteArray? = null
+
     fun trimCaches() {
         cachedNormalKey = ""; cachedNormalData = null
         cachedCloudKey = ""; cachedCloudData = null
         cachedPickKey = ""; cachedPickData = null
         cachedPlacementsKey = ""; cachedPlacementsData = null
+        synchronized(scratchLock) {
+            trimEpoch++
+            scratchHeight = null
+            scratchWater = null
+            scratchLights = null
+        }
     }
 
     // Lightweight fast bitwise hash in [0, 1) — zero trig, zero allocations.
@@ -201,10 +214,22 @@ object HdPlanetTextureBaker {
         val seedInt = (world.seed xor (world.seed ushr 32)).toInt()
         val sea = atlas.settings.seaLevel
 
-        val albedoHeight = IntArray(w * h)
-        val heightField = FloatArray(w * h)
-        val waterMask = BooleanArray(w * h)
-        val nightLights = ByteArray(w * h)
+        val totalPx = w * h
+        val albedoHeight = IntArray(totalPx)
+        val heightField: FloatArray
+        val waterMask: BooleanArray
+        val nightLights: ByteArray
+        val acquiredEpoch: Int
+        synchronized(scratchLock) {
+            acquiredEpoch = trimEpoch
+            val hBuf = scratchHeight; scratchHeight = null
+            heightField = if (hBuf != null && hBuf.size == totalPx) hBuf else FloatArray(totalPx)
+            val wBuf = scratchWater; scratchWater = null
+            waterMask = if (wBuf != null && wBuf.size == totalPx) wBuf else BooleanArray(totalPx)
+            val lBuf = scratchLights; scratchLights = null
+            nightLights = if (lBuf != null && lBuf.size == totalPx) lBuf else ByteArray(totalPx)
+            nightLights.fill(0)
+        }
 
         val geoKey = "${world.id}_${world.seed}_${atlas.settings.seaLevel}_${atlas.settings.continentCount}_${atlas.settings.roughness}_${w}x${h}"
         val cloudDensityKey = "${world.seed}_${(atlas.settings.cloudDensity * 100f).toInt()}"
@@ -236,6 +261,10 @@ object HdPlanetTextureBaker {
         val colBorder = 0xFAF6E6
 
         val atlasRegById = atlas.regions.associateBy { it.regionId }
+        val tectonics = TectonicPlanetEngine.getOrBuild(world.seed)
+        val tw = tectonics.width
+        val th = tectonics.height
+        val factionPalette = intArrayOf(0xC84B4B, 0x3D7AB8, 0x4E9A5A, 0xC9983A)
 
         for (py in 0 until h) {
             onRow?.invoke(py)
@@ -253,12 +282,17 @@ object HdPlanetTextureBaker {
                 // Bilinear macro fields from deterministic PlanetaryAtlas
                 var elev = sampleBilinear(atlas.elevation, aw, ah, u, v)
                 val temp = sampleBilinear(atlas.temperature, aw, ah, u, v)
-                val moist = sampleBilinear(atlas.moisture, aw, ah, u, v)
+                val txNear = (u * tw).toInt().coerceIn(0, tw - 1)
+                val tyNear = (v * th).toInt().coerceIn(0, th - 1)
+                val tIdx = tyNear * tw + txNear
+                val uplift = tectonics.tectonicUplift[tIdx]
+                val rainShadow = tectonics.rainShadowFactor[tIdx]
+                val moist = clamp01(sampleBilinear(atlas.moisture, aw, ah, u, v) * (0.68f + rainShadow * 0.42f))
 
-                // Two-octave organic micro-detail (eliminates 4×4 pixel stairs completely!)
+                // Two-octave organic micro-detail + subtle tectonic mountain-belt uplift
                 val n1 = wrapValueNoise(u * 64f, v * 32f, 64, seedInt xor 0x1357) - 0.5f
                 val n2 = wrapValueNoise(u * 128f, v * 64f, 128, seedInt xor 0x2468) - 0.5f
-                val detail = n1 * 0.048f + n2 * 0.024f
+                val detail = n1 * 0.048f + n2 * 0.024f + uplift * 0.14f
                 elev = clamp01(elev + detail)
 
                 val outIdx = rowOff + px
@@ -365,6 +399,50 @@ object HdPlanetTextureBaker {
                                 density < 0.70f -> mixRgb(0x26868E, 0x7AD056, (density - 0.35f) / 0.35f)
                                 else -> mixRgb(0x7AD056, 0xFCE248, (density - 0.70f) / 0.30f)
                             }
+                        }
+                        GlobeLayerMode.TECTONICS -> {
+                            val plate = tectonics.plateAt(txNear, tyNear)
+                            val bKind = tectonics.boundaryAt(txNear, tyNear)
+                            val bInt = tectonics.boundaryIntensity[tIdx]
+                            when (bKind) {
+                                PlateBoundaryKind.CONVERGENT -> mixRgb(plate.colorRgb, 0xF05644, (0.35f + bInt * 0.65f))
+                                PlateBoundaryKind.DIVERGENT -> mixRgb(plate.colorRgb, 0x45D6F2, (0.35f + bInt * 0.65f))
+                                PlateBoundaryKind.TRANSFORM -> mixRgb(plate.colorRgb, 0xF4C84A, (0.28f + bInt * 0.62f))
+                                PlateBoundaryKind.INTERIOR -> scaleRgb(plate.colorRgb, 0.88f + hNorm * 0.24f)
+                            }
+                        }
+                        GlobeLayerMode.WINDS_CURRENTS -> {
+                            val absLatDeg = absLat * 90f
+                            val bandBase = when {
+                                absLatDeg < 30f -> 0x3A9CB2 // Trade winds (westward)
+                                absLatDeg < 60f -> 0xD4A848 // Westerlies (eastward)
+                                else -> 0x72A8DC            // Polar easterlies
+                            }
+                            val flowRipple = ((sin(u * 48f + (if (absLatDeg in 30f..60f) -v else v) * 28f)) * 0.5f + 0.5f)
+                            val chevron = if (flowRipple > 0.82f) 0xF8F4D8 else scaleRgb(bandBase, 0.72f + rainShadow * 0.38f)
+                            mixRgb(scaleRgb(bandBase, 0.76f + hNorm * 0.22f), chevron, if (flowRipple > 0.82f) 0.48f else 0.16f)
+                        }
+                        GlobeLayerMode.FACTIONS -> {
+                            val facIdx = ((ownerId.toInt() and 0x7FFF) + abs(seedInt)) % factionPalette.size
+                            val fColor = factionPalette[facIdx]
+                            val lId = atlas.regionIdAt(axNear - 1, ayNear)
+                            val rId = atlas.regionIdAt(axNear + 1, ayNear)
+                            val uId = atlas.regionIdAt(axNear, (ayNear - 1).coerceAtLeast(0))
+                            val dId = atlas.regionIdAt(axNear, (ayNear + 1).coerceAtMost(ah - 1))
+                            if (lId != ownerId || rId != ownerId || uId != ownerId || dId != ownerId) {
+                                0xF7F1D8
+                            } else {
+                                scaleRgb(fColor, 0.82f + hNorm * 0.30f)
+                            }
+                        }
+                        GlobeLayerMode.CAMPAIGN_PROGRESS -> {
+                            val regHash = abs((ownerId.toInt() * 1103515245 + seedInt) ushr 16) % 100
+                            val tint = when {
+                                regHash < 38 -> 0x3CB868 // Cleared / explored emerald
+                                regHash < 70 -> 0xE6B948 // Active frontier gold
+                                else -> 0x45536E         // Uncharted slate
+                            }
+                            scaleRgb(tint, 0.86f + hNorm * 0.24f)
                         }
                     }
                     // Subtle warm coastal shelf tint on land borders
@@ -531,6 +609,14 @@ object HdPlanetTextureBaker {
         }
         cachedPlacementsKey = pickKey
         cachedPlacementsData = placements
+
+        synchronized(scratchLock) {
+            if (trimEpoch == acquiredEpoch) {
+                scratchHeight = heightField
+                scratchWater = waterMask
+                scratchLights = nightLights
+            }
+        }
 
         return HdPlanetTextureBundle(
             worldId = world.id,

@@ -5,16 +5,13 @@
 -renamesourcefileattribute SourceFile
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault,*Annotation*
 
-# Room Entities, DAOs, Databases & FTS tables
+# Room Databases & FTS tables (Room generates _Impl classes via KSP — no blanket { *; } keep needed)
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
--keep @androidx.room.Entity class * { *; }
--keep @androidx.room.Dao interface * { *; }
--keep class com.example.data.local.** { *; }
+-keep @androidx.room.Entity class * { <fields>; }
+-keepclassmembers class com.example.data.local.** { <init>(...); }
 
-# Moshi codegen adapters & Kotlin reflection metadata
--keep class kotlin.Metadata { *; }
--keep class com.squareup.moshi.** { *; }
--keep @com.squareup.moshi.JsonClass class * { *; }
+# Moshi KSP codegen adapters (no Kotlin reflection / kotlin-reflect)
+-keep @com.squareup.moshi.JsonClass class * { <fields>; }
 -keep class *JsonAdapter {
     public <init>(com.squareup.moshi.Moshi);
     public <init>(com.squareup.moshi.Moshi, java.lang.reflect.Type[]);

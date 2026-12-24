@@ -32,7 +32,11 @@ enum class GlobeLayerMode(val label: String, val shortLabel: String) {
     TEMPERATURE("Temperature Belts", "Temp"),
     RAINFALL("Rainfall & Wind", "Rain"),
     BORDERS("Region Borders", "Borders"),
-    SPAWN_HEAT("Spawn Density", "Spawns")
+    SPAWN_HEAT("Spawn Density", "Spawns"),
+    TECTONICS("Tectonic Plates", "Plates"),
+    WINDS_CURRENTS("Winds & Currents", "Winds"),
+    FACTIONS("Faction Realms", "Factions"),
+    CAMPAIGN_PROGRESS("Campaign Progress", "Run")
 }
 
 data class PlanetCoord(val latDeg: Float, val lonDeg: Float)
@@ -406,6 +410,46 @@ object PlanetAtlasEngine {
                                 else -> DsPixelPalettes.blend(DsPixelPalettes.rgb(122, 208, 86), DsPixelPalettes.rgb(252, 226, 72), (d - 0.70f) / 0.30f)
                             }
                             DsPixelPalettes.shade(base, 0.95f + (hillShade - 1f) * 0.3f)
+                        }
+                        GlobeLayerMode.TECTONICS -> {
+                            val tec = TectonicPlanetEngine.getOrBuild(world.seed)
+                            val tIdx = (py.coerceIn(0, tec.height - 1) * tec.width) + (px % tec.width)
+                            val plate = tec.plates.getOrElse(tec.plateIdGrid[tIdx].toInt() and 0xFF) { tec.plates.first() }
+                            val bKind = tec.boundaryAt(px % tec.width, py.coerceIn(0, tec.height - 1))
+                            val base = when (bKind) {
+                                PlateBoundaryKind.CONVERGENT -> DsPixelPalettes.rgb(240, 86, 68)
+                                PlateBoundaryKind.DIVERGENT -> DsPixelPalettes.rgb(69, 214, 242)
+                                PlateBoundaryKind.TRANSFORM -> DsPixelPalettes.rgb(244, 200, 74)
+                                PlateBoundaryKind.INTERIOR -> plate.colorRgb
+                            }
+                            DsPixelPalettes.shade(base, 0.90f + (hillShade - 1f) * 0.35f)
+                        }
+                        GlobeLayerMode.WINDS_CURRENTS -> {
+                            val base = when {
+                                absLat < 0.33f -> DsPixelPalettes.rgb(58, 156, 178)
+                                absLat < 0.66f -> DsPixelPalettes.rgb(212, 168, 72)
+                                else -> DsPixelPalettes.rgb(114, 168, 220)
+                            }
+                            DsPixelPalettes.shade(base, 0.92f + (hillShade - 1f) * 0.25f)
+                        }
+                        GlobeLayerMode.FACTIONS -> {
+                            val pal = intArrayOf(
+                                DsPixelPalettes.rgb(200, 75, 75),
+                                DsPixelPalettes.rgb(61, 122, 184),
+                                DsPixelPalettes.rgb(78, 154, 90),
+                                DsPixelPalettes.rgb(201, 152, 58)
+                            )
+                            val base = pal[(rId.toInt() and 0x7FFF) % pal.size]
+                            DsPixelPalettes.shade(base, 0.90f + (hillShade - 1f) * 0.35f)
+                        }
+                        GlobeLayerMode.CAMPAIGN_PROGRESS -> {
+                            val mod = (rId.toInt() and 0x7FFF) % 3
+                            val base = when (mod) {
+                                0 -> DsPixelPalettes.rgb(60, 184, 104)
+                                1 -> DsPixelPalettes.rgb(230, 185, 72)
+                                else -> DsPixelPalettes.rgb(69, 83, 110)
+                            }
+                            DsPixelPalettes.shade(base, 0.90f + (hillShade - 1f) * 0.3f)
                         }
                     }
 

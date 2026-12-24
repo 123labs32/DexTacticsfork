@@ -30,8 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -108,7 +108,7 @@ private enum class LivingDexFilter(val label: String) {
 
 /**
  * Offline DS Gen 4-5 Trainer Card, polishable Badge Case, and PC-Box-style Living Dex tracker.
- * Zero logins, zero cloud sync, strictly persisted in local Room DB v11.
+ * Zero logins, zero cloud sync, strictly persisted in local Room DB v14.
  */
 @Composable
 fun DsTrainerCardPanel(
@@ -195,7 +195,7 @@ fun DsTrainerCardPanel(
                     modifier = Modifier.testTag("badge_chime_toggle")
                 ) {
                     Icon(
-                        if (profile.badgeChimeEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                        if (profile.badgeChimeEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
                         contentDescription = "Toggle badge polish chime",
                         tint = if (profile.badgeChimeEnabled) cardAccent else SlateMuted
                     )

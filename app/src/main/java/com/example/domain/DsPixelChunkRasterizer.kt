@@ -9,6 +9,33 @@ package com.example.domain
  */
 object DsPixelChunkRasterizer {
     const val TILE = DsPixelSpriteAtlas.TILE // 16
+    private val ALL_BIOMES: Array<TtrpgBiome> = TtrpgBiome.entries.toTypedArray()
+    private val pinGridLock = Any()
+    private var pinGridScratch: Array<TtrpgPin?>? = null
+
+    private fun acquirePinGrid(size: Int): Array<TtrpgPin?> {
+        synchronized(pinGridLock) {
+            val g = pinGridScratch
+            pinGridScratch = null
+            if (g != null && g.size >= size) {
+                g.fill(null, 0, size)
+                return g
+            }
+        }
+        return arrayOfNulls(size)
+    }
+
+    private fun releasePinGrid(grid: Array<TtrpgPin?>?) {
+        if (grid == null) return
+        grid.fill(null)
+        synchronized(pinGridLock) {
+            if (pinGridScratch == null) pinGridScratch = grid
+        }
+    }
+
+    fun trimCaches() {
+        synchronized(pinGridLock) { pinGridScratch = null }
+    }
 
     /** Alpha-composites src over opaque dst pixel cleanly without allocations. */
     private fun blendOver(dst: Int, src: Int): Int {
@@ -80,9 +107,8 @@ object DsPixelChunkRasterizer {
         val h = region.height
 
         // Precompute ramps once per chunk (zero allocations inside tile loop!)
-        val allBiomes = TtrpgBiome.entries
-        val ramps = Array(allBiomes.size) { i ->
-            DsPixelPalettes.biomeRamp(allBiomes[i], season, darkTheme, timeOfDay)
+        val ramps = Array(ALL_BIOMES.size) { i ->
+            DsPixelPalettes.biomeRamp(ALL_BIOMES[i], season, darkTheme, timeOfDay)
         }
         val waterBands = DsPixelPalettes.waterBands(season, darkTheme, timeOfDay)
         val foamBright = DsPixelPalettes.applyLighting(DsPixelPalettes.foam, timeOfDay, darkTheme)
@@ -113,11 +139,11 @@ object DsPixelChunkRasterizer {
         val cliffShadow = DsPixelPalettes.applyLighting(DsPixelPalettes.cliffShadow, timeOfDay, darkTheme)
         val foamShift = if (foamFrame and 1 == 1) 1 else 0
 
-        // Lookup pin map for current chunk tiles (no object alloc per tile)
+        // Pooled pin grid lookup for current chunk tiles (zero alloc per chunk!)
         var pinGrid: Array<TtrpgPin?>? = null
         if (drawLandmarks && pins.isNotEmpty()) {
             val chunkTilesH = ey - sy
-            val grid = arrayOfNulls<TtrpgPin>(chunkTilesW * chunkTilesH)
+            val grid = acquirePinGrid(chunkTilesW * chunkTilesH)
             for (i in pins.indices) {
                 val p = pins[i]
                 if (p.tileX in sx until ex && p.tileY in sy until ey) {
@@ -342,11 +368,15 @@ object DsPixelChunkRasterizer {
                     }
                 }
 
-                // --- PIXEL RIVERS (stepped cyan channels + deep banks + sparkle dashes) ---
+                // --- PIXEL RIVERS (stepped cyan channels + deep banks + sparkle dashes + cliff waterfalls) ---
                 val river = region.riverAt(tx, ty)
                 if (river > 0) {
                     val rw = if (river >= 2) 3 else 2
                     val c = 7
+                    val hasE = tx + 1 < w && (region.riverAt(tx + 1, ty) > 0 || region.biomeAt(tx + 1, ty).isWater)
+                    val hasW = tx > 0 && (region.riverAt(tx - 1, ty) > 0 || region.biomeAt(tx - 1, ty).isWater)
+                    val hasS = ty + 1 < h && (region.riverAt(tx, ty + 1) > 0 || region.biomeAt(tx, ty + 1).isWater)
+                    val hasN = ty > 0 && (region.riverAt(tx, ty - 1) > 0 || region.biomeAt(tx, ty - 1).isWater)
                     fun paintRiverRect(x0: Int, y0: Int, x1: Int, y1: Int) {
                         for (py in y0.coerceAtLeast(0)..y1.coerceAtMost(15)) {
                             val rowOff = (oy + py) * outW + ox
@@ -361,10 +391,35 @@ object DsPixelChunkRasterizer {
                         }
                     }
                     paintRiverRect(c - rw, c - rw, c + rw, c + rw)
-                    if (tx + 1 < w && (region.riverAt(tx + 1, ty) > 0 || region.biomeAt(tx + 1, ty).isWater)) paintRiverRect(c, c - rw, 15, c + rw)
-                    if (tx > 0 && (region.riverAt(tx - 1, ty) > 0 || region.biomeAt(tx - 1, ty).isWater)) paintRiverRect(0, c - rw, c, c + rw)
-                    if (ty + 1 < h && (region.riverAt(tx, ty + 1) > 0 || region.biomeAt(tx, ty + 1).isWater)) paintRiverRect(c - rw, c, c + rw, 15)
-                    if (ty > 0 && (region.riverAt(tx, ty - 1) > 0 || region.biomeAt(tx, ty - 1).isWater)) paintRiverRect(c - rw, 0, c + rw, c)
+                    if (hasE) paintRiverRect(c, c - rw, 15, c + rw)
+                    if (hasW) paintRiverRect(0, c - rw, c, c + rw)
+                    if (hasS) paintRiverRect(c - rw, c, c + rw, 15)
+                    if (hasN) paintRiverRect(c - rw, 0, c + rw, c)
+
+                    // Smooth inner diagonal bevel fill for organic HGSS bends
+                    if (hasE && hasS) paintRiverRect(c, c, c + rw + 1, c + rw + 1)
+                    if (hasW && hasS) paintRiverRect(c - rw - 1, c, c, c + rw + 1)
+                    if (hasE && hasN) paintRiverRect(c, c - rw - 1, c + rw + 1, c)
+                    if (hasW && hasN) paintRiverRect(c - rw - 1, c - rw - 1, c, c)
+
+                    // Animated cascading DS pixel waterfall curtain when river drops down a south cliff!
+                    val isWaterfallDrop = (sL && elev - sElev >= cliffThreshold) || (!sL && elev - sElev >= cliffThreshold - 4)
+                    if (isWaterfallDrop && hasS) {
+                        val wfShift = (foamFrame and 3)
+                        for (py in 10..15) {
+                            val rowOff = (oy + py) * outW + ox
+                            for (px in (c - rw)..(c + rw)) {
+                                val sideEdge = (px == c - rw || px == c + rw)
+                                out[rowOff + px] = when {
+                                    py == 15 -> foamBright // Plunge mist spray
+                                    py == 10 -> riverSparkle // Lip crest
+                                    sideEdge -> riverDeep
+                                    ((py + wfShift + (px and 1)) and 2) == 0 -> foamBright
+                                    else -> riverMain
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // --- PIXEL ROADS & WOODEN BRIDGES ---
@@ -388,11 +443,36 @@ object DsPixelChunkRasterizer {
                             }
                         }
                     }
+                    val rHasE = tx + 1 < w && region.roadAt(tx + 1, ty) > 0
+                    val rHasW = tx > 0 && region.roadAt(tx - 1, ty) > 0
+                    val rHasS = ty + 1 < h && region.roadAt(tx, ty + 1) > 0
+                    val rHasN = ty > 0 && region.roadAt(tx, ty - 1) > 0
                     paintRoadSeg(6, 6, 9, 9, true)
-                    if (tx + 1 < w && region.roadAt(tx + 1, ty) > 0) paintRoadSeg(7, 5, 15, 9, true)
-                    if (tx > 0 && region.roadAt(tx - 1, ty) > 0) paintRoadSeg(0, 5, 7, 9, true)
-                    if (ty + 1 < h && region.roadAt(tx, ty + 1) > 0) paintRoadSeg(5, 7, 9, 15, false)
-                    if (ty > 0 && region.roadAt(tx, ty - 1) > 0) paintRoadSeg(5, 0, 9, 7, false)
+                    if (rHasE) paintRoadSeg(7, 5, 15, 9, true)
+                    if (rHasW) paintRoadSeg(0, 5, 7, 9, true)
+                    if (rHasS) paintRoadSeg(5, 7, 9, 15, false)
+                    if (rHasN) paintRoadSeg(5, 0, 9, 7, false)
+                    // Soft corner fillet pixels for curved DS route junctions
+                    if (rHasE && rHasS) {
+                        out[(oy + 10) * outW + ox + 10] = rMid
+                        out[(oy + 10) * outW + ox + 11] = rEdge
+                        out[(oy + 11) * outW + ox + 10] = rEdge
+                    }
+                    if (rHasW && rHasS) {
+                        out[(oy + 10) * outW + ox + 4] = rMid
+                        out[(oy + 10) * outW + ox + 3] = rEdge
+                        out[(oy + 11) * outW + ox + 4] = rEdge
+                    }
+                    if (rHasE && rHasN) {
+                        out[(oy + 4) * outW + ox + 10] = rMid
+                        out[(oy + 4) * outW + ox + 11] = rEdge
+                        out[(oy + 3) * outW + ox + 10] = rEdge
+                    }
+                    if (rHasW && rHasN) {
+                        out[(oy + 4) * outW + ox + 4] = rMid
+                        out[(oy + 4) * outW + ox + 3] = rEdge
+                        out[(oy + 3) * outW + ox + 4] = rEdge
+                    }
                 }
 
                 // --- HANDCRAFTED 16×16 BIOME PROPS & LANDMARKS ---
@@ -400,14 +480,30 @@ object DsPixelChunkRasterizer {
                 if (pinHere != null) {
                     val glyph = DsPixelSpriteAtlas.landmarkGlyphFor(pinHere.category)
                     stampGlyph(out, outW, ox, oy, glyph, ramp, timeOfDay, allowNightWindowGlow, darkTheme, season)
+                    // Animated 2-frame warm hearth/chimney smoke pixels over towns, gyms & camps
+                    if (pinHere.category == TtrpgPinCategory.TOWN ||
+                        pinHere.category == TtrpgPinCategory.CITY ||
+                        pinHere.category == TtrpgPinCategory.GYM
+                    ) {
+                        val smokeCol = if (darkTheme) DsPixelPalettes.rgb(186, 198, 214) else DsPixelPalettes.rgb(236, 242, 248)
+                        val sx1 = ox + 11 + (foamFrame and 1)
+                        val sy1 = oy + (2 - (foamFrame and 1)).coerceAtLeast(0)
+                        out[sy1 * outW + sx1.coerceAtMost(outW - 1)] = smokeCol
+                        if (sy1 + 1 < (ey - sy) * TILE) {
+                            out[(sy1 + 1) * outW + (sx1 - 1).coerceAtLeast(0)] = smokeCol
+                        }
+                    }
                 } else if (drawProps && road == 0 && river == 0 && !isPier) {
                     val propGlyph = pickPropGlyph(biome, hVal, season)
                     if (propGlyph != null) {
-                        stampGlyph(out, outW, ox, oy, propGlyph, ramp, timeOfDay, allowNightWindowGlow, darkTheme, season)
+                        // Gentle 1px wind sway for meadow flowers on alternating foam frames
+                        val sway = if (biome == TtrpgBiome.MEADOW_FLOWER && (hVal and 3) == 0 && foamFrame and 1 == 1) 1 else 0
+                        stampGlyph(out, outW, (ox + sway).coerceAtMost(outW - TILE), oy, propGlyph, ramp, timeOfDay, allowNightWindowGlow, darkTheme, season)
                     }
                 }
             }
         }
+        releasePinGrid(pinGrid)
     }
 
     private fun pickPropGlyph(biome: TtrpgBiome, h: Int, season: WorldSeason): DsPixelSpriteAtlas.Glyph? = when (biome) {
@@ -443,6 +539,7 @@ object DsPixelChunkRasterizer {
     }
 
     /** Crisp pixel-art Sky Layer chunk (fluffy pixel clouds, wind currents, floating islands, storm squalls). */
+    /** Crisp pixel-art Sky Layer chunk (delegates to MultiLayerPixelRasterizer). */
     fun rasterizeSkyChunk(
         out: IntArray,
         dl: DerivedLayerMap,
@@ -453,61 +550,19 @@ object DsPixelChunkRasterizer {
         ey: Int,
         darkTheme: Boolean,
         foamFrame: Int
-    ) {
-        val outW = (ex - sx) * TILE
-        val skyBase = if (darkTheme) DsPixelPalettes.rgb(20, 34, 62) else DsPixelPalettes.rgb(86, 168, 232)
-        val skyAlt = if (darkTheme) DsPixelPalettes.rgb(26, 44, 78) else DsPixelPalettes.rgb(106, 184, 242)
-        val cloudBody = if (darkTheme) DsPixelPalettes.rgb(112, 134, 168) else DsPixelPalettes.rgb(238, 246, 255)
-        val cloudShade = if (darkTheme) DsPixelPalettes.rgb(72, 92, 124) else DsPixelPalettes.rgb(192, 214, 238)
-        val islandTop = if (darkTheme) DsPixelPalettes.rgb(54, 96, 68) else DsPixelPalettes.rgb(112, 184, 82)
-        val islandRock = if (darkTheme) DsPixelPalettes.rgb(58, 54, 66) else DsPixelPalettes.rgb(138, 114, 92)
-        val roostGold = DsPixelPalettes.rgb(246, 198, 64)
-        val shift = (foamFrame and 1) * 2
+    ) = MultiLayerPixelRasterizer.rasterizeEnhancedSkyChunk(
+        out = out,
+        dl = dl,
+        seed = seed,
+        sx = sx,
+        sy = sy,
+        ex = ex,
+        ey = ey,
+        darkTheme = darkTheme,
+        animFrame = foamFrame
+    )
 
-        for (ty in sy until ey) {
-            val oy = (ty - sy) * TILE
-            for (tx in sx until ex) {
-                val ox = (tx - sx) * TILE
-                val tk = dl.tileAt(tx, ty)
-                for (py in 0 until TILE) {
-                    val rowOff = (oy + py) * outW + ox
-                    for (px in 0 until TILE) {
-                        var col = if (((px + py) and 3) == 0) skyAlt else skyBase
-                        when (tk) {
-                            LayerTileKind.CLOUD_BANK -> {
-                                val dx = px - 7
-                                val dy = py - 8
-                                if (dx * dx + dy * dy <= 42) col = if (py > 10) cloudShade else cloudBody
-                            }
-                            LayerTileKind.WIND_CURRENT -> {
-                                if ((py == 5 || py == 10) && ((px + shift) and 7) < 5) col = cloudBody
-                            }
-                            LayerTileKind.FLOATING_ISLAND -> {
-                                if (py in 2..9 && px in 2..13) col = islandTop
-                                else if (py in 10..13 && px in 4..11) col = islandRock
-                            }
-                            LayerTileKind.SKY_ROOST -> {
-                                if (py in 2..13 && px in 2..13) col = islandTop
-                                val dx = px - 7
-                                val dy = py - 7
-                                if (dx * dx + dy * dy in 6..18) col = roostGold
-                            }
-                            LayerTileKind.STORM_SQUALL -> {
-                                val dx = px - 7
-                                val dy = py - 7
-                                if (dx * dx + dy * dy <= 44) col = DsPixelPalettes.rgb(52, 62, 86)
-                                if (py in 6..11 && px == 7 + (py % 2)) col = roostGold
-                            }
-                            else -> Unit
-                        }
-                        out[rowOff + px] = col
-                    }
-                }
-            }
-        }
-    }
-
-    /** Crisp pixel-art Underground Layer chunk (dithered cavern rock, rails, crystal veins, magma vents). */
+    /** Crisp pixel-art Underground Layer chunk (delegates to MultiLayerPixelRasterizer with optional lantern lighting). */
     fun rasterizeUndergroundChunk(
         out: IntArray,
         dl: DerivedLayerMap,
@@ -516,64 +571,21 @@ object DsPixelChunkRasterizer {
         sy: Int,
         ex: Int,
         ey: Int,
-        darkTheme: Boolean
-    ) {
-        val outW = (ex - sx) * TILE
-        val rockBase = if (darkTheme) DsPixelPalettes.rgb(34, 32, 42) else DsPixelPalettes.rgb(74, 68, 64)
-        val rockHi = if (darkTheme) DsPixelPalettes.rgb(52, 48, 62) else DsPixelPalettes.rgb(102, 94, 86)
-        val floorCol = if (darkTheme) DsPixelPalettes.rgb(58, 52, 50) else DsPixelPalettes.rgb(116, 102, 88)
-        val railCol = DsPixelPalettes.rgb(214, 222, 232)
-        val crystalCol = DsPixelPalettes.rgb(104, 232, 246)
-        val crystalHi = DsPixelPalettes.rgb(216, 250, 255)
-        val magmaCol = DsPixelPalettes.rgb(246, 118, 38)
-        val magmaCore = DsPixelPalettes.rgb(255, 214, 92)
-        val fossilCol = DsPixelPalettes.rgb(236, 218, 174)
-        val lakeCol = DsPixelPalettes.rgb(42, 134, 198)
-
-        for (ty in sy until ey) {
-            val oy = (ty - sy) * TILE
-            for (tx in sx until ex) {
-                val ox = (tx - sx) * TILE
-                val tk = dl.tileAt(tx, ty)
-                val h = DsPixelPalettes.hash256(tx, ty, seed xor 0x3C47L)
-                for (py in 0 until TILE) {
-                    val rowOff = (oy + py) * outW + ox
-                    for (px in 0 until TILE) {
-                        var col = if (tk == LayerTileKind.SOLID_ROCK) {
-                            if ((px + py + (h and 3)) % 9 == 0) rockHi else rockBase
-                        } else {
-                            if (((px * 3 + py) and 7) == 0) rockHi else floorCol
-                        }
-                        when (tk) {
-                            LayerTileKind.TUNNEL_RAIL -> {
-                                if (py == 5 || py == 10) col = railCol
-                                else if (py in 4..11 && (px % 4 == 0)) col = DsPixelPalettes.trunkLight
-                            }
-                            LayerTileKind.CRYSTAL_VEIN -> {
-                                val dist = kotlin.math.abs(px - 7) + kotlin.math.abs(py - 7)
-                                if (dist <= 4) col = if (px <= 7 && py <= 7) crystalHi else crystalCol
-                            }
-                            LayerTileKind.FOSSIL_BED -> {
-                                val dx = px - 7
-                                val dy = py - 7
-                                val d2 = dx * dx + dy * dy
-                                if (d2 in 5..14 || d2 <= 2) col = fossilCol
-                            }
-                            LayerTileKind.MAGMA_VENT -> {
-                                val dx = px - 7
-                                val dy = py - 7
-                                val d2 = dx * dx + dy * dy
-                                if (d2 <= 10) col = magmaCore else if (d2 <= 24) col = magmaCol
-                            }
-                            LayerTileKind.SUB_LAKE -> {
-                                col = if (py % 6 == 2 && px in 3..9) crystalHi else lakeCol
-                            }
-                            else -> Unit
-                        }
-                        out[rowOff + px] = col
-                    }
-                }
-            }
-        }
-    }
+        darkTheme: Boolean,
+        animFrame: Int = 0,
+        lanternTileX: Int = -1,
+        lanternTileY: Int = -1
+    ) = MultiLayerPixelRasterizer.rasterizeEnhancedUndergroundChunk(
+        out = out,
+        dl = dl,
+        seed = seed,
+        sx = sx,
+        sy = sy,
+        ex = ex,
+        ey = ey,
+        darkTheme = darkTheme,
+        animFrame = animFrame,
+        lanternTileX = lanternTileX,
+        lanternTileY = lanternTileY
+    )
 }

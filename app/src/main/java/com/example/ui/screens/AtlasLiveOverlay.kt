@@ -189,7 +189,7 @@ internal fun RegionLiveOverlay(
 
         // 1b. Species & Zone Finder highlight beacons
         if (activeLayer == AtlasMapLayer.SURFACE && finderHit != null && !finderHit.isEmpty) {
-            val pulse = if (shouldTick) 1f + 0.18f * sin(beaconPhase * 6.28f).toFloat() else 1f
+            val pulse = if (shouldTick) 1f + 0.18f * sin(beaconPhase * 6.28f) else 1f
             finderHit.matchingZones.forEach { z ->
                 val cx = imgLeft + (z.centroidX + 0.5f) * tileW
                 val cy = imgTop + (z.centroidY + 0.5f) * tileH
@@ -240,6 +240,28 @@ internal fun RegionLiveOverlay(
                         drawLine(Color(0xFFFDE68A).copy(alpha = 0.32f), Offset(fx, fy), Offset(fx + 26f, fy + 3f), strokeWidth = 2f)
                     }
                 }
+            } else if (weather == RegionWeather.SUN && artStyle == AtlasArtStyle.PIXEL_DS) {
+                val shift = beaconPhase * 80f
+                for (i in 0 until 3) {
+                    val sx = ((i * size.width * 0.36f + shift) % (size.width + 100f)) - 60f
+                    for (step in 0 until 4) {
+                        val y = step * (size.height / 4f)
+                        drawRect(
+                            color = Color(0xFFFEF08A).copy(alpha = 0.06f),
+                            topLeft = Offset(sx - step * 20f, y),
+                            size = Size(30f, size.height / 4f + 2f)
+                        )
+                    }
+                }
+            } else if (weather == RegionWeather.MIST && artStyle == AtlasArtStyle.PIXEL_DS) {
+                for (i in 0 until 5) {
+                    val mx = ((i * 180f + beaconPhase * 90f) % (size.width + 140f)) - 100f
+                    val my = (i + 0.5f) * (size.height / 5f)
+                    drawRect(Color(0xFFE2E8F0).copy(alpha = 0.14f), Offset(mx, my), Size(120f, 18f))
+                }
+            }
+            if (weather == RegionWeather.STORM && artStyle == AtlasArtStyle.PIXEL_DS && beaconPhase > 0.94f) {
+                drawRect(Color.White.copy(alpha = 0.18f))
             }
         }
 
@@ -332,7 +354,7 @@ internal fun RegionLiveOverlay(
             }
         }
 
-        // 6. Viewport-culled Mass Outbreaks
+        // 6. Viewport-culled Mass Outbreaks with DS pixel shiny twinkle
         outbreaks.forEach { ob ->
             if (!gmView && !region.isExplored(ob.tileX, ob.tileY)) return@forEach
             val ox = imgLeft + (ob.tileX + 0.5f) * tileW
@@ -341,6 +363,34 @@ internal fun RegionLiveOverlay(
             drawCircle(amberCol.copy(alpha = (1f - beaconPhase) * 0.7f), 14f + beaconPhase * 24f, Offset(ox, oy), style = Stroke(3f))
             drawCircle(Color.White, 10f, Offset(ox, oy))
             drawCircle(emeraldCol, 7.5f, Offset(ox, oy))
+            // Crisp 4-point DS pixel shiny star orbiting outbreak marker
+            val ang = actorPhase * 6.283f + ob.tileX
+            val sx = ox + kotlin.math.cos(ang.toDouble()).toFloat() * 14f
+            val sy = oy + kotlin.math.sin(ang.toDouble()).toFloat() * 14f
+            val starR = if (beaconPhase < 0.5f) 5f else 3f
+            drawRect(Color(0xFFFEF08A), Offset(sx - starR, sy - 1.5f), androidx.compose.ui.geometry.Size(starR * 2f, 3f))
+            drawRect(Color(0xFFFEF08A), Offset(sx - 1.5f, sy - starR), androidx.compose.ui.geometry.Size(3f, starR * 2f))
+        }
+
+        // 6b. Ambient migrating DS pixel bird flocks (zero allocations, lightweight)
+        if (activeLayer != AtlasMapLayer.UNDERGROUND) {
+            val flockCount = if (activeLayer == AtlasMapLayer.SKY) 6 else 4
+            val flapUp = ((actorPhase * 12f).toInt() and 1) == 0
+            val birdCol = if (activeLayer == AtlasMapLayer.SKY) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+            for (fi in 0 until flockCount) {
+                val baseFx = ((actorPhase * region.width + fi * (region.width / flockCount.toFloat())) % region.width)
+                val baseFy = (((region.seed.toInt() and 63) + fi * 17) % region.height.coerceAtLeast(16)).toFloat()
+                val bx = imgLeft + baseFx * tileW
+                val by = imgTop + baseFy * tileH + kotlin.math.sin((actorPhase * 6.283f + fi).toDouble()).toFloat() * 10f
+                if (bx !in -40f..(size.width + 40f) || by !in -40f..(size.height + 40f)) continue
+                for (bi in 0 until 3) {
+                    val ox = bx - bi * 10f
+                    val oy = by + (if (bi == 1) -5f else if (bi == 2) 5f else 0f)
+                    val wy = if (flapUp) -3f else 2f
+                    drawLine(birdCol, Offset(ox - 4f, oy + wy), Offset(ox, oy), strokeWidth = 2f)
+                    drawLine(birdCol, Offset(ox, oy), Offset(ox + 4f, oy + wy), strokeWidth = 2f)
+                }
+            }
         }
 
         // 7-9. Surface-only ferries, roaming legendaries, and POI markers

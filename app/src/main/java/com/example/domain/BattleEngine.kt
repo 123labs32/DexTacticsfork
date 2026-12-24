@@ -4,402 +4,6 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.random.Random
 
-enum class BattleSideId { SIDE_A, SIDE_B }
-
-enum class BattleFormat(
-    val label: String,
-    val activeSlots: Int,
-    val sideATrainers: Int = 1,
-    val sideBTrainers: Int = 1
-) {
-    SINGLES("1v1 Singles", 1, 1, 1),
-    DOUBLES("2v2 Doubles", 2, 1, 1),
-    TWO_VS_ONE("2v1 Team", 2, 2, 1),
-    MULTI_2V2("2v2 Multi", 2, 2, 2);
-
-    val isMultiOrDoubles: Boolean get() = activeSlots == 2
-}
-
-enum class BattleSlotId(val side: BattleSideId, val position: Int, val label: String) {
-    A1(BattleSideId.SIDE_A, 0, "A1"),
-    A2(BattleSideId.SIDE_A, 1, "A2"),
-    B1(BattleSideId.SIDE_B, 0, "B1"),
-    B2(BattleSideId.SIDE_B, 1, "B2");
-
-    companion object {
-        fun forSide(side: BattleSideId, format: BattleFormat): List<BattleSlotId> = when (side) {
-            BattleSideId.SIDE_A -> if (format.activeSlots == 1) listOf(A1) else listOf(A1, A2)
-            BattleSideId.SIDE_B -> if (format.activeSlots == 1) listOf(B1) else listOf(B1, B2)
-        }
-    }
-}
-
-data class SideHazards(
-    val stealthRock: Boolean = false,
-    val spikesLayers: Int = 0,
-    val toxicSpikesLayers: Int = 0,
-    val stickyWeb: Boolean = false
-) {
-    val hasAny: Boolean get() = stealthRock || spikesLayers > 0 || toxicSpikesLayers > 0 || stickyWeb
-    fun summaryChips(): List<String> = buildList {
-        if (stealthRock) add("SR")
-        if (spikesLayers > 0) add("SPK×$spikesLayers")
-        if (toxicSpikesLayers > 0) add("TSPK×$toxicSpikesLayers")
-        if (stickyWeb) add("WEB")
-    }
-}
-
-data class BattleMoveSlot(
-    val apiName: String,
-    val displayName: String,
-    val type: PokeType,
-    val category: MoveCategory,
-    val power: Int?,
-    val accuracy: Int?,
-    val maxPp: Int,
-    val currentPp: Int,
-    val priority: Int = 0,
-    val targetApiName: String = "selected-pokemon",
-    // PokéAPI enrichment metadata
-    val ailment: MajorStatus = MajorStatus.NONE,
-    val ailmentChancePct: Int = 0,
-    val inflictsConfusion: Boolean = false,
-    val flinchChancePct: Int = 0,
-    val statChanges: List<StatStageChange> = emptyList(),
-    val drainPct: Int = 0,
-    val healingPct: Int = 0,
-    val minHits: Int = 1,
-    val maxHits: Int = 1,
-    val critRate: Int = 0
-) {
-    val effectSpec: MoveEffectSpec get() = MoveEffectsCatalog.resolveSpec(this)
-    val supportLevel: MoveSupportLevel get() = effectSpec.supportLevel
-    val supportNote: String get() = effectSpec.supportNote
-
-    val isSpreadMove: Boolean
-        get() = effectSpec.isSpread ||
-            targetApiName in setOf("all-opponents", "all-other-pokemon", "all-pokemon") ||
-            BattleEffectsRegistry.isKnownSpreadMove(apiName)
-
-    companion object {
-        fun fromMoveDetail(detail: MoveDetail, overrideCurrentPp: Int? = null): BattleMoveSlot {
-            val basePp = (detail.pp ?: 15).coerceAtLeast(1)
-            return BattleMoveSlot(
-                apiName = detail.apiName,
-                displayName = detail.displayName,
-                type = detail.type,
-                category = detail.category,
-                power = detail.power,
-                accuracy = detail.accuracy,
-                maxPp = basePp,
-                currentPp = (overrideCurrentPp ?: basePp).coerceIn(0, basePp),
-                priority = detail.priority,
-                targetApiName = detail.targetApiName,
-                ailment = detail.ailment,
-                ailmentChancePct = detail.ailmentChancePct,
-                inflictsConfusion = detail.inflictsConfusion,
-                flinchChancePct = detail.flinchChancePct,
-                statChanges = detail.statChanges,
-                drainPct = detail.drainPct,
-                healingPct = detail.healingPct,
-                minHits = detail.minHits,
-                maxHits = detail.maxHits,
-                critRate = detail.critRate
-            )
-        }
-    }
-}
-
-data class BattleUnit(
-    val pokemonId: Int,
-    val name: String,
-    val types: List<PokeType>,
-    val level: Int,
-    val nature: Nature,
-    val ability: String,
-    val baseStats: StatsBlock,
-    val ivs: StatsBlock,
-    val evs: StatsBlock,
-    val moves: List<BattleMoveSlot>,
-    val currentHp: Int,
-    val heldItem: HeldItem = HeldItem.NONE,
-    val itemConsumed: Boolean = false,
-    val teraType: PokeType? = null,
-    val isTerastallized: Boolean = false,
-    val status: MajorStatus = MajorStatus.NONE,
-    val toxicCounter: Int = 1,
-    val sleepTurnsLeft: Int = 0,
-    val stageAtk: Int = 0,
-    val stageDef: Int = 0,
-    val stageSpa: Int = 0,
-    val stageSpd: Int = 0,
-    val stageSpe: Int = 0,
-    val stageAcc: Int = 0,
-    val stageEva: Int = 0,
-    val lockedMoveIndex: Int? = null,
-    val linkedTeamMemberId: Long? = null,
-    val isProtected: Boolean = false,
-    val protectKind: ProtectKind = ProtectKind.NONE,
-    val consecutiveProtectCount: Int = 0,
-    val flashFireBoosted: Boolean = false,
-    // Phase 1 volatile states
-    val flinched: Boolean = false,
-    val hasActedThisTurn: Boolean = false,
-    val substituteHp: Int = 0,
-    val leechSeeded: Boolean = false,
-    val tauntTurns: Int = 0,
-    val encoreTurns: Int = 0,
-    val encoredMoveIndex: Int? = null,
-    val disableTurns: Int = 0,
-    val disabledMoveIndex: Int? = null,
-    val yawnPending: Int = 0, // 2 = drowsy now, 1 = falls asleep end of this turn
-    val confusionTurns: Int = 0,
-    val roostedThisTurn: Boolean = false,
-    val chargingMoveIndex: Int? = null,
-    val lastUsedMoveIndex: Int? = null,
-    val turnsOnField: Int = 0,
-    val helpingHandActive: Boolean = false,
-    val gender: PokemonGender = PokemonGender.UNKNOWN,
-    val isShiny: Boolean = false,
-    val canEvolve: Boolean = true,
-    val maxHpBonusPct: Int = 0
-) {
-    val stats: StatsBlock = MainlineMechanics.calculateStats(baseStats, ivs, evs, level, nature, pokemonId)
-
-    val maxHp: Int
-        get() = if (maxHpBonusPct > 0) (stats.hp * (1.0 + maxHpBonusPct / 100.0)).toInt().coerceAtLeast(1)
-        else stats.hp.coerceAtLeast(1)
-    val isFainted: Boolean get() = currentHp <= 0
-    val effectiveTypes: List<PokeType>
-        get() {
-            val base = if (isTerastallized && teraType != null) listOf(teraType) else types
-            if (!roostedThisTurn) return base
-            val withoutFlying = base.filterNot { it == PokeType.FLYING }
-            return withoutFlying.ifEmpty { listOf(PokeType.NORMAL) }
-        }
-    val activeItem: HeldItem get() = if (itemConsumed) HeldItem.NONE else heldItem
-    fun displayArtwork(shiny: Boolean = isShiny): String = artworkUrlFor(pokemonId, shiny)
-    val artworkUrl: String get() = artworkUrlFor(pokemonId, isShiny)
-
-    val effectiveSpeed: Int
-        get() = MainlineMechanics.calculateEffectiveSpeed(
-            rawSpeed = stats.spe,
-            stage = stageSpe,
-            heldItem = activeItem,
-            isParalyzed = status == MajorStatus.PARALYSIS,
-            hasTailwind = false
-        )
-
-    fun stageFor(stat: BattleStatKind): Int = when (stat) {
-        BattleStatKind.ATK -> stageAtk
-        BattleStatKind.DEF -> stageDef
-        BattleStatKind.SPA -> stageSpa
-        BattleStatKind.SPD -> stageSpd
-        BattleStatKind.SPE -> stageSpe
-        BattleStatKind.ACC -> stageAcc
-        BattleStatKind.EVA -> stageEva
-    }
-
-    fun withStageDelta(stat: BattleStatKind, delta: Int): Pair<BattleUnit, Int> {
-        val current = stageFor(stat)
-        val next = (current + delta).coerceIn(-6, 6)
-        val applied = next - current
-        val updated = when (stat) {
-            BattleStatKind.ATK -> copy(stageAtk = next)
-            BattleStatKind.DEF -> copy(stageDef = next)
-            BattleStatKind.SPA -> copy(stageSpa = next)
-            BattleStatKind.SPD -> copy(stageSpd = next)
-            BattleStatKind.SPE -> copy(stageSpe = next)
-            BattleStatKind.ACC -> copy(stageAcc = next)
-            BattleStatKind.EVA -> copy(stageEva = next)
-        }
-        return updated to applied
-    }
-
-    /** Returns formatted stage badges like "+2 ATK", "-1 SPE" for the battle HUD. */
-    fun statStageChips(): List<Pair<String, Boolean>> = buildList {
-        BattleStatKind.entries.forEach { stat ->
-            val v = stageFor(stat)
-            if (v != 0) {
-                val sign = if (v > 0) "+" else ""
-                add("$sign$v ${stat.shortLabel}" to (v > 0))
-            }
-        }
-    }
-
-    /** Returns concise volatile status chips for the battle HUD. */
-    fun volatileChips(): List<String> = buildList {
-        if (isProtected) {
-            add(
-                when (protectKind) {
-                    ProtectKind.SPIKY_SHIELD -> "SPIKY"
-                    ProtectKind.KINGS_SHIELD -> "KING"
-                    ProtectKind.BANEFUL_BUNKER -> "BUNKER"
-                    else -> "PROT"
-                }
-            )
-        }
-        if (substituteHp > 0) add("SUB $substituteHp")
-        if (leechSeeded) add("SEED")
-        if (tauntTurns > 0) add("TAUNT $tauntTurns")
-        if (encoreTurns > 0) add("ENC $encoreTurns")
-        if (disableTurns > 0) add("DIS $disableTurns")
-        if (yawnPending > 0) add("YAWN")
-        if (confusionTurns > 0) add("CONF")
-        if (roostedThisTurn) add("ROOST")
-        if (helpingHandActive) add("HH 1.5×")
-        if (chargingMoveIndex != null) add("CHRG")
-    }
-
-    fun resetStagesAndLock(): BattleUnit = copy(
-        stageAtk = 0, stageDef = 0, stageSpa = 0, stageSpd = 0, stageSpe = 0,
-        stageAcc = 0, stageEva = 0,
-        lockedMoveIndex = null, toxicCounter = 1, isProtected = false,
-        protectKind = ProtectKind.NONE, consecutiveProtectCount = 0,
-        flinched = false, hasActedThisTurn = false,
-        substituteHp = 0, leechSeeded = false, tauntTurns = 0,
-        encoreTurns = 0, encoredMoveIndex = null,
-        disableTurns = 0, disabledMoveIndex = null,
-        yawnPending = 0, confusionTurns = 0, roostedThisTurn = false,
-        chargingMoveIndex = null, lastUsedMoveIndex = null,
-        turnsOnField = 0, helpingHandActive = false
-    )
-}
-
-data class BattleSideState(
-    val id: BattleSideId,
-    val trainerLabel: String,
-    val roster: List<BattleUnit>,
-    val activeIndex: Int = 0,
-    val activeIndex2: Int? = null, // Used in 2v2 Doubles
-    val tailwindTurns: Int = 0,
-    val reflectTurns: Int = 0,
-    val lightScreenTurns: Int = 0,
-    val auroraVeilTurns: Int = 0,
-    val hazards: SideHazards = SideHazards(),
-    val hasUsedTera: Boolean = false,
-    val wideGuardActive: Boolean = false,
-    val quickGuardActive: Boolean = false,
-    val trainers: List<BattleTrainerState> = emptyList()
-) {
-    val activeUnit: BattleUnit? get() = unitFor(0)
-    val activeUnit2: BattleUnit? get() = unitFor(1)
-
-    fun activeIndexFor(pos: Int): Int? =
-        if (trainers.isNotEmpty()) trainerAt(pos).activeIndexFor(localSlotOffset(pos))
-        else if (pos == 0) activeIndex else activeIndex2
-
-    fun unitFor(pos: Int): BattleUnit? =
-        if (trainers.isNotEmpty()) trainerAt(pos).unitFor(localSlotOffset(pos))
-        else activeIndexFor(pos)?.let { roster.getOrNull(it) }
-
-    fun trainerLabelFor(pos: Int): String =
-        if (trainers.isNotEmpty()) trainerAt(pos).label else trainerLabel
-
-    fun healthyBenchIndices(format: BattleFormat): List<Int> {
-        val activeSet = buildSet {
-            add(activeIndex)
-            if (format.activeSlots == 2 && activeIndex2 != null) add(activeIndex2)
-        }
-        return roster.indices.filter { it !in activeSet && !roster[it].isFainted }
-    }
-
-    val healthyBenchIndices: List<Int>
-        get() = healthyBenchIndices(if (activeIndex2 != null) BattleFormat.DOUBLES else BattleFormat.SINGLES)
-
-    val allFainted: Boolean get() =
-        if (trainers.isNotEmpty()) trainers.all { it.allFainted }
-        else roster.isNotEmpty() && roster.all { it.isFainted }
-
-    val faintedCount: Int get() =
-        if (trainers.isNotEmpty()) trainers.sumOf { it.faintedCount }
-        else roster.count { it.isFainted }
-}
-
-sealed interface BattleAction {
-    data class UseMove(
-        val moveIndex: Int,
-        val terastallize: Boolean = false,
-        val targetSlot: BattleSlotId? = null
-    ) : BattleAction
-    data class SwitchTo(val unitIndex: Int) : BattleAction
-    data object Pass : BattleAction
-}
-
-data class BattleFieldState(
-    val weather: Weather = Weather.NONE,
-    val terrain: Terrain = Terrain.NONE,
-    val trickRoomTurns: Int = 0,
-    val turnNumber: Int = 1
-)
-
-enum class BattleEventTone { NEUTRAL, SIDE_A, SIDE_B, SUPER, RESIST, ITEM, STATUS, KO, TERA, ABILITY, HAZARD }
-
-data class BattleNarrativeEvent(
-    val id: Long,
-    val turn: Int,
-    val text: String,
-    val tone: BattleEventTone = BattleEventTone.NEUTRAL
-)
-
-data class BattleAnimCue(
-    val sequence: Long = 0L,
-    val attackerSlot: BattleSlotId? = null,
-    val hitSlots: List<BattleSlotId> = emptyList(),
-    val teraSlots: List<BattleSlotId> = emptyList(),
-    val bannerText: String? = null
-)
-
-data class BattleArenaState(
-    val format: BattleFormat = BattleFormat.SINGLES,
-    val sideA: BattleSideState = BattleSideState(BattleSideId.SIDE_A, "Blue Side", emptyList()),
-    val sideB: BattleSideState = BattleSideState(BattleSideId.SIDE_B, "Red Side", emptyList()),
-    val field: BattleFieldState = BattleFieldState(),
-    val isBattleActive: Boolean = false,
-    val pendingActions: Map<BattleSlotId, BattleAction> = emptyMap(),
-    val selectingSlot: BattleSlotId = BattleSlotId.A1,
-    val forcedSwitchSlots: List<BattleSlotId> = emptyList(),
-    val winner: BattleSideId? = null,
-    val events: List<BattleNarrativeEvent> = emptyList(),
-    val nextEventId: Long = 1L,
-    val showDamagePreview: Boolean = true,
-    val animCue: BattleAnimCue = BattleAnimCue(),
-    val canUndo: Boolean = false,
-    val rng: BattleRngState = BattleRngState(),
-    val twoVsOneBalance: TwoVsOneBalanceConfig = TwoVsOneBalanceConfig.DEFAULT,
-    val gm: GameMasterState = GameMasterState(),
-    val ruleset: BattleRulesetConfig = BattleRulesetConfig.DEFAULT,
-    val aiDifficulty: AiDifficulty = AiDifficulty.OFF,
-    val passAndPlay: Boolean = false,
-    val animationSpeed: Float = 1.0f
-) {
-    // Convenience properties for Singles backwards compatibility
-    val pendingActionA: BattleAction? get() = pendingActions[BattleSlotId.A1]
-    val pendingActionB: BattleAction? get() = pendingActions[BattleSlotId.B1]
-    val mustSwitchA: Boolean get() = BattleSlotId.A1 in forcedSwitchSlots || BattleSlotId.A2 in forcedSwitchSlots
-    val mustSwitchB: Boolean get() = BattleSlotId.B1 in forcedSwitchSlots || BattleSlotId.B2 in forcedSwitchSlots
-    val selectingSide: BattleSideId get() = selectingSlot.side
-
-    fun unitAt(slot: BattleSlotId): BattleUnit? {
-        val side = if (slot.side == BattleSideId.SIDE_A) sideA else sideB
-        return side.unitFor(slot.position)
-    }
-
-    fun sideOf(slot: BattleSlotId): BattleSideState =
-        if (slot.side == BattleSideId.SIDE_A) sideA else sideB
-
-    fun activeSlots(): List<BattleSlotId> =
-        BattleSlotId.forSide(BattleSideId.SIDE_A, format) + BattleSlotId.forSide(BattleSideId.SIDE_B, format)
-
-    fun allLivingSlotsReady(): Boolean {
-        val needed = activeSlots().filter {
-            unitAt(it)?.isFainted == false &&
-                (aiDifficulty == AiDifficulty.OFF || it.side == BattleSideId.SIDE_A)
-        }
-        return needed.all { pendingActions.containsKey(it) }
-    }
-}
-
 /**
  * Pure Kotlin data-driven battle engine supporting:
  * - 1v1 Singles AND 2v2 Doubles (spread 0.75× damage, redirection, Helping Hand, Wide/Quick Guard)
@@ -407,6 +11,10 @@ data class BattleArenaState(
  * - Protect / Detect / Spiky Shield / King's Shield / Baneful Bunker (1/3^n decay)
  * - Substitute, Leech Seed, Taunt, Encore, Disable, Yawn, Confusion, Roost, Roar, Fake Out
  * - Multi-hit, charge moves, pivot switching, entry hazards, screens, Tailwind, Trick Room
+ * - Expanded competitive moves: Belly Drum, Haze, Clear Smog, Pain Split, Court Change, Knock Off,
+ *   Trick/Switcheroo, Destiny Bond, Perish Song, Future Sight, Dragon Tail/Circle Throw,
+ *   Body Press, Foul Play, Psyshock, Freeze-Dry, Weather Ball, Terrain Pulse, Hex, Facade,
+ *   Acrobatics, Stored Power/Power Trip, Seismic Toss/Night Shade, Endeavor, Final Gambit, Sucker Punch
  * - Seeded immutable BattleRngState for exact deterministic Undo & Replays
  */
 object BattleEngine {
@@ -445,27 +53,51 @@ object BattleEngine {
         val atkTera = if (terastallizeNow && attacker.teraType != null) attacker.teraType
         else if (attacker.isTerastallized) attacker.teraType else null
         val defTera = if (defender.isTerastallized) defender.teraType else null
-        val atkStage = if (move.category == MoveCategory.PHYSICAL) attacker.stageAtk else attacker.stageSpa
-        val defStage = if (move.category == MoveCategory.PHYSICAL) defender.stageDef else defender.stageSpd
+        val effMoveType = BattleMoveHelpers.resolveEffectiveMoveType(move, field)
+        val effPower = BattleMoveHelpers.resolveEffectivePower(move, attacker, defender, field)
+        val fixedDmg = BattleMoveHelpers.fixedDamageOverride(move, attacker, defender)
+        if (fixedDmg != null) {
+            val rolls = List(16) { fixedDmg }
+            val maxPct = (fixedDmg * 100.0 / defender.maxHp.coerceAtLeast(1)).coerceAtLeast(0.0)
+            return DamageResult(
+                rolls = rolls,
+                minDamage = fixedDmg,
+                maxDamage = fixedDmg,
+                minPercent = maxPct,
+                maxPercent = maxPct,
+                typeEffectiveness = 1.0,
+                stabMultiplier = 1.0,
+                weatherMultiplier = 1.0,
+                terrainMultiplier = 1.0,
+                critMultiplier = 1.0,
+                itemMultiplier = 1.0,
+                burnApplied = false,
+                screenApplied = false,
+                koSummary = if (fixedDmg >= defender.currentHp) "Guaranteed KO" else "Fixed $fixedDmg HP",
+                isStatusMove = false,
+                formulaBreakdown = "Fixed damage ($fixedDmg HP)",
+                ohkoChancePct = if (fixedDmg >= defender.currentHp) 100 else 0
+            )
+        }
         val screen = defenderSide.auroraVeilTurns > 0 ||
-            (move.category == MoveCategory.PHYSICAL && defenderSide.reflectTurns > 0) ||
-            (move.category == MoveCategory.SPECIAL && defenderSide.lightScreenTurns > 0)
-
-        return MainlineMechanics.calculateDamage(
+            ((move.category == MoveCategory.PHYSICAL || move.effectSpec.targetsPhysicalDef) && defenderSide.reflectTurns > 0) ||
+            (move.category == MoveCategory.SPECIAL && !move.effectSpec.targetsPhysicalDef && defenderSide.lightScreenTurns > 0)
+        val (atkPair, defPair) = BattleMoveHelpers.resolveCalcStats(move, attacker, defender, attacker.stats, defender.stats)
+        val baseRes = MainlineMechanics.calculateDamage(
             attackerLevel = attacker.level,
-            attackerStats = attacker.stats,
+            attackerStats = atkPair.first,
             attackerTypes = attacker.types,
-            defenderStats = defender.stats,
+            defenderStats = defPair.first,
             defenderTypes = if (defender.roostedThisTurn) defender.effectiveTypes else defender.types,
-            moveType = move.type,
+            moveType = effMoveType,
             moveCategory = move.category,
-            movePower = move.power ?: 0,
-            attackStage = atkStage,
-            defenseStage = defStage,
+            movePower = effPower,
+            attackStage = atkPair.second,
+            defenseStage = defPair.second,
             weather = field.weather,
             terrain = field.terrain,
             isCritical = move.effectSpec.alwaysCrit,
-            isBurned = attacker.status == MajorStatus.BURN,
+            isBurned = attacker.status == MajorStatus.BURN && !move.effectSpec.doublesOnBurnParPsn,
             hasScreen = screen,
             attackerItem = attacker.activeItem,
             defenderItem = defender.activeItem,
@@ -482,6 +114,25 @@ object BattleEngine {
             helpingHandActive = attacker.helpingHandActive,
             supremeOverlordFainted = attackerSide?.faintedCount ?: 0
         )
+        val adjEff = BattleMoveHelpers.adjustedTypeEffectiveness(
+            baseRes.typeEffectiveness,
+            move.effectSpec,
+            if (defender.isTerastallized && defender.teraType != null) listOf(defender.teraType) else defender.types
+        )
+        return if (adjEff != baseRes.typeEffectiveness && baseRes.typeEffectiveness > 0.0) {
+            val scale = adjEff / baseRes.typeEffectiveness
+            val newRolls = baseRes.rolls.map { (it * scale).toInt().coerceAtLeast(1) }
+            val minD = newRolls.first()
+            val maxD = newRolls.last()
+            baseRes.copy(
+                rolls = newRolls,
+                minDamage = minD,
+                maxDamage = maxD,
+                minPercent = minD * 100.0 / defender.maxHp.coerceAtLeast(1),
+                maxPercent = maxD * 100.0 / defender.maxHp.coerceAtLeast(1),
+                typeEffectiveness = adjEff
+            )
+        } else baseRes
     }
 
     /** Backwards-compatible Singles entry point used in unit tests and quick calls. */
@@ -1185,7 +836,74 @@ object BattleEngine {
                     continue
                 }
 
-                // Pure self stat-boost moves (Swords Dance, Nasty Plot, Dragon Dance, Calm Mind, etc.)
+                // Belly Drum: -50% max HP, +6 Atk
+                if (spec.isBellyDrum) {
+                    val cost = (atk.maxHp / 2).coerceAtLeast(1)
+                    if (atk.currentHp <= cost || atk.stageAtk >= 6) {
+                        log("But it failed! ${atk.name} couldn't use Belly Drum.", BattleEventTone.NEUTRAL)
+                    } else {
+                        setUnit(actorSlot, atk.copy(currentHp = atk.currentHp - cost, stageAtk = 6))
+                        log("${atk.name} cut its own HP (-$cost) and maximized Attack (+6)!", BattleEventTone.STATUS)
+                    }
+                    continue
+                }
+
+                // Haze: reset all active stat stages
+                if (spec.resetsAllStatStages) {
+                    state.activeSlots().forEach { s ->
+                        getUnit(s)?.takeIf { !it.isFainted }?.let { u ->
+                            setUnit(s, u.copy(stageAtk = 0, stageDef = 0, stageSpa = 0, stageSpd = 0, stageSpe = 0, stageAcc = 0, stageEva = 0))
+                        }
+                    }
+                    log("All stat changes were eliminated!", BattleEventTone.STATUS)
+                    continue
+                }
+
+                // Court Change: swap hazards, screens, and Tailwind
+                if (spec.isCourtChange) {
+                    val newA = atkSide.copy(
+                        hazards = oppSide.hazards,
+                        reflectTurns = oppSide.reflectTurns,
+                        lightScreenTurns = oppSide.lightScreenTurns,
+                        auroraVeilTurns = oppSide.auroraVeilTurns,
+                        tailwindTurns = oppSide.tailwindTurns
+                    )
+                    val newB = oppSide.copy(
+                        hazards = atkSide.hazards,
+                        reflectTurns = atkSide.reflectTurns,
+                        lightScreenTurns = atkSide.lightScreenTurns,
+                        auroraVeilTurns = atkSide.auroraVeilTurns,
+                        tailwindTurns = atkSide.tailwindTurns
+                    )
+                    setSide(newA)
+                    setSide(newB)
+                    log("${atk.name} swapped the battle effects on each side!", BattleEventTone.HAZARD)
+                    continue
+                }
+
+                // Destiny Bond
+                if (spec.isDestinyBond) {
+                    setUnit(actorSlot, atk.copy(destinyBondActive = true))
+                    log("${atk.name} is trying to take its foe down with it!", BattleEventTone.STATUS)
+                    continue
+                }
+
+                // Perish Song
+                if (spec.isPerishSong) {
+                    state.activeSlots().forEach { s ->
+                        getUnit(s)?.takeIf { !it.isFainted && it.perishCount == 0 }?.let { u ->
+                            setUnit(s, u.copy(perishCount = 3))
+                        }
+                    }
+                    log("All Pokémon hearing the song will faint in 3 turns!", BattleEventTone.STATUS)
+                    continue
+                }
+
+                // Pure self stat-boost moves (Swords Dance, Nasty Plot, Dragon Dance, Calm Mind, Tidy Up, etc.)
+                if (spec.clearsOwnHazards && move.category == MoveCategory.STATUS && atkSide.hazards.hasAny) {
+                    setSide(atkSide.copy(hazards = SideHazards()))
+                    log("${atk.name} cleared hazards from its side!", BattleEventTone.HAZARD)
+                }
                 val selfChanges = spec.statChanges.filter { it.targetSelf }
                 if (selfChanges.isNotEmpty() && !spec.isSwitchPivot) {
                     selfChanges.forEach { sc -> applyStageChange(actorSlot, sc.stat, sc.stages) }
@@ -1332,6 +1050,25 @@ object BattleEngine {
                     oppChanges.forEach { sc -> applyStageChange(primaryDefSlot, sc.stat, sc.stages) }
                     didSomething = true
                 }
+                // Pain Split: average HP evenly between user & target
+                if (spec.isPainSplit) {
+                    val avg = ((atk.currentHp + def.currentHp) / 2).coerceAtLeast(1)
+                    setUnit(actorSlot, atk.copy(currentHp = avg.coerceAtMost(atk.maxHp)))
+                    setUnit(primaryDefSlot, def.copy(currentHp = avg.coerceAtMost(def.maxHp)))
+                    log("The battlers shared their pain ($avg HP each)!", BattleEventTone.STATUS)
+                    continue
+                }
+
+                // Trick / Switcheroo: swap held items
+                if (spec.isTrickItem) {
+                    val aItem = atk.activeItem
+                    val dItem = def.activeItem
+                    setUnit(actorSlot, atk.copy(heldItem = dItem, itemConsumed = dItem == HeldItem.NONE, lockedMoveIndex = null))
+                    setUnit(primaryDefSlot, def.copy(heldItem = aItem, itemConsumed = aItem == HeldItem.NONE, lockedMoveIndex = null))
+                    log("${atk.name} switched items with ${def.name} (${aItem.displayName} ↔ ${dItem.displayName})!", BattleEventTone.ITEM)
+                    continue
+                }
+
                 // Parting Shot pivot
                 if (spec.isSwitchPivot && getSide(actorSlot.side).healthyBenchForPosition(actorSlot.position, format).isNotEmpty()) {
                     forcedSwitches.add(actorSlot)
@@ -1343,6 +1080,36 @@ object BattleEngine {
                     log("${move.displayName} is not yet simulated (no effect).", BattleEventTone.NEUTRAL)
                 }
                 continue
+            }
+
+            // Future Sight schedules delayed strike for 2 turns later
+            if (spec.setsFutureSight) {
+                val opp = getSide(oppSideId)
+                val targetSlot = resolveSingleTarget(action.targetSlot)
+                val targetUnit = targetSlot?.let { getUnit(it) }
+                if (opp.futureSightTurns > 0) {
+                    log("But it failed! Future Sight is already foresaw.", BattleEventTone.NEUTRAL)
+                } else {
+                    val projected = if (targetUnit != null) {
+                        previewDamage(atk, targetUnit, move, field, opp, isDoubles = isDoubles, attackerSide = getSide(actorSlot.side)).rolls[8]
+                    } else 60
+                    setSide(opp.copy(futureSightTurns = 3, futureSightDamage = projected.coerceAtLeast(1)))
+                    log("${atk.name} foresaw an attack!", BattleEventTone.STATUS)
+                }
+                continue
+            }
+
+            // Sucker Punch check: fails if target isn't selecting a damaging move
+            if (spec.requiresTargetAttacking) {
+                val checkSlot = resolveSingleTarget(action.targetSlot)
+                val foeAct = checkSlot?.let { actions[it] }
+                val foeUnit = checkSlot?.let { getUnit(it) }
+                val isAttacking = foeAct is BattleAction.UseMove && foeUnit != null &&
+                    foeUnit.moves.getOrNull(foeAct.moveIndex)?.category != MoveCategory.STATUS
+                if (!isAttacking) {
+                    log("But it failed! Target wasn't preparing an attack.", BattleEventTone.NEUTRAL)
+                    continue
+                }
             }
 
             // Damaging Move target selection (single target vs Doubles spread + redirection)
@@ -1502,41 +1269,75 @@ object BattleEngine {
                     val gmAtkMult = state.gm.percentMultiplierFor(actorSlot, atkStatKind)
                     val gmDefMult = state.gm.percentMultiplierFor(defSlot, defStatKind)
 
-                    val dmgResult = MainlineMechanics.calculateDamage(
-                        attackerLevel = atk.level,
-                        attackerStats = atkStatsAdj,
-                        attackerTypes = atk.types,
-                        defenderStats = defStatsAdj,
-                        defenderTypes = if (def.roostedThisTurn) def.effectiveTypes else def.types,
-                        moveType = move.type,
-                        moveCategory = move.category,
-                        movePower = move.power ?: 0,
-                        attackStage = atkStage,
-                        defenseStage = defStage,
-                        weather = field.weather,
-                        terrain = field.terrain,
-                        isCritical = isCrit,
-                        isBurned = atk.status == MajorStatus.BURN,
-                        hasScreen = screenActive,
-                        attackerItem = atk.activeItem,
-                        defenderItem = def.activeItem,
-                        attackerPokemonId = atk.pokemonId,
-                        attackerTeraType = if (atk.isTerastallized) atk.teraType else null,
-                        defenderTeraType = if (def.isTerastallized) def.teraType else null,
-                        attackerAbility = atk.ability,
-                        defenderAbility = def.ability,
-                        defenderAtFullHp = def.currentHp >= def.maxHp,
-                        attackerFlashFire = atk.flashFireBoosted,
-                        isSpreadMove = hitMultiple,
-                        isDoubles = isDoubles,
-                        defenderCanEvolve = def.canEvolve,
-                        helpingHandActive = atk.helpingHandActive,
-                        supremeOverlordFainted = atkSide.faintedCount,
-                        ruinAtkMult = ruinAtk,
-                        ruinDefMult = ruinDef,
-                        attackerFlatBonusMult = (1.0 + (atkSide.trainerAt(actorSlot.position).statBoostPct / 100.0)) * gmAtkMult,
-                        defenderFlatBonusMult = (1.0 + (defSide.trainerAt(defSlot.position).statBoostPct / 100.0)) * gmDefMult
-                    )
+                    val effMoveType = BattleMoveHelpers.resolveEffectiveMoveType(move, field)
+                    val effPower = BattleMoveHelpers.resolveEffectivePower(move, atk, def, field)
+                    val fixedDmg = BattleMoveHelpers.fixedDamageOverride(move, atk, def)
+                    val (atkPair, defPair) = BattleMoveHelpers.resolveCalcStats(move, atk, def, atkStatsAdj, defStatsAdj)
+
+                    val dmgResult = if (fixedDmg != null) {
+                        val eff = if (spec.isFinalGambit) 1.0 else MainlineMechanics.effectiveness(effMoveType, def.effectiveTypes)
+                        DamageResult(
+                            rolls = List(16) { if (eff == 0.0) 0 else fixedDmg },
+                            minDamage = if (eff == 0.0) 0 else fixedDmg,
+                            maxDamage = if (eff == 0.0) 0 else fixedDmg,
+                            minPercent = fixedDmg * 100.0 / def.maxHp.coerceAtLeast(1),
+                            maxPercent = fixedDmg * 100.0 / def.maxHp.coerceAtLeast(1),
+                            typeEffectiveness = eff,
+                            stabMultiplier = 1.0,
+                            weatherMultiplier = 1.0,
+                            terrainMultiplier = 1.0,
+                            critMultiplier = 1.0,
+                            itemMultiplier = 1.0,
+                            burnApplied = false,
+                            screenApplied = false,
+                            koSummary = "Fixed",
+                            isStatusMove = false,
+                            formulaBreakdown = "Fixed damage ($fixedDmg HP)",
+                            ohkoChancePct = if (eff > 0.0 && fixedDmg >= def.currentHp) 100 else 0
+                        )
+                    } else {
+                        val rawRes = MainlineMechanics.calculateDamage(
+                            attackerLevel = atk.level,
+                            attackerStats = atkPair.first,
+                            attackerTypes = atk.types,
+                            defenderStats = defPair.first,
+                            defenderTypes = if (def.roostedThisTurn) def.effectiveTypes else def.types,
+                            moveType = effMoveType,
+                            moveCategory = move.category,
+                            movePower = effPower,
+                            attackStage = atkPair.second,
+                            defenseStage = defPair.second,
+                            weather = field.weather,
+                            terrain = field.terrain,
+                            isCritical = isCrit,
+                            isBurned = atk.status == MajorStatus.BURN && !spec.doublesOnBurnParPsn,
+                            hasScreen = screenActive,
+                            attackerItem = atk.activeItem,
+                            defenderItem = def.activeItem,
+                            attackerPokemonId = atk.pokemonId,
+                            attackerTeraType = if (atk.isTerastallized) atk.teraType else null,
+                            defenderTeraType = if (def.isTerastallized) def.teraType else null,
+                            attackerAbility = atk.ability,
+                            defenderAbility = def.ability,
+                            defenderAtFullHp = def.currentHp >= def.maxHp,
+                            attackerFlashFire = atk.flashFireBoosted,
+                            isSpreadMove = hitMultiple,
+                            isDoubles = isDoubles,
+                            defenderCanEvolve = def.canEvolve,
+                            helpingHandActive = atk.helpingHandActive,
+                            supremeOverlordFainted = atkSide.faintedCount,
+                            ruinAtkMult = ruinAtk,
+                            ruinDefMult = ruinDef,
+                            attackerFlatBonusMult = (1.0 + (atkSide.trainerAt(actorSlot.position).statBoostPct / 100.0)) * gmAtkMult,
+                            defenderFlatBonusMult = (1.0 + (defSide.trainerAt(defSlot.position).statBoostPct / 100.0)) * gmDefMult
+                        )
+                        val adjEff = BattleMoveHelpers.adjustedTypeEffectiveness(rawRes.typeEffectiveness, spec, def.effectiveTypes)
+                        if (adjEff != rawRes.typeEffectiveness && rawRes.typeEffectiveness > 0.0) {
+                            val scale = adjEff / rawRes.typeEffectiveness
+                            val nr = rawRes.rolls.map { (it * scale).toInt().coerceAtLeast(1) }
+                            rawRes.copy(rolls = nr, minDamage = nr.first(), maxDamage = nr.last(), typeEffectiveness = adjEff)
+                        } else rawRes
+                    }
 
                     lastTypeEff = dmgResult.typeEffectiveness
                     if (dmgResult.typeEffectiveness == 0.0) {
@@ -1552,6 +1353,10 @@ object BattleEngine {
                     var dealt = dmgResult.rolls[rollIdx.coerceIn(0, 15)]
                     if (dmgResult.typeEffectiveness == 0.0 && atkGm.bypassImmunity && dealt <= 0) {
                         dealt = (def.maxHp / 8).coerceAtLeast(1)
+                    }
+                    if (spec.isFinalGambit) {
+                        setUnit(actorSlot, atk.copy(currentHp = 0))
+                        log("${atk.name} sacrificed itself for Final Gambit!", BattleEventTone.KO)
                     }
                     val bypassesSub = BattleEffectsRegistry.isSoundMove(move.apiName)
                     if (def.substituteHp > 0 && !bypassesSub) {
@@ -1703,7 +1508,45 @@ object BattleEngine {
                     }
                 }
 
-                if (def.isFainted) log("${def.name} fainted!", BattleEventTone.KO)
+                // Knock Off removes held item
+                if (spec.isKnockOff && hitsLanded > 0 && !def.isFainted && def.activeItem != HeldItem.NONE && (!hitSub || subBrokenThisMove)) {
+                    val knocked = def.activeItem.displayName
+                    def = def.copy(itemConsumed = true, lockedMoveIndex = null)
+                    setUnit(defSlot, def)
+                    log("${atk.name} knocked off ${def.name}'s $knocked!", BattleEventTone.ITEM)
+                }
+
+                // Clear Smog resets target stat stages
+                if (spec.resetsTargetStatStages && hitsLanded > 0 && !def.isFainted && (!hitSub || subBrokenThisMove)) {
+                    def = def.copy(stageAtk = 0, stageDef = 0, stageSpa = 0, stageSpd = 0, stageSpe = 0, stageAcc = 0, stageEva = 0)
+                    setUnit(defSlot, def)
+                    log("${def.name}'s stat changes were removed!", BattleEventTone.STATUS)
+                }
+
+                // Dragon Tail / Circle Throw force switch on hit
+                if (spec.forcesSwitchOnHit && hitsLanded > 0 && !def.isFainted && (!hitSub || subBrokenThisMove)) {
+                    val oSide = getSide(defSlot.side)
+                    val oppBench = oSide.healthyBenchForPosition(defSlot.position, format)
+                    if (oppBench.isNotEmpty()) {
+                        val pickIdx = oppBench[nextInt(oppBench.size)]
+                        val (nextSide, info) = switchUnitOnSlot(oSide, defSlot.position, pickIdx, regenOutgoing = false)
+                        if (info != null) {
+                            setSide(nextSide)
+                            log("${getUnit(defSlot)?.name} was dragged out by ${move.displayName}!", BattleEventTone.STATUS)
+                            applySwitchInEffects(defSlot)
+                        }
+                    }
+                }
+
+                // Destiny Bond triggers when defender with Destiny Bond is KO'd by a direct attack
+                if (def.isFainted) {
+                    log("${def.name} fainted!", BattleEventTone.KO)
+                    if (def.destinyBondActive && !atk.isFainted) {
+                        atk = atk.copy(currentHp = 0, destinyBondActive = false)
+                        setUnit(actorSlot, atk)
+                        log("${def.name} took ${atk.name} down with it (Destiny Bond)!", BattleEventTone.KO)
+                    }
+                }
             }
 
             // Post-attack self effects: recoil, drain, Life Orb, self stat changes, pivot switch
@@ -1853,6 +1696,18 @@ object BattleEngine {
                 }
             }
 
+            // Perish Song countdown
+            if (!u.isFainted && u.perishCount > 0) {
+                val nextP = u.perishCount - 1
+                if (nextP == 0) {
+                    u = u.copy(currentHp = 0, perishCount = 0)
+                    log("${u.name}'s perish count fell to 0!", BattleEventTone.KO)
+                } else {
+                    u = u.copy(perishCount = nextP)
+                    log("${u.name}'s perish count fell to $nextP.", BattleEventTone.STATUS)
+                }
+            }
+
             // Decrement volatile turn counters & advance turnsOnField
             val nextTaunt = (u.tauntTurns - 1).coerceAtLeast(0)
             val nextEncore = (u.encoreTurns - 1).coerceAtLeast(0)
@@ -1870,6 +1725,32 @@ object BattleEngine {
             if (u.isFainted) log("${u.name} fainted!", BattleEventTone.KO)
             setUnit(slot, u)
         }
+
+        // Future Sight strikes end-of-turn when timer hits 1
+        fun tickFutureSight(side: BattleSideState): BattleSideState {
+            if (side.futureSightTurns <= 0) return side
+            val nextT = side.futureSightTurns - 1
+            if (nextT == 0) {
+                val slot0 = BattleSlotId.forSide(side.id, format).firstOrNull { side.unitFor(it.position)?.isFainted == false }
+                if (slot0 != null) {
+                    val target = side.unitFor(slot0.position)!!
+                    val eff = MainlineMechanics.effectiveness(PokeType.PSYCHIC, target.effectiveTypes)
+                    val dmg = (side.futureSightDamage * eff).toInt()
+                    if (dmg > 0) {
+                        val updated = target.copy(currentHp = (target.currentHp - dmg).coerceAtLeast(0))
+                        setUnit(slot0, updated)
+                        log("${target.name} took the Future Sight attack (-$dmg HP)!", BattleEventTone.SUPER)
+                        if (updated.isFainted) log("${target.name} fainted!", BattleEventTone.KO)
+                    } else {
+                        log("Future Sight had no effect on ${target.name}!", BattleEventTone.RESIST)
+                    }
+                }
+                return getSide(side.id).copy(futureSightTurns = 0, futureSightDamage = 0)
+            }
+            return side.copy(futureSightTurns = nextT)
+        }
+        sA = tickFutureSight(sA)
+        sB = tickFutureSight(sB)
 
         // Decrement side & field timers
         sA = sA.copy(

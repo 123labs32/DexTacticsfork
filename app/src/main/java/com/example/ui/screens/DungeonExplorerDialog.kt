@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Backpack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Visibility
@@ -81,19 +82,60 @@ fun DungeonExplorerDialog(
     gmView: Boolean,
     onChallengeBoss: (String, List<LeaderPokemonSlot>) -> Unit,
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialProgress: com.example.domain.DungeonProgressModel? = null,
+    regionId: String = "",
+    onSaveProgress: ((com.example.domain.DungeonProgressModel) -> Unit)? = null,
+    wallet: com.example.domain.SessionWalletSnapshot = com.example.domain.SessionWalletSnapshot(),
+    teams: List<com.example.domain.TeamWithMembers> = emptyList(),
+    onUseBagMedicineOnTeam: ((itemKey: String, teamId: Long, memberId: Long) -> String)? = null,
+    onUseEscapeRope: (() -> Unit)? = null
 ) {
-    var floorIdx by remember(dungeon.pinId) { mutableIntStateOf(0) }
+    var floorIdx by remember(dungeon.pinId) { mutableIntStateOf(initialProgress?.floorIndex ?: 0) }
     val floor = dungeon.floors[floorIdx.coerceIn(0, dungeon.floors.lastIndex)]
 
-    // Per-floor player coordinates & fog state
+    // Per-floor player coordinates, keys, puzzles & fog state
     val fogByFloor = remember(dungeon.pinId) { mutableStateMapOf<Int, BooleanArray>() }
-    val openedChests = remember(dungeon.pinId) { mutableStateMapOf<String, Boolean>() }
-    var playerX by remember(floorIdx) { mutableIntStateOf(floor.entranceX) }
-    var playerY by remember(floorIdx) { mutableIntStateOf(floor.entranceY) }
+    val openedChests = remember(dungeon.pinId) {
+        mutableStateMapOf<String, Boolean>().apply {
+            initialProgress?.openedChestsCsv?.split(',')?.filter { it.isNotBlank() }?.forEach { put(it, true) }
+        }
+    }
+    val unlockedDoors = remember(dungeon.pinId) {
+        mutableStateMapOf<String, Boolean>().apply {
+            initialProgress?.unlockedDoorsCsv?.split(',')?.filter { it.isNotBlank() }?.forEach { put(it, true) }
+        }
+    }
+    val collectedKeys = remember(dungeon.pinId) { mutableStateMapOf<String, Boolean>() }
+    val activatedSwitches = remember(dungeon.pinId) {
+        mutableStateMapOf<String, Boolean>().apply {
+            initialProgress?.activatedSwitchesCsv?.split(',')?.filter { it.isNotBlank() }?.forEach { put(it, true) }
+        }
+    }
+    var keysHeld by remember(dungeon.pinId) { mutableIntStateOf(initialProgress?.keysHeld ?: 0) }
+    var playerX by remember(floorIdx) { mutableIntStateOf(if (floorIdx == initialProgress?.floorIndex) initialProgress.playerX.coerceIn(0, floor.width - 1) else floor.entranceX) }
+    var playerY by remember(floorIdx) { mutableIntStateOf(if (floorIdx == initialProgress?.floorIndex) initialProgress.playerY.coerceIn(0, floor.height - 1) else floor.entranceY) }
     var revealAll by remember { mutableStateOf(gmView) }
+    var showBagDrawer by remember { mutableStateOf(false) }
     var statusText by remember(floorIdx) {
         mutableStateOf("Tap any lit room tile to move & explore ${floor.label}.")
+    }
+
+    fun persistProgress() {
+        onSaveProgress?.invoke(
+            com.example.domain.DungeonProgressModel(
+                id = "${regionId}:${dungeon.pinId}",
+                regionId = regionId,
+                pinId = dungeon.pinId,
+                floorIndex = floorIdx,
+                playerX = playerX,
+                playerY = playerY,
+                keysHeld = keysHeld,
+                unlockedDoorsCsv = unlockedDoors.keys.joinToString(","),
+                openedChestsCsv = openedChests.keys.joinToString(","),
+                activatedSwitchesCsv = activatedSwitches.keys.joinToString(",")
+            )
+        )
     }
 
     val currentFog = fogByFloor.getOrPut(floorIdx) {
@@ -130,10 +172,20 @@ fun DungeonExplorerDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(dungeon.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = IceWhite)
                         Text(
-                            "${dungeon.theme.label} · ${floor.label} · $exploredPct% mapped",
+                            "${dungeon.theme.label} · ${floor.label} · $exploredPct% · Keys: $keysHeld",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(dungeon.theme.accentColor),
                             fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    IconButton(
+                        onClick = { showBagDrawer = true },
+                        modifier = Modifier.testTag("dungeon_bag_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Backpack,
+                            contentDescription = "Open Bag with ${wallet.totalBagItems} items",
+                            tint = ScannerCyan
                         )
                     }
                     IconButton(onClick = { revealAll = !revealAll }) {
@@ -168,9 +220,9 @@ fun DungeonExplorerDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .background(Color(floor.theme.voidColor))
-                        .border(1.dp, TacticalBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
                 ) {
                     val viewW = constraints.maxWidth.toFloat()
                     val viewH = constraints.maxHeight.toFloat()
@@ -234,6 +286,42 @@ fun DungeonExplorerDialog(
                                                 statusText = "Ascended to ${dungeon.floors[floorIdx].label}."
                                             }
                                         }
+                                        DungeonTile.LOCKED_DOOR -> {
+                                            val dKey = "${floorIdx}_${tx}_${ty}"
+                                            if (unlockedDoors[dKey] == true) {
+                                                statusText = "Passed through unlocked iron door."
+                                            } else if (keysHeld > 0) {
+                                                keysHeld--
+                                                unlockedDoors[dKey] = true
+                                                statusText = "Used 1 Floor Key to unlock the door!"
+                                                onShowMessage("Door unlocked!")
+                                            } else {
+                                                statusText = "Locked Door! Find a gold Floor Key pedestal first."
+                                            }
+                                        }
+                                        DungeonTile.KEY_PEDESTAL -> {
+                                            val kKey = "${floorIdx}_${tx}_${ty}"
+                                            if (collectedKeys[kKey] != true) {
+                                                collectedKeys[kKey] = true
+                                                keysHeld++
+                                                statusText = "Picked up a Floor Key! ($keysHeld held)"
+                                                onShowMessage("Found Floor Key!")
+                                            } else {
+                                                statusText = "Empty key pedestal."
+                                            }
+                                        }
+                                        DungeonTile.SWITCH -> {
+                                            val sKey = "${floorIdx}_${tx}_${ty}"
+                                            activatedSwitches[sKey] = !(activatedSwitches[sKey] ?: false)
+                                            statusText = if (activatedSwitches[sKey] == true) {
+                                                "Floor Switch depressed! A distant mechanism clicks."
+                                            } else {
+                                                "Floor Switch released."
+                                            }
+                                        }
+                                        DungeonTile.CRUMBLE_FLOOR -> {
+                                            statusText = "Cracked tile shifts beneath your boots! Tread lightly."
+                                        }
                                         DungeonTile.BOSS -> {
                                             statusText = "Guardian Chamber: ${floor.bossName} (Lv.${floor.bossLevel}) awaits!"
                                         }
@@ -241,6 +329,7 @@ fun DungeonExplorerDialog(
                                             statusText = "${tile.label} at ($tx, $ty) · Room cleared."
                                         }
                                     }
+                                    persistProgress()
                                 }
                             }
                     ) {
@@ -308,6 +397,39 @@ fun DungeonExplorerDialog(
                                         drawCircle(dangerCol, cell * 0.38f, Offset(cx, cy))
                                         drawCircle(stairsDownCol, cell * 0.18f, Offset(cx, cy))
                                     }
+                                    DungeonTile.LOCKED_DOOR -> {
+                                        val isOpen = unlockedDoors["${floorIdx}_${x}_${y}"] == true
+                                        drawRoundRect(
+                                            if (isOpen) entryCol.copy(alpha = 0.45f) else Color(0xFFB45309),
+                                            Offset(left + cell * 0.14f, top + cell * 0.14f),
+                                            Size(cell * 0.72f, cell * 0.72f),
+                                            CornerRadius(2f, 2f)
+                                        )
+                                        if (!isOpen) drawCircle(Color.Black, cell * 0.12f, Offset(cx, cy))
+                                    }
+                                    DungeonTile.KEY_PEDESTAL -> {
+                                        val taken = collectedKeys["${floorIdx}_${x}_${y}"] == true
+                                        if (!taken) {
+                                            drawCircle(Color(0xFFFDE047), cell * 0.24f, Offset(cx, cy))
+                                            drawRect(Color(0xFFFDE047), Offset(cx - cell * 0.06f, cy), Size(cell * 0.12f, cell * 0.32f))
+                                        }
+                                    }
+                                    DungeonTile.BOULDER -> {
+                                        drawCircle(Color(0xFF475569), cell * 0.36f, Offset(cx, cy))
+                                        drawCircle(Color(0xFF94A3B8), cell * 0.16f, Offset(cx - cell * 0.09f, cy - cell * 0.09f))
+                                    }
+                                    DungeonTile.SWITCH -> {
+                                        val on = activatedSwitches["${floorIdx}_${x}_${y}"] == true
+                                        drawRect(
+                                            if (on) entryCol else Color(0xFF94A3B8),
+                                            Offset(left + cell * 0.24f, top + cell * 0.24f),
+                                            Size(cell * 0.52f, cell * 0.52f)
+                                        )
+                                    }
+                                    DungeonTile.CRUMBLE_FLOOR -> {
+                                        drawLine(voidColor, Offset(left + cell * 0.2f, top + cell * 0.2f), Offset(cx, cy), 1.5f)
+                                        drawLine(voidColor, Offset(cx, cy), Offset(left + cell * 0.8f, top + cell * 0.72f), 1.5f)
+                                    }
                                     else -> Unit
                                 }
                             }
@@ -326,11 +448,11 @@ fun DungeonExplorerDialog(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(3.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(statusText, style = MaterialTheme.typography.bodySmall, color = IceWhite)
                             Text(
-                                "Legend: Green Entry · Gold Stairs/Chest · Red Ring Hazard · Blue Spring · Crimson Boss",
+                                "Legend: Green Entry · Yellow Key · Brown Door · Slate Boulder · Switch · Blue Spring · Crimson Boss",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SlateMuted
                             )
@@ -389,5 +511,24 @@ fun DungeonExplorerDialog(
                 }
             }
         }
+    }
+
+    if (showBagDrawer) {
+        com.example.ui.components.BagInventoryDrawer(
+            wallet = wallet,
+            savedTeams = teams,
+            canThrowBall = false,
+            onUseMedicineOnTeam = onUseBagMedicineOnTeam,
+            onUseFieldItem = { itemName ->
+                if (itemName == "Escape Rope" && onUseEscapeRope != null) {
+                    showBagDrawer = false
+                    onUseEscapeRope()
+                } else {
+                    statusText = "Used $itemName in ${floor.label}."
+                    onShowMessage("Used $itemName!")
+                }
+            },
+            onDismiss = { showBagDrawer = false }
+        )
     }
 }

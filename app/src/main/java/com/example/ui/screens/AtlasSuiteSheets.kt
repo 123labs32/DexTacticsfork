@@ -57,11 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,11 +76,13 @@ import com.example.domain.ResolvedPerfProfile
 import com.example.domain.TtrpgWorld
 import com.example.ui.components.FieldSheet
 import com.example.ui.components.LcdWell
+import com.example.ui.components.copyPlainTextToClipboard
 import com.example.ui.theme.IbmPlexMonoFontFamily
 import com.example.ui.theme.IceWhite
 import com.example.ui.theme.ScannerCyan
 import com.example.ui.theme.SlateLight
 import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SensorCrimson
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TacticalEmerald
@@ -101,7 +102,7 @@ fun WorldForgeSheet(
     onPreviewApply: (PlanetarySettings) -> Unit,
     onCopyToast: (String) -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var seed by remember { mutableStateOf(initialSettings.seed) }
     var seedLocked by remember { mutableStateOf(true) }
     var seaLevel by remember { mutableFloatStateOf(initialSettings.seaLevel) }
@@ -135,8 +136,8 @@ fun WorldForgeSheet(
     val shareCode = draft.shareCode()
 
     FieldSheet(
-        title = "World Forge",
-        subtitle = "Planetary knobs & deterministic share codes for $worldName",
+        title = "Map Settings",
+        subtitle = "World sliders and share codes for $worldName",
         accent = TacticalAmber,
         onDismiss = onDismiss
     ) {
@@ -161,7 +162,7 @@ fun WorldForgeSheet(
                             .border(1.dp, ScannerCyan, RoundedCornerShape(6.dp))
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
-                                clipboard.setText(AnnotatedString(shareCode))
+                                copyPlainTextToClipboard(context, "World Share Code", shareCode)
                                 onCopyToast("Share code copied!")
                             }
                             .testTag("forge_copy_share_code_btn")
@@ -499,18 +500,23 @@ fun RegionDirectorySheet(
 
 /**
  * Live Runtime Performance Diagnostics HUD & 5-second automated Spin Stress Benchmark.
- * All timings come directly from FrameMetricsRingBuffer on this device (never synthetic).
+ * All timings and memory stats come directly from Android runtime & FrameMetricsRingBuffer (never synthetic).
  */
 @Composable
 fun PerfDiagnosticsSheet(
     perfProfile: ResolvedPerfProfile,
     globeResolutionOverride: Int,
     benchmarkRunning: Boolean,
+    showMiniHud: Boolean = false,
+    onToggleMiniHud: (Boolean) -> Unit = {},
     onSelectResolution: (Int) -> Unit,
     onRunBenchmark: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    dbCounts: com.example.data.DiagnosticsDbCounts? = null
 ) {
+    val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
+    var lastTrimFeedback by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(benchmarkRunning) {
         while (true) {
             delay(250L)
@@ -518,6 +524,26 @@ fun PerfDiagnosticsSheet(
         }
     }
     val snap = remember(tick) { AtlasRenderStats.globeMetrics.snapshot() }
+    val memStats = remember(tick) {
+        val rt = Runtime.getRuntime()
+        val usedBytes = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val maxBytes = rt.maxMemory().coerceAtLeast(1L)
+        val heapPct = ((usedBytes * 100L) / maxBytes).toInt().coerceIn(0, 100)
+        val nativeMb = android.os.Debug.getNativeHeapAllocatedSize() / (1024f * 1024f)
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        val lowMem = if (am != null) {
+            runCatching { am.getMemoryInfo(memInfo); memInfo.lowMemory }.getOrDefault(false)
+        } else false
+        val cacheUsedMb = com.example.ui.map.ChunkedAtlasRenderer.cacheUsageBytes() / (1024f * 1024f)
+        val cacheBudgetMb = com.example.ui.map.ChunkedAtlasRenderer.cacheBudgetBytes() / (1024f * 1024f)
+        val dbMb = com.example.data.local.DexDatabase.dbTotalBytes(context) / (1024f * 1024f)
+        Triple(
+            "%.1f / %.0f MB (%d%%)".format(usedBytes / (1024f * 1024f), maxBytes / (1024f * 1024f), heapPct),
+            "NAT: %.1f MB · LOW_MEM: %s".format(nativeMb, if (lowMem) "YES" else "NO"),
+            "CACHE: %.2f / %.2f MB · DB+WAL: %.2f MB".format(cacheUsedMb, cacheBudgetMb, dbMb)
+        )
+    }
 
     FieldSheet(
         title = "Perf Diagnostics HUD",
@@ -528,16 +554,58 @@ fun PerfDiagnosticsSheet(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             LcdWell(modifier = Modifier.fillMaxWidth()) {
                 val vramMb = AtlasRenderStats.glVramBytes / (1024f * 1024f)
+                val dbLine = if (dbCounts != null) {
+                    "\nDB v14: DEX ${dbCounts.dexIndexed} (${dbCounts.dexCached} cached) · TEAM ${dbCounts.teams} · GM ${dbCounts.gmCards} · INIT ${dbCounts.initiativeUnits}\n" +
+                        "REG ${dbCounts.regions} · BDG ${dbCounts.badgesEarned} · NUZ ${dbCounts.nuzlockeRuns}/${dbCounts.nuzlockeEncounters} · SHN ${dbCounts.shinyHunts} · LG ${dbCounts.leagueNodes}\n" +
+                        "CHR ${dbCounts.chronicleEntries} · FAC ${dbCounts.factions} · DNG ${dbCounts.dungeonSaves} · PNT ${dbCounts.painterOverrides} · FTS ${dbCounts.ftsRows}"
+                } else {
+                    ""
+                }
                 Text(
                     text = "GPU: ${AtlasRenderStats.glRendererName}\n" +
-                        "VRAM: ${"%.2f".format(vramMb)} MB · HD BAKE: ${"%.0f".format(AtlasRenderStats.hdBakeMs)}ms\n" +
+                        "VRAM: ${"%.2f".format(vramMb)} MB · BAKE: ${"%.0f".format(AtlasRenderStats.hdBakeMs)}ms · TRIMS: ${AtlasRenderStats.trimEventCount}\n" +
+                        "HEAP: ${memStats.first}\n" +
+                        "${memStats.second}\n" +
+                        "${memStats.third}\n" +
                         "SAMPLES: ${snap.sampleCount} · OVER 16.7ms: ${snap.overBudgetCount}\n" +
                         "AVG: ${"%.2f".format(snap.avgMs)}ms · P50: ${"%.2f".format(snap.p50Ms)}ms\n" +
                         "P90: ${"%.2f".format(snap.p90Ms)}ms · P95: ${"%.2f".format(snap.p95Ms)}ms · P99: ${"%.2f".format(snap.p99Ms)}ms\n" +
-                        "CHUNKS: ${AtlasRenderStats.totalChunksBuilt} · POOL REUSES: ${AtlasRenderStats.poolReuses} · IDLE SKIPS: ${AtlasRenderStats.skippedIdleFrames}",
+                        "CHUNKS: ${AtlasRenderStats.totalChunksBuilt} · POOL REUSES: ${AtlasRenderStats.poolReuses} · IDLE SKIPS: ${AtlasRenderStats.skippedIdleFrames}" +
+                        dbLine,
                     fontFamily = IbmPlexMonoFontFamily,
                     fontSize = 10.sp,
                     color = SlateLight
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .background(TacticalSurface, RoundedCornerShape(3.dp))
+                    .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Floating Mini-HUD", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = IceWhite)
+                    Text("Compact FPS & heap chip (2Hz, off = 0 cost)", fontSize = 10.sp, color = SlateMuted)
+                }
+                Switch(
+                    checked = showMiniHud,
+                    onCheckedChange = onToggleMiniHud,
+                    modifier = Modifier.testTag("perf_mini_hud_switch")
+                )
+            }
+
+            if (lastTrimFeedback != null) {
+                Text(
+                    text = lastTrimFeedback!!,
+                    fontFamily = IbmPlexMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = TacticalEmerald,
+                    modifier = Modifier.testTag("perf_trim_feedback")
                 )
             }
 
@@ -547,11 +615,11 @@ fun PerfDiagnosticsSheet(
                 options.forEach { (px, label) ->
                     val sel = globeResolutionOverride == px
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = if (sel) TacticalEmerald.copy(alpha = 0.22f) else TacticalSurface,
                         modifier = Modifier.height(48.dp)
-                            .border(1.dp, if (sel) TacticalEmerald else TacticalBorder, RoundedCornerShape(8.dp))
-                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, if (sel) TacticalEmerald else TacticalBorder, RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(3.dp))
                             .clickable { onSelectResolution(px) }
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -563,19 +631,91 @@ fun PerfDiagnosticsSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { AtlasRenderStats.reset(); tick++ },
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) { Text("Reset Stats") }
-                Button(
-                    onClick = onRunBenchmark,
-                    enabled = !benchmarkRunning,
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("perf_run_benchmark_btn")
+                    onClick = {
+                        val reclaimedBytes = com.example.DexTacticsApplication.trimAllCaches(hard = false)
+                        lastTrimFeedback = if (reclaimedBytes >= 1024L * 1024L) {
+                            "Trimmed %.2f MB from Atlas chunk cache + scratch pools.".format(reclaimedBytes / (1024f * 1024f))
+                        } else {
+                            "Trimmed ${reclaimedBytes / 1024L} KB from Atlas chunk cache + scratch pools."
+                        }
+                        tick++
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("perf_trim_caches_btn")
                 ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (benchmarkRunning) "Running…" else "5s Stress Test", fontWeight = FontWeight.Bold)
+                    Text("Trim Caches", fontSize = 11.sp, maxLines = 1)
                 }
+                OutlinedButton(
+                    onClick = {
+                        AtlasRenderStats.reset()
+                        lastTrimFeedback = null
+                        tick++
+                    },
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("perf_reset_stats_btn")
+                ) { Text("Reset Stats", fontSize = 11.sp, maxLines = 1) }
             }
+
+            Button(
+                onClick = onRunBenchmark,
+                enabled = !benchmarkRunning,
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("perf_run_benchmark_btn")
+            ) {
+                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (benchmarkRunning) "Running 5s Stress Test…" else "Run 5s Stress Test", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Optional floating 2Hz compact FPS + Java Heap % readout (zero overhead when hidden).
+ */
+@Composable
+fun PerfMiniHudChip(
+    onOpenFullHud: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(500L)
+            tick++
+        }
+    }
+    val label = remember(tick) {
+        val snap = AtlasRenderStats.globeMetrics.snapshot()
+        val fps = if (snap.avgMs > 0.1f) (1000f / snap.avgMs).coerceAtMost(120f).roundToInt() else 0
+        val rt = Runtime.getRuntime()
+        val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val pct = ((used * 100L) / rt.maxMemory().coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+        if (fps > 0) "${fps}FPS · ${pct}%MEM" else "--FPS · ${pct}%MEM"
+    }
+    Surface(
+        shape = RoundedCornerShape(3.dp),
+        color = TacticalSurface.copy(alpha = 0.90f),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .clickable(onClick = onOpenFullHud)
+            .semantics { contentDescription = "Live performance monitor: $label. Tap to open full diagnostics." }
+            .testTag("perf_mini_hud_chip")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .border(1.dp, TacticalEmerald.copy(alpha = 0.7f), RoundedCornerShape(3.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = label,
+                fontFamily = IbmPlexMonoFontFamily,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = TacticalEmerald,
+                maxLines = 1
+            )
         }
     }
 }
@@ -608,7 +748,7 @@ fun GlobalFtsSearchSheet(
 
     FieldSheet(
         title = "Search",
-        subtitle = "Offline FTS4 across Pokémon, Moves, Abilities, Regions & Pins",
+        subtitle = "Offline FTS4 across Dex, Moves, Regions, Pins, GM Cards & Nuzlocke",
         accent = ScannerCyan,
         onDismiss = onDismiss
     ) {
@@ -617,11 +757,11 @@ fun GlobalFtsSearchSheet(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = ScannerCyan) },
-                placeholder = { Text("Search Garchomp, Earthquake, Beacon Gym…", fontSize = 12.sp) },
+                placeholder = { Text("Search Garchomp, Earthquake, Boss, Route…", fontSize = 12.sp) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("fts_search_input")
             )
-            val cats = listOf("ALL" to "All", "POKEMON" to "Dex", "REGION" to "Regions", "PIN" to "Pins", "MOVE" to "Moves")
+            val cats = listOf("ALL" to "All", "POKEMON" to "Dex", "REGION" to "Regions", "PIN" to "Pins", "MOVE" to "Moves", "GM_CARD" to "GM Cards", "NUZLOCKE" to "Nuzlocke")
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 cats.forEach { (key, label) ->
                     val sel = category == key
@@ -663,6 +803,8 @@ fun GlobalFtsSearchSheet(
                             "REGION" -> TacticalEmerald
                             "PIN" -> TacticalAmber
                             "POKEMON" -> ScannerCyan
+                            "GM_CARD" -> SensorCrimson
+                            "NUZLOCKE" -> TacticalAmber
                             else -> SlateLight
                         }
                         Surface(

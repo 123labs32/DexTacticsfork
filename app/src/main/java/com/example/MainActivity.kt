@@ -33,7 +33,8 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.rounded.CatchingPokemon
-import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             RegionBitmapRenderer.trimMemory()
             ChunkedAtlasRenderer.trimMemory()
         }
@@ -149,7 +150,7 @@ private val navDestinations = listOf(
     NavDestination(MainTab.TEAMS, Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_teams"),
     NavDestination(MainTab.BATTLE, Icons.Rounded.LocalFireDepartment, Icons.Outlined.LocalFireDepartment, "nav_battle"),
     NavDestination(MainTab.ATLAS, Icons.Rounded.Public, Icons.Outlined.Public, "nav_atlas"),
-    NavDestination(MainTab.TOOLS, Icons.Rounded.CompareArrows, Icons.Outlined.CompareArrows, "nav_tools"),
+    NavDestination(MainTab.TOOLS, Icons.AutoMirrored.Rounded.CompareArrows, Icons.AutoMirrored.Outlined.CompareArrows, "nav_tools"),
     NavDestination(MainTab.TYPES, Icons.Rounded.GridView, Icons.Outlined.GridView, "nav_types")
 )
 
@@ -413,6 +414,9 @@ private fun BattleTabHost(viewModel: DexTacticsViewModel) {
     val teams by viewModel.teams.collectAsStateWithLifecycle()
     val allPokemon by viewModel.allPokemonIndex.collectAsStateWithLifecycle()
     val pendingArenaEditor by viewModel.pendingArenaEditor.collectAsStateWithLifecycle()
+    val lastBattleOutcome by viewModel.lastBattleOutcome.collectAsStateWithLifecycle()
+    val sessionResultRecorded by viewModel.sessionResultRecorded.collectAsStateWithLifecycle()
+    val sessionWallet by viewModel.sessionWallet.collectAsStateWithLifecycle()
 
     BattleScreen(
         arenaState = arenaState,
@@ -454,7 +458,13 @@ private fun BattleTabHost(viewModel: DexTacticsViewModel) {
         onDismissEditor = viewModel::dismissArenaEditor,
         onQuickAddEditor = viewModel::quickAddArenaUnit,
         onConfirmEditor = viewModel::confirmArenaUnitSetup,
-        onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam
+        onSaveEditorToTeam = viewModel::saveConfiguredUnitToTeam,
+        lastBattleOutcome = lastBattleOutcome,
+        sessionResultRecorded = sessionResultRecorded,
+        onRecordWildResult = viewModel::recordBattleEncounterResult,
+        sessionWallet = sessionWallet,
+        onThrowBagBall = { viewModel.throwBagBallInBattle(it) },
+        onUseBagMedicine = viewModel::useBagMedicineInBattle
     )
 }
 
@@ -469,6 +479,15 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
     val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
     val locatorIndex by viewModel.dexLocatorIndex.collectAsStateWithLifecycle()
     val pendingHabitatFocus by viewModel.pendingHabitatFocus.collectAsStateWithLifecycle()
+    val diagnosticsDbCounts by viewModel.diagnosticsDbCounts.collectAsStateWithLifecycle()
+    val worldChronicle by viewModel.worldChronicle.collectAsStateWithLifecycle()
+    val factions by viewModel.factions.collectAsStateWithLifecycle()
+    val allDungeonProgress by viewModel.allDungeonProgress.collectAsStateWithLifecycle()
+    val regionPainterOverrides by viewModel.regionPainterOverrides.collectAsStateWithLifecycle()
+    val sessionWallet by viewModel.sessionWallet.collectAsStateWithLifecycle()
+    val teams by viewModel.teams.collectAsStateWithLifecycle()
+    val nuzlockeRuns by viewModel.nuzlockeRuns.collectAsStateWithLifecycle()
+    val nuzlockeEncounters by viewModel.nuzlockeEncounters.collectAsStateWithLifecycle()
 
     AtlasScreen(
         worlds = ttrpgWorlds,
@@ -500,7 +519,42 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
         migrationSnapshot = locatorIndex?.migrationSnapshot,
         onMigrationInspected = viewModel::markMigrationSeen,
         pendingHabitatFocus = pendingHabitatFocus,
-        onConsumeHabitatFocus = viewModel::consumePendingHabitatFocus
+        onConsumeHabitatFocus = viewModel::consumePendingHabitatFocus,
+        diagnosticsDbCounts = diagnosticsDbCounts,
+        onRefreshDiagnosticsDbCounts = viewModel::refreshDiagnosticsDbCounts,
+        chronicleEntries = worldChronicle,
+        factions = factions,
+        dungeonProgressList = allDungeonProgress,
+        painterOverrides = regionPainterOverrides,
+        onLogChronicle = { kind, title, detail -> viewModel.logChronicle(kind, title, detail) },
+        onDeleteChronicleEntry = viewModel::deleteChronicleEntry,
+        onSaveFactions = viewModel::saveFactionsForWorld,
+        onUpdateFaction = viewModel::updateFaction,
+        onSaveDungeonProgress = viewModel::saveDungeonProgress,
+        onSavePainterOverride = viewModel::saveRegionPainterOverride,
+        onResetPainterOverride = viewModel::resetRegionPainterOverride,
+        sessionWallet = sessionWallet,
+        teams = teams,
+        nuzlockeRuns = nuzlockeRuns,
+        nuzlockeEncounters = nuzlockeEncounters,
+        onToggleSessionStrip = viewModel::setSessionStripExpanded,
+        onHealPartyFromTown = viewModel::healPartyFromTown,
+        onPurchaseMartItem = viewModel::purchaseMartItem,
+        onChallengeTownGym = { title, roster, badge, prize ->
+            viewModel.challengeLeaderInArena(title, roster, badge, prizeDollars = prize, isDungeonBoss = false)
+        },
+        onChallengeDungeonBoss = { title, roster, prize ->
+            viewModel.challengeLeaderInArena(title, roster, gymBadge = null, prizeDollars = prize, isDungeonBoss = true)
+        },
+        onJumpToTeams = { viewModel.selectTab(MainTab.TEAMS) },
+        onJumpToCampaign = {
+            viewModel.selectTab(MainTab.TOOLS)
+            viewModel.selectToolsTab(com.example.ui.ToolsTab.CAMPAIGN)
+        },
+        onUseBagMedicineOnTeam = viewModel::useBagMedicineOnTeam,
+        onConsumeFieldItem = viewModel::consumeBagFieldItem,
+        onRerollWorldNames = viewModel::rerollWorldNames,
+        onResetGroupNames = viewModel::resetGroupNamesForWorld
     )
 }
 
@@ -533,6 +587,24 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
     val badgeCaseEntries by viewModel.badgeCaseEntries.collectAsStateWithLifecycle()
     val livingDexSummary by viewModel.livingDexSummary.collectAsStateWithLifecycle()
     val locatorIndex by viewModel.dexLocatorIndex.collectAsStateWithLifecycle()
+    val diceHistory by viewModel.diceHistory.collectAsStateWithLifecycle()
+    val initiativeUnits by viewModel.initiativeUnits.collectAsStateWithLifecycle()
+    val initiativeTrickRoom by viewModel.initiativeTrickRoom.collectAsStateWithLifecycle()
+    val initiativeRound by viewModel.initiativeRound.collectAsStateWithLifecycle()
+    val gmCards by viewModel.gmEncounterCards.collectAsStateWithLifecycle()
+    val nuzlockeRuns by viewModel.nuzlockeRuns.collectAsStateWithLifecycle()
+    val nuzlockeEncounters by viewModel.nuzlockeEncounters.collectAsStateWithLifecycle()
+    val shinyHunts by viewModel.shinyHunts.collectAsStateWithLifecycle()
+    val gymLeagueNodes by viewModel.gymLeagueNodes.collectAsStateWithLifecycle()
+    val ttrpgWorlds by viewModel.ttrpgWorlds.collectAsStateWithLifecycle()
+    val activeWorldId by viewModel.activeWorldId.collectAsStateWithLifecycle()
+    val activeRegionId by viewModel.activeRegionId.collectAsStateWithLifecycle()
+    val activeAtlasRegionName = remember(ttrpgWorlds, activeWorldId, activeRegionId) {
+        val w = ttrpgWorlds.firstOrNull { it.id == activeWorldId } ?: ttrpgWorlds.firstOrNull()
+        w?.regions?.firstOrNull { it.id == activeRegionId }?.name
+            ?: w?.regions?.firstOrNull()?.name
+            ?: "Kanto"
+    }
 
     ToolsScreen(
         activeTab = toolsTab,
@@ -603,7 +675,40 @@ private fun ToolsTabHost(viewModel: DexTacticsViewModel) {
         onToggleBadge = viewModel::toggleBadge,
         onAdjustBagItem = viewModel::adjustBagItem,
         onAddExpeditionLog = viewModel::addExpeditionLog,
-        onDeleteExpeditionLog = viewModel::deleteExpeditionLog
+        onDeleteExpeditionLog = viewModel::deleteExpeditionLog,
+        diceHistory = diceHistory,
+        onRollDice = viewModel::rollDice,
+        onClearDiceHistory = viewModel::clearDiceHistory,
+        initiativeUnits = initiativeUnits,
+        initiativeTrickRoom = initiativeTrickRoom,
+        initiativeRound = initiativeRound,
+        onAddInitiativeByDex = viewModel::addInitiativeUnitByDex,
+        onLoadTeamToInitiative = viewModel::loadTeamIntoInitiative,
+        onUpdateInitiativeUnit = viewModel::updateInitiativeUnit,
+        onRemoveInitiativeUnit = viewModel::removeInitiativeUnit,
+        onClearInitiative = viewModel::clearInitiativeUnits,
+        onToggleInitiativeTrickRoom = viewModel::toggleInitiativeTrickRoom,
+        onStepInitiativeTurn = viewModel::stepInitiativeTurn,
+        gmCards = gmCards,
+        onSaveGmCard = viewModel::saveGmEncounterCard,
+        onDeleteGmCard = viewModel::deleteGmEncounterCard,
+        onLaunchGmCard = viewModel::launchGmEncounterInArena,
+        nuzlockeRuns = nuzlockeRuns,
+        nuzlockeEncounters = nuzlockeEncounters,
+        shinyHunts = shinyHunts,
+        gymLeagueNodes = gymLeagueNodes,
+        activeRegionName = activeAtlasRegionName,
+        onSaveNuzlockeRun = viewModel::saveNuzlockeRun,
+        onDeleteNuzlockeRun = viewModel::deleteNuzlockeRun,
+        onSaveNuzlockeEncounter = viewModel::saveNuzlockeEncounter,
+        onDeleteNuzlockeEncounter = viewModel::deleteNuzlockeEncounter,
+        onStartShinyHunt = viewModel::startShinyHunt,
+        onAdjustShinyHuntCount = viewModel::adjustShinyHuntCount,
+        onMarkShinyHuntCaught = viewModel::markShinyHuntCaught,
+        onDeleteShinyHunt = viewModel::deleteShinyHunt,
+        onChallengeLeagueNode = viewModel::challengeLeagueNode,
+        onToggleLeagueCleared = viewModel::toggleLeagueNodeCleared,
+        onApplyOptimizedEvsToMember = viewModel::applyOptimizedEvsToMember
     )
 }
 

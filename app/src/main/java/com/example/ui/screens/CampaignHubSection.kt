@@ -27,7 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MilitaryTech
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -48,9 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +69,7 @@ import com.example.ui.components.LedgerRow
 import com.example.ui.components.PokemonArtwork
 import com.example.ui.components.SectionEyebrow
 import com.example.ui.components.TacticalPanelCard
+import com.example.ui.components.copyPlainTextToClipboard
 import com.example.ui.theme.DarkInk
 import com.example.ui.theme.IbmPlexMonoFontFamily
 import com.example.ui.theme.IceWhite
@@ -125,7 +125,7 @@ fun CampaignHubSection(
     var selectedBox by remember { mutableStateOf("Box 1") }
     var showAddCatchSheet by remember { mutableStateOf(false) }
     var showAddLogSheet by remember { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
         // Compact hardware sub-switch bar
@@ -274,7 +274,7 @@ fun CampaignHubSection(
                                     }
                                     if (teams.isNotEmpty()) {
                                         IconButton(onClick = { onCopyPcBoxToTeam(entry, teams.first().id) }) {
-                                            Icon(Icons.Rounded.Send, contentDescription = "Copy to first team", tint = TacticalEmerald)
+                                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Copy to first team", tint = TacticalEmerald)
                                         }
                                     }
                                     IconButton(onClick = { onDeletePcBoxEntry(entry.id) }) {
@@ -425,7 +425,7 @@ fun CampaignHubSection(
                             OutlinedButton(
                                 onClick = {
                                     val md = ExpeditionLogCodec.toMarkdown(trainerProfile.name, expeditionLog)
-                                    clipboard.setText(AnnotatedString(md))
+                                    copyPlainTextToClipboard(context, "Campaign Log", md)
                                 },
                                 shape = RoundedCornerShape(6.dp)
                             ) {

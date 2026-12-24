@@ -1102,18 +1102,18 @@ object PlanetaryWorldEngine {
         used: Set<String>
     ): String {
         val roots = when (style) {
-            EtymologyStyle.CELESTIAL -> listOf("Solis", "Aurelia", "Vesper", "Polaris", "Altair", "Caelum", "Lyra", "Orion", "Nova", "Zephyr", "Astra", "Helios")
-            EtymologyStyle.MARITIME -> listOf("Pelago", "Corallis", "Brine", "Nautilus", "Mariner", "Triton", "Bayside", "Tidecrest", "Azura", "Siren", "Breaker", "Kelp")
-            EtymologyStyle.VERDANT -> listOf("Sylva", "Briar", "Alder", "Fern", "Moss", "Canopy", "Linden", "Thorn", "Cedar", "Willow", "Clover", "Oak")
-            EtymologyStyle.MYTHIC -> listOf("Aether", "Valen", "Drakon", "Runia", "Thalor", "Kyros", "Erynd", "Vael", "Mythra", "Oakhaven", "Keldor", "Zeph")
+            EtymologyStyle.CELESTIAL -> listOf("Hoshi", "Tsuki", "Sora", "Akane", "Haru", "Asa", "Kagero", "Hikari", "Yuki", "Niji", "Kumo", "Aoba")
+            EtymologyStyle.MARITIME -> listOf("Minato", "Shio", "Nami", "Iso", "Umi", "Aomi", "Kuroiso", "Tsuruga", "Oshima", "Kawa", "Hama", "Sado")
+            EtymologyStyle.VERDANT -> listOf("Wakaba", "Mori", "Hinoki", "Sugi", "Kusuha", "Matsu", "Take", "Yanagi", "Kaba", "Keyaki", "Tsubaki", "Kusa")
+            EtymologyStyle.MYTHIC -> listOf("Takao", "Kuroba", "Iwata", "Koshin", "Mikawa", "Kiriya", "Tsurugi", "Sakaishi", "Hoshioka", "Naraoka", "Fujimi", "Aokawa")
         }
         val suffix = when {
-            tier == PlanetaryRegionTier.ARCHIPELAGO -> "Atolls"
-            biome == TtrpgBiome.DESERT_DUNES -> "Reach"
-            biome == TtrpgBiome.TUNDRA || biome == TtrpgBiome.SNOW_ALPINE -> "Crown"
-            biome == TtrpgBiome.JUNGLE -> "Wilds"
+            tier == PlanetaryRegionTier.ARCHIPELAGO -> "Islands"
+            biome == TtrpgBiome.DESERT_DUNES -> "Sands"
+            biome == TtrpgBiome.TUNDRA || biome == TtrpgBiome.SNOW_ALPINE -> "North"
+            biome == TtrpgBiome.JUNGLE -> "Basin"
             tier == PlanetaryRegionTier.ISLAND -> "Isle"
-            else -> "Realm"
+            else -> "Region"
         }
         val start = (abs(seed xor (idx * 0x517AL)) % roots.size).toInt()
         for (attempt in roots.indices) {

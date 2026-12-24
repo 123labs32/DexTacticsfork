@@ -1,0 +1,146 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.RecordedBattleOutcome
+import com.example.ui.theme.DarkInk
+import com.example.ui.theme.IbmPlexMonoFontFamily
+import com.example.ui.theme.IceWhite
+import com.example.ui.theme.ScannerCyan
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalBorder
+import com.example.ui.theme.TacticalEmerald
+import com.example.ui.theme.TacticalPanel
+
+/**
+ * Post-battle DS pixel-framed Session Result Bar linking Battle outcomes directly to
+ * Living Dex, Nuzlocke encounter logs, World Chronicle, and persistent Poké Dollars.
+ */
+@Composable
+fun BattleSessionResultBar(
+    outcome: RecordedBattleOutcome,
+    recordedMessage: String?,
+    onRecordWildResult: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ctx = outcome.encounterContext
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(TacticalPanel)
+            .border(1.5.dp, if (outcome.won) TacticalEmerald else TacticalAmber, RoundedCornerShape(4.dp))
+            .padding(12.dp)
+            .testTag("battle_session_result_bar"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = when {
+                    ctx?.isDungeonBoss == true -> "DUNGEON BOSS RESULT"
+                    ctx?.isGymChallenge == true -> "TOWN GYM RESULT"
+                    ctx?.isWildEncounter == true -> "WILD ENCOUNTER · ${ctx.speciesName.uppercase()} LV.${ctx.wildLevel}"
+                    else -> "SESSION REWARD"
+                },
+                fontFamily = IbmPlexMonoFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = ScannerCyan
+            )
+            if (outcome.awardedDollars > 0) {
+                Text(
+                    text = "+$${outcome.awardedDollars}",
+                    fontFamily = IbmPlexMonoFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TacticalAmber
+                )
+            }
+        }
+
+        if (recordedMessage != null) {
+            Text(
+                text = recordedMessage,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TacticalEmerald,
+                modifier = Modifier.testTag("battle_session_recorded_msg")
+            )
+        } else if (ctx?.isWildEncounter == true) {
+            Text(
+                text = "Log outcome to Living Dex, active Nuzlocke run, and Journal:",
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = { onRecordWildResult("CAUGHT") },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TacticalEmerald,
+                        contentColor = DarkInk
+                    ),
+                    shape = RoundedCornerShape(3.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("battle_record_caught_btn")
+                ) {
+                    Text("Caught", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onRecordWildResult("DEFEATED") },
+                    shape = RoundedCornerShape(3.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("battle_record_defeated_btn")
+                ) {
+                    Text("Defeated", fontSize = 11.sp, color = IceWhite, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onRecordWildResult("FLED") },
+                    shape = RoundedCornerShape(3.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("battle_record_fled_btn")
+                ) {
+                    Text("Fled", fontSize = 11.sp, color = SlateMuted, maxLines = 1)
+                }
+            }
+        } else if (ctx != null && outcome.won) {
+            Text(
+                text = "Logged victory & prize payout to your Journal automatically.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TacticalEmerald
+            )
+        } else {
+            Spacer(Modifier.height(0.dp))
+            Text(
+                text = "Prize Poké Dollars added to your offline wallet.",
+                style = MaterialTheme.typography.labelSmall,
+                color = SlateMuted
+            )
+        }
+    }
+}

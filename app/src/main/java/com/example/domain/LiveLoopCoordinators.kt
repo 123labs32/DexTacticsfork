@@ -28,30 +28,113 @@ data class PendingGymBadge(
 )
 
 /**
+ * Origin metadata attached to an active battle launched from Atlas (wild tile, town Gym, or dungeon boss).
+ */
+data class PendingEncounterContext(
+    val regionId: String,
+    val regionName: String,
+    val routeLabel: String,
+    val speciesId: Int = 0,
+    val speciesName: String = "",
+    val wildLevel: Int = 0,
+    val isWildEncounter: Boolean = false,
+    val isGymChallenge: Boolean = false,
+    val isDungeonBoss: Boolean = false,
+    val leaderTitle: String = "",
+    val prizeDollars: Int = 0
+)
+
+/**
  * Resolved outcome computed once when a battle finishes.
  */
 data class RecordedBattleOutcome(
     val won: Boolean,
     val opponentKos: Int,
-    val unlockedBadge: PendingGymBadge?
+    val unlockedBadge: PendingGymBadge?,
+    val encounterContext: PendingEncounterContext? = null,
+    val awardedDollars: Int = 0
 )
 
 /**
- * Pure Kotlin once-per-match guard ensuring W/L stats, KO deltas, and Gym badge unlocks
- * commit at most once per completed battle even across recompositions or tab switches.
+ * Pure immutable snapshot of the offline session wallet & Poké Mart bag counts.
+ */
+data class SessionWalletSnapshot(
+    val pokeDollars: Int = DEFAULT_STARTING_DOLLARS,
+    val bagCounts: Map<String, Int> = emptyMap(),
+    val sessionStripExpanded: Boolean = true
+) {
+    fun countOf(itemId: String): Int = bagCounts[itemId] ?: 0
+    val totalBagItems: Int get() = bagCounts.values.sum()
+
+    companion object {
+        const val DEFAULT_STARTING_DOLLARS = 3000
+        const val MAX_DOLLARS = 999_999
+        const val MAX_ITEM_STACK = 99
+
+        fun itemKey(name: String): String = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_")
+
+        fun earn(current: SessionWalletSnapshot, amount: Int): SessionWalletSnapshot {
+            if (amount <= 0) return current
+            val next = (current.pokeDollars.toLong() + amount).coerceIn(0L, MAX_DOLLARS.toLong()).toInt()
+            return current.copy(pokeDollars = next)
+        }
+
+        fun spendAndAddItem(
+            current: SessionWalletSnapshot,
+            itemName: String,
+            price: Int
+        ): SessionWalletSnapshot? {
+            if (price < 0 || current.pokeDollars < price) return null
+            val key = itemKey(itemName)
+            val prevQty = current.bagCounts[key] ?: 0
+            val nextQty = (prevQty + 1).coerceAtMost(MAX_ITEM_STACK)
+            return current.copy(
+                pokeDollars = (current.pokeDollars - price).coerceAtLeast(0),
+                bagCounts = current.bagCounts + (key to nextQty)
+            )
+        }
+
+        fun consumeItem(current: SessionWalletSnapshot, itemName: String): SessionWalletSnapshot? {
+            val key = itemKey(itemName)
+            val prevQty = current.bagCounts[key] ?: 0
+            if (prevQty <= 0) return null
+            val nextMap = if (prevQty == 1) current.bagCounts - key else current.bagCounts + (key to (prevQty - 1))
+            return current.copy(bagCounts = nextMap)
+        }
+    }
+}
+
+/**
+ * Pure Kotlin once-per-match guard ensuring W/L stats, KO deltas, Gym badge unlocks,
+ * prize Poké Dollars, and Atlas encounter/Chronicle context commit at most once per completed battle.
  */
 class MatchOutcomeTracker {
     private var currentMatchSerial: Long = 0L
     private var lastCommittedSerial: Long = -1L
     var activeGymBadge: PendingGymBadge? = null
         private set
+    var activeEncounter: PendingEncounterContext? = null
+        private set
 
     fun armGymBadge(badge: PendingGymBadge?) {
         activeGymBadge = badge
     }
 
+    fun armEncounterContext(ctx: PendingEncounterContext?) {
+        activeEncounter = ctx
+    }
+
     fun clearGymBadge() {
         activeGymBadge = null
+    }
+
+    fun clearEncounterContext() {
+        activeEncounter = null
+    }
+
+    fun clearAll() {
+        activeGymBadge = null
+        activeEncounter = null
     }
 
     fun onMatchStarted() {
@@ -67,13 +150,25 @@ class MatchOutcomeTracker {
         val won = (winner == BattleSideId.SIDE_A)
         val kos = opponentRoster.count { it.currentHp <= 0 }
         val unlocked = if (won) activeGymBadge else null
+        val ctx = activeEncounter
+        val prize = if (won) {
+            when {
+                ctx != null && ctx.prizeDollars > 0 -> ctx.prizeDollars
+                ctx != null && ctx.isDungeonBoss -> 1800
+                ctx != null && ctx.isGymChallenge -> 1200
+                ctx != null && ctx.isWildEncounter -> (ctx.wildLevel.coerceAtLeast(1) * 20)
+                else -> (kos.coerceAtLeast(1) * 150)
+            }
+        } else 0
         if (unlocked != null) {
             activeGymBadge = null
         }
         return RecordedBattleOutcome(
             won = won,
             opponentKos = kos,
-            unlockedBadge = unlocked
+            unlockedBadge = unlocked,
+            encounterContext = ctx,
+            awardedDollars = prize
         )
     }
 }

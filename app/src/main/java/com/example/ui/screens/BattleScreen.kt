@@ -19,15 +19,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,8 +56,8 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +73,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -141,6 +147,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ScannerCyan
 import com.example.ui.theme.SensorCrimson
+import com.example.ui.theme.IceWhite
 import com.example.ui.theme.SideABlue
 import com.example.ui.theme.SideABlueSoft
 import com.example.ui.theme.SideBRed
@@ -148,6 +155,7 @@ import com.example.ui.theme.SideBRedSoft
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalBorder
+import com.example.ui.theme.TacticalBorderBright
 import com.example.ui.theme.TacticalEmerald
 import com.example.ui.theme.TacticalPanel
 import com.example.ui.theme.TacticalSurface
@@ -197,6 +205,12 @@ fun BattleScreen(
     onQuickAddEditor: (PokemonDetail) -> Unit = {},
     onConfirmEditor: (ConfiguredUnitSpec) -> Unit = {},
     onSaveEditorToTeam: (ConfiguredUnitSpec, Long?) -> Unit = { _, _ -> },
+    lastBattleOutcome: com.example.domain.RecordedBattleOutcome? = null,
+    sessionResultRecorded: String? = null,
+    onRecordWildResult: (String) -> Unit = {},
+    sessionWallet: com.example.domain.SessionWalletSnapshot = com.example.domain.SessionWalletSnapshot(),
+    onThrowBagBall: (String) -> Unit = {},
+    onUseBagMedicine: (itemKey: String, slotId: BattleSlotId, rosterIndex: Int) -> String = { _, _, _ -> "" },
     modifier: Modifier = Modifier
 ) {
     if (!arenaState.isBattleActive) {
@@ -258,6 +272,12 @@ fun BattleScreen(
             onInflictStatus = onInflictStatus,
             onApplyGameMaster = onApplyGameMaster,
             onRematch = onStartBattle,
+            lastBattleOutcome = lastBattleOutcome,
+            sessionResultRecorded = sessionResultRecorded,
+            onRecordWildResult = onRecordWildResult,
+            sessionWallet = sessionWallet,
+            onThrowBagBall = onThrowBagBall,
+            onUseBagMedicine = onUseBagMedicine,
             modifier = modifier
         )
     }
@@ -589,7 +609,7 @@ private fun ArenaSetupLobby(
                     onClick = onStartBattle,
                     enabled = canStart,
                     colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(3.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp).testTag("arena_start_battle_button")
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -666,7 +686,7 @@ private fun LobbyTrainerCard(
     onUpdateTera: (Int, PokeType?) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(3.dp),
         color = TacticalSurface,
         border = BorderStroke(1.5.dp, accent.copy(alpha = 0.35f)),
         shadowElevation = 2.dp,
@@ -717,7 +737,7 @@ private fun LobbyTrainerCard(
                     roster.forEachIndexed { idx, unit ->
                         var itemMenu by remember { mutableStateOf(false) }
                         var teraMenu by remember { mutableStateOf(false) }
-                        Surface(shape = RoundedCornerShape(12.dp), color = softBg, border = BorderStroke(1.dp, accent.copy(alpha = 0.2f))) {
+                        Surface(shape = RoundedCornerShape(3.dp), color = softBg, border = BorderStroke(1.dp, accent.copy(alpha = 0.2f))) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -729,11 +749,21 @@ private fun LobbyTrainerCard(
                                     Text("${unit.ability} · HP ${unit.maxHp} · SPE ${unit.stats.spe}", fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, color = SlateMuted)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Box {
-                                            Text(
-                                                unit.heldItem.displayName,
-                                                fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = TacticalViolet,
-                                                modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.White).clickable { itemMenu = true }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(TacticalPanel)
+                                                    .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
+                                                    .clickable { itemMenu = true }
+                                                    .padding(horizontal = 8.dp)
+                                            ) {
+                                                Text(
+                                                    unit.heldItem.displayName,
+                                                    fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = TacticalViolet
+                                                )
+                                            }
                                             DropdownMenu(expanded = itemMenu, onDismissRequest = { itemMenu = false }) {
                                                 HeldItem.entries.forEach { itx ->
                                                     DropdownMenuItem(text = { Text("${itx.displayName} (${itx.badgeTag})") }, onClick = { onUpdateItem(idx, itx); itemMenu = false })
@@ -741,11 +771,21 @@ private fun LobbyTrainerCard(
                                             }
                                         }
                                         Box {
-                                            Text(
-                                                "Tera ${unit.teraType?.shortName ?: "—"}",
-                                                fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = unit.teraType?.color ?: SlateMuted,
-                                                modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.White).clickable { teraMenu = true }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(TacticalPanel)
+                                                    .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
+                                                    .clickable { teraMenu = true }
+                                                    .padding(horizontal = 8.dp)
+                                            ) {
+                                                Text(
+                                                    "Tera ${unit.teraType?.shortName ?: "—"}",
+                                                    fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = unit.teraType?.color ?: SlateMuted
+                                                )
+                                            }
                                             DropdownMenu(expanded = teraMenu, onDismissRequest = { teraMenu = false }) {
                                                 PokeType.entries.forEach { t ->
                                                     DropdownMenuItem(text = { Text(t.displayName) }, onClick = { onUpdateTera(idx, t); teraMenu = false })
@@ -790,12 +830,19 @@ private fun LiveBattleArena(
     onInflictStatus: (BattleSlotId, MajorStatus) -> Unit,
     onApplyGameMaster: (BattleArenaState) -> Unit,
     onRematch: () -> Unit,
+    lastBattleOutcome: com.example.domain.RecordedBattleOutcome? = null,
+    sessionResultRecorded: String? = null,
+    onRecordWildResult: (String) -> Unit = {},
+    sessionWallet: com.example.domain.SessionWalletSnapshot = com.example.domain.SessionWalletSnapshot(),
+    onThrowBagBall: (String) -> Unit = {},
+    onUseBagMedicine: (itemKey: String, slotId: BattleSlotId, rosterIndex: Int) -> String = { _, _, _ -> "" },
     modifier: Modifier = Modifier
 ) {
     val isDoubles = state.format.isMultiOrDoubles
     val haptics = LocalHapticFeedback.current
     var muted by remember { mutableStateOf(false) }
     var gmSlot by remember { mutableStateOf<BattleSlotId?>(null) }
+    var showBagDrawer by remember { mutableStateOf(false) }
     var revealedSide by remember(state.field.turnNumber, state.passAndPlay) { mutableStateOf<BattleSideId?>(if (state.passAndPlay) null else state.selectingSlot.side) }
     var wantTera by remember(state.selectingSlot, state.field.turnNumber) { mutableStateOf(false) }
     var selectedTarget by remember(state.selectingSlot, state.field.turnNumber) {
@@ -926,7 +973,7 @@ private fun LiveBattleArena(
                     Text("${state.sideA.trainerLabel} vs ${state.sideB.trainerLabel} · ${state.ruleset.mode.label}", style = MaterialTheme.typography.labelSmall, color = SlateMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { muted = !muted }, modifier = Modifier.testTag("arena_mute_button")) {
-                    Icon(if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, contentDescription = if (muted) "Unmute haptics" else "Mute haptics", tint = if (muted) SlateMuted else TacticalAmber)
+                    Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = if (muted) "Unmute haptics" else "Mute haptics", tint = if (muted) SlateMuted else TacticalAmber)
                 }
                 IconButton(onClick = onUndoTurn, enabled = state.canUndo, modifier = Modifier.testTag("arena_undo_button")) {
                     Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo turn", tint = if (state.canUndo) ScannerCyan else SlateMuted.copy(alpha = 0.4f))
@@ -944,9 +991,7 @@ private fun LiveBattleArena(
         }
         HorizontalDivider(color = TacticalBorder)
 
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // 1. Live Daylight Animated Battle Stage
-            item {
+        val stageBlock: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.5.dp, TacticalBorder),
@@ -964,8 +1009,12 @@ private fun LiveBattleArena(
                         Box(
                             modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.16f))
                         )
-                        // Weather Particle Canvas Overlay
-                        WeatherParticleOverlay(weather = state.field.weather, modifier = Modifier.fillMaxSize())
+                        // Weather + Terrain Dynamic Pixel Canvas Overlay (draw-phase deferred)
+                        com.example.ui.components.PixelBattleWeatherAndTerrainOverlay(
+                            weather = state.field.weather,
+                            terrain = state.field.terrain,
+                            modifier = Modifier.fillMaxSize()
+                        )
 
                         // Active Field Timers Pill Strip (Top Center)
                         Row(
@@ -978,7 +1027,7 @@ private fun LiveBattleArena(
                         }
 
                         // Ability Activation Banner
-                        this@Column.AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showBanner && state.animCue.bannerText != null,
                             enter = fadeIn(),
                             exit = fadeOut(),
@@ -986,13 +1035,13 @@ private fun LiveBattleArena(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(3.dp),
-                                color = Color(0xFF0F172A).copy(alpha = 0.94f),
-                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
+                                color = TacticalPanel.copy(alpha = 0.96f),
+                                border = BorderStroke(1.5.dp, TacticalBorderBright),
                                 shadowElevation = 0.dp
                             ) {
                                 Text(
                                     text = state.animCue.bannerText ?: "",
-                                    color = Color.White,
+                                    color = IceWhite,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -1004,7 +1053,7 @@ private fun LiveBattleArena(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .offset { IntOffset(stageShakeX.roundToInt(), 0) }
+                                .graphicsLayer { translationX = stageShakeX }
                                 .padding(horizontal = 10.dp, vertical = 22.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1032,17 +1081,23 @@ private fun LiveBattleArena(
                                                 shinyMode = shinyMode,
                                                 accent = SideBRed,
                                                 isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
-                                                offsetX = if (isHit) shakeOffset.value else if (isAttacker) -lungeOffset.value else 0f,
+                                                offsetX = 0f,
                                                 hitBlink = isHit && blinkPulse,
                                                 onOpenGm = { gmSlot = slot },
-                                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable {
-                                                    gmSlot = slot
-                                                }
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 6.dp)
+                                                    .graphicsLayer {
+                                                        translationX = if (isHit) shakeOffset.value else if (isAttacker) -lungeOffset.value else 0f
+                                                    }
+                                                    .clickable {
+                                                        gmSlot = slot
+                                                    }
                                             )
                                             if (isHit && activeFx != null) {
                                                 PixelMoveFxOverlay(
                                                     fx = activeFx,
-                                                    progress = fxProgress.value,
+                                                    progressProvider = { fxProgress.value },
                                                     modifier = Modifier.matchParentSize()
                                                 )
                                             }
@@ -1074,17 +1129,23 @@ private fun LiveBattleArena(
                                                 shinyMode = shinyMode,
                                                 accent = SideABlue,
                                                 isSelected = slot == selectingSlot || (isDoubles && slot == selectedTarget),
-                                                offsetX = if (isHit) shakeOffset.value else if (isAttacker) lungeOffset.value else 0f,
+                                                offsetX = 0f,
                                                 hitBlink = isHit && blinkPulse,
                                                 onOpenGm = { gmSlot = slot },
-                                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable {
-                                                    gmSlot = slot
-                                                }
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 6.dp)
+                                                    .graphicsLayer {
+                                                        translationX = if (isHit) shakeOffset.value else if (isAttacker) lungeOffset.value else 0f
+                                                    }
+                                                    .clickable {
+                                                        gmSlot = slot
+                                                    }
                                             )
                                             if (isHit && activeFx != null) {
                                                 PixelMoveFxOverlay(
                                                     fx = activeFx,
-                                                    progress = fxProgress.value,
+                                                    progressProvider = { fxProgress.value },
                                                     modifier = Modifier.matchParentSize()
                                                 )
                                             }
@@ -1095,11 +1156,11 @@ private fun LiveBattleArena(
                             }
                         }
                     }
-                }
             }
+        }
 
-            // 1b. Turn Order Preview Strip (effective speed order accounting for Trick Room & Tailwind)
-            item {
+        // 1b. Turn Order Preview Strip (effective speed order accounting for Trick Room & Tailwind)
+        val speedOrderBlock: @Composable () -> Unit = {
                 fun computedSpe(slot: BattleSlotId, unit: BattleUnit): Int {
                     val side = state.sideOf(slot)
                     var spe = unit.effectiveSpeed
@@ -1136,14 +1197,14 @@ private fun LiveBattleArena(
                             }
                         }
                     }
-                }
             }
+        }
 
-            // 2. Victory Banner (DS pixel-framed sub-view, zero emojis)
+        // 2. Victory Banner / Forced Switch / Action Deck
+        val commandDeckBlock: @Composable () -> Unit = {
             if (state.winner != null) {
-                item {
-                    val winLabel = if (state.winner == BattleSideId.SIDE_A) state.sideA.trainerLabel else state.sideB.trainerLabel
-                    val winColor = if (state.winner == BattleSideId.SIDE_A) SideABlue else SideBRed
+                val winLabel = if (state.winner == BattleSideId.SIDE_A) state.sideA.trainerLabel else state.sideB.trainerLabel
+                val winColor = if (state.winner == BattleSideId.SIDE_A) SideABlue else SideBRed
                     BattleVictoryBanner(
                         winnerLabel = winLabel,
                         winnerColor = winColor,
@@ -1155,13 +1216,19 @@ private fun LiveBattleArena(
                         onRematch = onRematch,
                         onSaveReplay = onSaveReplay
                     )
-                }
+                    if (lastBattleOutcome != null) {
+                        Spacer(Modifier.height(8.dp))
+                        com.example.ui.components.BattleSessionResultBar(
+                            outcome = lastBattleOutcome,
+                            recordedMessage = sessionResultRecorded,
+                            onRecordWildResult = onRecordWildResult
+                        )
+                    }
             } else if (state.forcedSwitchSlots.isNotEmpty()) {
                 // 3. Forced Switch Prompt
                 val forcedSlot = state.forcedSwitchSlots.first()
                 val fSide = state.sideOf(forcedSlot)
-                item {
-                    TacticalPanelCard(borderColor = TacticalAmber) {
+                TacticalPanelCard(borderColor = TacticalAmber) {
                         val fTrainer = fSide.trainerAt(forcedSlot.position)
                         Text("Replace fainted unit (${forcedSlot.label} · ${fTrainer.label})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TacticalAmber)
                         Spacer(Modifier.height(8.dp))
@@ -1184,12 +1251,10 @@ private fun LiveBattleArena(
                                 }
                             }
                         }
-                    }
                 }
             } else {
                 // 4. Two-Sided Action Deck (Controls A1, A2, B1, B2)
-                item {
-                    TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
+                TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
                         // Active Slot Tabs with Ready Checkmarks
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             state.activeSlots().forEach { slot ->
@@ -1229,7 +1294,7 @@ private fun LiveBattleArena(
                             Spacer(Modifier.height(10.dp))
                             val targetColor = if (selectingSlot.side == BattleSideId.SIDE_A) SideABlue else SideBRed
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = targetColor.copy(alpha = 0.08f),
                                 border = BorderStroke(1.dp, targetColor),
                                 modifier = Modifier.fillMaxWidth().clickable { revealedSide = selectingSlot.side }
@@ -1274,6 +1339,13 @@ private fun LiveBattleArena(
                                     modifier = Modifier.testTag("arena_skip_button_${selectingSlot.label.lowercase()}")
                                 )
                                 TacticalPillButton(text = "Switch", selected = showSwitchPanel, onClick = { showSwitchPanel = !showSwitchPanel }, accentColor = TacticalAmber)
+                                TacticalPillButton(
+                                    text = "Bag (${sessionWallet.totalBagItems})",
+                                    selected = showBagDrawer,
+                                    onClick = { showBagDrawer = true },
+                                    accentColor = ScannerCyan,
+                                    modifier = Modifier.testTag("arena_bag_button")
+                                )
                                 TacticalPillButton(text = "Field/Hz", selected = showFieldPanel, onClick = { showFieldPanel = !showFieldPanel }, accentColor = TacticalEmerald)
                             }
 
@@ -1449,7 +1521,7 @@ private fun LiveBattleArena(
                                 onClick = onExecuteTurn,
                                 enabled = state.allLivingSlotsReady(),
                                 colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("arena_resolve_turn_button")
                             ) {
                                 Text(
@@ -1457,14 +1529,14 @@ private fun LiveBattleArena(
                                     else "Pick moves for all active slots",
                                     fontWeight = FontWeight.Bold
                                 )
-                            }
                         }
                     }
                 }
             }
+        }
 
-            // 5. Play-by-Play Battle Feed
-            item {
+        // 5. Play-by-Play Battle Feed
+        val battleFeedBlock: @Composable () -> Unit = {
                 TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
                     SectionEyebrow("Battle Feed (${state.events.size})", accent = ScannerCyan)
                     Spacer(Modifier.height(8.dp))
@@ -1490,8 +1562,62 @@ private fun LiveBattleArena(
                         }
                     }
                 }
+        }
+
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth >= 720.dp) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1.05f).fillMaxHeight(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item(key = "stage") { stageBlock() }
+                        item(key = "feed") { battleFeedBlock() }
+                    }
+                    VerticalDivider(color = TacticalBorder)
+                    LazyColumn(
+                        modifier = Modifier.weight(0.95f).fillMaxHeight(),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item(key = "speed_order") { speedOrderBlock() }
+                        item(key = "command_deck") { commandDeckBlock() }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "stage") { stageBlock() }
+                    item(key = "speed_order") { speedOrderBlock() }
+                    item(key = "command_deck") { commandDeckBlock() }
+                    item(key = "feed") { battleFeedBlock() }
+                }
             }
         }
+    }
+
+    if (showBagDrawer) {
+        val foeTarget = BattleSlotId.forSide(BattleSideId.SIDE_B, state.format)
+            .firstNotNullOfOrNull { slot -> state.unitAt(slot)?.takeIf { !it.isFainted } }
+        val allySlot = BattleSlotId.A1
+        val allyRoster = state.sideA.roster
+        com.example.ui.components.BagInventoryDrawer(
+            wallet = sessionWallet,
+            inBattleTarget = foeTarget,
+            inBattleTurn = state.field.turnNumber,
+            inBattlePlayerLevel = state.unitAt(allySlot)?.level ?: 50,
+            inBattleAllies = allyRoster,
+            canThrowBall = state.winner == null && foeTarget != null,
+            onThrowBall = onThrowBagBall,
+            onUseMedicineInBattle = { itemKey, rosterIdx ->
+                onUseBagMedicine(itemKey, allySlot, rosterIdx)
+            },
+            onDismiss = { showBagDrawer = false }
+        )
     }
 }
 
@@ -1516,8 +1642,8 @@ private fun BattleStageUnitPlate(
     )
     Surface(
         shape = RoundedCornerShape(4.dp),
-        color = Color.White.copy(alpha = 0.92f),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) accent else TacticalBorder),
+        color = TacticalSurface.copy(alpha = 0.94f),
+        border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) accent else TacticalBorderBright),
         shadowElevation = 2.dp,
         modifier = modifier.offset { IntOffset(offsetX.roundToInt(), 0) }
     ) {
@@ -1542,13 +1668,17 @@ private fun BattleStageUnitPlate(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(unit.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(unit.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = IceWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (unit.status != MajorStatus.NONE) StatusBadge(unit.status)
                             Surface(
                                 shape = RoundedCornerShape(4.dp),
                                 color = TacticalAmber.copy(alpha = 0.18f),
                                 border = BorderStroke(0.5.dp, TacticalAmber),
-                                modifier = Modifier.padding(start = 3.dp).clickable(onClick = onOpenGm).testTag("gm_open_${slot.label.lowercase()}")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .padding(start = 3.dp)
+                                    .clickable(onClick = onOpenGm)
+                                    .testTag("gm_open_${slot.label.lowercase()}")
                             ) {
                                 Text("GM", fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = TacticalAmber, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                             }
@@ -1628,19 +1758,19 @@ private fun WeatherParticleOverlay(weather: Weather, modifier: Modifier = Modifi
     val reducedMotion = remember(context) {
         com.example.ui.map.DevicePerfDetector.loadReducedMotion(context)
     }
-    val phase: Float = if (reducedMotion) {
-        0.35f
+    val phaseState = if (reducedMotion) {
+        remember { mutableStateOf(0.35f) }
     } else {
         val transition = rememberInfiniteTransition(label = "weather_anim")
-        val p by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
             label = "weather_phase"
         )
-        p
     }
     Canvas(modifier = modifier) {
+        val phase = phaseState.value
         when (weather) {
             Weather.SUN -> {
                 // Stepped crisp flat sun disc rings (zero blurred radial gradient)

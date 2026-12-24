@@ -46,9 +46,18 @@ class PlanetGlProgram {
     private var lastPickW: Int = 0
     private var lastPickH: Int = 0
 
-    // Reusable direct native buffers & scratch arrays (zero per-upload native alloc churn!)
+    // Virtual-pixel internal FBO (1:1 texel-exact DS pixel scale -> 4x-9x fewer fragment invocations!)
+    private var fboId: Int = 0
+    private var fboTexId: Int = 0
+    private var fboW: Int = 0
+    private var fboH: Int = 0
+    private var blitProgId: Int = 0
+    private var aBlitPosLoc: Int = -1
+    private var uBlitTexLoc: Int = -1
+    private var uBlitUvScaleLoc: Int = -1
+
+    // Reusable direct native buffers (zero per-upload native alloc churn!)
     private var rgbaDirectBuf: ByteBuffer? = null
-    private var rgbaRowScratch: ByteArray = ByteArray(0)
     private var alphaDirectBuf: ByteBuffer? = null
     private var regByteScratch: ByteArray = ByteArray(0)
 
@@ -85,7 +94,11 @@ class PlanetGlProgram {
     private var uSunDirLoc: Int = -1
     private var uTimeCloudMoonLoc: Int = -1 // x=time, y=cloudShift, z=moonAngle, w=selectedRegNorm
     private var uFlagsLoc: Int = -1         // x=dayNight, y=clouds, z=rings, w=moon
-    private var uFlags2Loc: Int = -1        // x=waves, y=darkTheme, z=hasSelection, w=pixelScale
+    private var uFlags2Loc: Int = -1        // x=waves, y=darkTheme, z=hasSelection|graticule, w=effScale
+    private var uViewDirWorldLoc: Int = -1
+    private var uRingNormalViewLoc: Int = -1
+    private var uMoonViewPosLoc: Int = -1
+    private var uMoonDirEclipseLoc: Int = -1 // xyz=moonDirWorld, w=sunMoonAlign
     private var uTexAlbedoLoc: Int = -1
     private var uTexNormalLoc: Int = -1
     private var uTexCloudLoc: Int = -1
@@ -158,15 +171,86 @@ class PlanetGlProgram {
         uTimeCloudMoonLoc = GLES20.glGetUniformLocation(prog, "uTimeCloudMoon")
         uFlagsLoc = GLES20.glGetUniformLocation(prog, "uFlags")
         uFlags2Loc = GLES20.glGetUniformLocation(prog, "uFlags2")
+        uViewDirWorldLoc = GLES20.glGetUniformLocation(prog, "uViewDirWorld")
+        uRingNormalViewLoc = GLES20.glGetUniformLocation(prog, "uRingNormalView")
+        uMoonViewPosLoc = GLES20.glGetUniformLocation(prog, "uMoonViewPos")
+        uMoonDirEclipseLoc = GLES20.glGetUniformLocation(prog, "uMoonDirEclipse")
         uTexAlbedoLoc = GLES20.glGetUniformLocation(prog, "uTexAlbedo")
         uTexNormalLoc = GLES20.glGetUniformLocation(prog, "uTexNormal")
         uTexCloudLoc = GLES20.glGetUniformLocation(prog, "uTexCloud")
         uTexMoonLoc = GLES20.glGetUniformLocation(prog, "uTexMoon")
         uTexRegionLoc = GLES20.glGetUniformLocation(prog, "uTexRegion")
 
+        // Compile tiny nearest-neighbor blit program for virtual-pixel FBO upscaling
+        val bVert = compileShader(GLES20.GL_VERTEX_SHADER, BLIT_VERTEX_SHADER)
+        val bFrag = compileShader(GLES20.GL_FRAGMENT_SHADER, BLIT_FRAGMENT_SHADER)
+        if (bVert != 0 && bFrag != 0) {
+            val bProg = GLES20.glCreateProgram()
+            GLES20.glAttachShader(bProg, bVert)
+            GLES20.glAttachShader(bProg, bFrag)
+            GLES20.glLinkProgram(bProg)
+            val bOk = IntArray(1)
+            GLES20.glGetProgramiv(bProg, GLES20.GL_LINK_STATUS, bOk, 0)
+            GLES20.glDeleteShader(bVert)
+            GLES20.glDeleteShader(bFrag)
+            if (bOk[0] != 0) {
+                blitProgId = bProg
+                aBlitPosLoc = GLES20.glGetAttribLocation(bProg, "aPos")
+                uBlitTexLoc = GLES20.glGetUniformLocation(bProg, "uTex")
+                uBlitUvScaleLoc = GLES20.glGetUniformLocation(bProg, "uUvScale")
+            } else {
+                GLES20.glDeleteProgram(bProg)
+            }
+        } else {
+            if (bVert != 0) GLES20.glDeleteShader(bVert)
+            if (bFrag != 0) GLES20.glDeleteShader(bFrag)
+        }
+
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         return true
+    }
+
+    private fun ensureFbo(targetW: Int, targetH: Int): Boolean {
+        if (blitProgId == 0) return false
+        if (fboId != 0 && fboTexId != 0 && fboW == targetW && fboH == targetH) return true
+        releaseFbo()
+        val texArr = IntArray(1)
+        val fboArr = IntArray(1)
+        GLES20.glGenTextures(1, texArr, 0)
+        GLES20.glGenFramebuffers(1, fboArr, 0)
+        fboTexId = texArr[0]
+        fboId = fboArr[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, targetW, targetH, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId)
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTexId, 0)
+        val status = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        if (status != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+            releaseFbo()
+            return false
+        }
+        fboW = targetW
+        fboH = targetH
+        return true
+    }
+
+    private fun releaseFbo() {
+        if (fboId != 0) {
+            GLES20.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
+            fboId = 0
+        }
+        if (fboTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(fboTexId), 0)
+            fboTexId = 0
+        }
+        fboW = 0
+        fboH = 0
     }
 
     /** Uploads direct lossless RGBA ByteBuffers with GL_NEAREST, reusing native buffers & skipping unchanged layers. */
@@ -227,22 +311,20 @@ class PlanetGlProgram {
     }
 
     private fun uploadRgbaIntArray(texId: Int, w: Int, h: Int, pixels: IntArray, linear: Boolean, useSubImage: Boolean) {
-        val totalBytes = w * h * 4
+        val count = w * h
+        val totalBytes = count * 4
         val buf = obtainRgbaBuffer(totalBytes)
-        val rowBytes = w * 4
-        if (rgbaRowScratch.size < rowBytes) rgbaRowScratch = ByteArray(rowBytes)
-        val out = rgbaRowScratch
-        for (y in 0 until h) {
-            val rowOff = y * w
-            var o = 0
-            for (x in 0 until w) {
-                val c = pixels[rowOff + x]
-                out[o++] = ((c ushr 16) and 0xFF).toByte()
-                out[o++] = ((c ushr 8) and 0xFF).toByte()
-                out[o++] = (c and 0xFF).toByte()
-                out[o++] = ((c ushr 24) and 0xFF).toByte()
+        val intBuf = buf.asIntBuffer()
+        // Little-endian RGBA memory order: byte[0]=R, byte[1]=G, byte[2]=B, byte[3]=A
+        val isLittleEndian = ByteOrder.nativeOrder() === ByteOrder.LITTLE_ENDIAN
+        for (i in 0 until count) {
+            val c = pixels[i]
+            val packed = if (isLittleEndian) {
+                (c and -0xff0100) or ((c and 0x000000FF) shl 16) or ((c ushr 16) and 0x000000FF)
+            } else {
+                (c shl 8) or ((c ushr 24) and 0xFF)
             }
-            buf.put(out, 0, rowBytes)
+            intBuf.put(i, packed)
         }
         buf.position(0)
         val filter = if (linear) GLES20.GL_LINEAR else GLES20.GL_NEAREST
@@ -299,7 +381,8 @@ class PlanetGlProgram {
         showMoon: Boolean,
         showWaves: Boolean,
         darkTheme: Boolean,
-        pixelScale: Float = 3f
+        pixelScale: Float = 3f,
+        showGraticule: Boolean = false
     ) {
         if (programId == 0 || !texturesUploaded) {
             GLES20.glClearColor(0.03f, 0.05f, 0.11f, 1f)
@@ -307,15 +390,61 @@ class PlanetGlProgram {
             return
         }
 
-        GLES20.glViewport(0, 0, viewW, viewH)
+        // Precompute frame invariants once on CPU instead of repeating on every GPU pixel!
+        val clampedScale = pixelScale.coerceIn(1f, 6f)
+        val intScale = clampedScale.toInt().coerceAtLeast(1)
+        val useFbo = intScale >= 2 && viewW >= 64 && viewH >= 64 &&
+            ensureFbo((viewW + intScale - 1) / intScale, (viewH + intScale - 1) / intScale)
+        val rtW = if (useFbo) fboW else viewW
+        val rtH = if (useFbo) fboH else viewH
+        val rtScale = if (useFbo) 1f else clampedScale
+        val invDiv = if (useFbo) 1f / intScale.toFloat() else 1f
+
+        val cy = kotlin.math.cos(yawRad)
+        val sy = kotlin.math.sin(yawRad)
+        val cp = kotlin.math.cos(pitchRad)
+        val sp = kotlin.math.sin(pitchRad)
+        val sunLen = kotlin.math.sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ).coerceAtLeast(1e-5f)
+        val snx = sunX / sunLen; val sny = sunY / sunLen; val snz = sunZ / sunLen
+
+        // viewToWorld(0,0,1)
+        val vdRy = -sp; val vdRz = cp
+        val vdWx = vdRz * sy; val vdWy = vdRy; val vdWz = vdRz * cy
+        // Ring normal world->view (rTilt = 0.14)
+        val rnWx = kotlin.math.sin(0.14f); val rnWy = kotlin.math.cos(0.14f)
+        val rnVx = rnWx * cy
+        val rnVz1 = rnWx * sy
+        val rnVy = rnWy * cp + rnVz1 * sp
+        val rnVz = -rnWy * sp + rnVz1 * cp
+        val rnLen = kotlin.math.sqrt(rnVx * rnVx + rnVy * rnVy + rnVz * rnVz).coerceAtLeast(1e-5f)
+        // Orbiting moon view position (orbitR = 1.62)
+        val mwX = kotlin.math.cos(moonAngle) * 1.62f
+        val mwY = kotlin.math.sin(moonAngle * 0.7f) * 0.30f + 0.20f
+        val mwZ = kotlin.math.sin(moonAngle) * 1.62f
+        val mvX = mwX * cy - mwZ * sy
+        val mvZ1 = mwX * sy + mwZ * cy
+        val mvY = mwY * cp + mvZ1 * sp
+        val mvZ = -mwY * sp + mvZ1 * cp
+        // Eclipse moon world dir & alignment (orbitR = 1.92)
+        val meX = kotlin.math.cos(moonAngle) * 1.92f
+        val meY = kotlin.math.sin(moonAngle * 0.62f) * 0.42f + 0.14f
+        val meZ = kotlin.math.sin(moonAngle) * 1.92f
+        val meLen = kotlin.math.sqrt(meX * meX + meY * meY + meZ * meZ).coerceAtLeast(1e-5f)
+        val mdX = meX / meLen; val mdY = meY / meLen; val mdZ = meZ / meLen
+        val mSunAlign = mdX * snx + mdY * sny + mdZ * snz
+
+        if (useFbo) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId)
+        }
+        GLES20.glViewport(0, 0, rtW, rtH)
         GLES20.glUseProgram(programId)
 
-        GLES20.glUniform2f(uResLoc, viewW.toFloat(), viewH.toFloat())
+        GLES20.glUniform2f(uResLoc, rtW.toFloat(), rtH.toFloat())
         // Convert Compose top-origin centerY to OpenGL bottom-origin gl_FragCoord.y!
-        GLES20.glUniform2f(uCenterLoc, centerX, viewH - centerYFromTop)
-        GLES20.glUniform1f(uRadiusLoc, radiusPx.coerceAtLeast(32f))
+        GLES20.glUniform2f(uCenterLoc, centerX * invDiv, (viewH - centerYFromTop) * invDiv)
+        GLES20.glUniform1f(uRadiusLoc, (radiusPx * invDiv).coerceAtLeast(12f))
         GLES20.glUniform2f(uYawPitchLoc, yawRad, pitchRad)
-        GLES20.glUniform3f(uSunDirLoc, sunX, sunY, sunZ)
+        GLES20.glUniform3f(uSunDirLoc, snx, sny, snz)
         GLES20.glUniform4f(
             uTimeCloudMoonLoc,
             timeSec,
@@ -330,13 +459,19 @@ class PlanetGlProgram {
             if (showRings) 1f else 0f,
             if (showMoon) 1f else 0f
         )
+        val selFlag = if (selectedRegionId > 0) 1f else 0f
+        val gratFlag = if (showGraticule) 2f else 0f
         GLES20.glUniform4f(
             uFlags2Loc,
             if (showWaves) 1f else 0f,
             if (darkTheme) 1f else 0f,
-            if (selectedRegionId > 0) 1f else 0f,
-            pixelScale.coerceIn(1f, 6f)
+            selFlag + gratFlag,
+            rtScale
         )
+        GLES20.glUniform3f(uViewDirWorldLoc, vdWx, vdWy, vdWz)
+        GLES20.glUniform3f(uRingNormalViewLoc, rnVx / rnLen, rnVy / rnLen, rnVz / rnLen)
+        GLES20.glUniform3f(uMoonViewPosLoc, mvX, mvY, mvZ)
+        GLES20.glUniform4f(uMoonDirEclipseLoc, mdX, mdY, mdZ, mSunAlign)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texAlbedo)
@@ -363,9 +498,31 @@ class PlanetGlProgram {
         GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, 0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(aPosLoc)
+
+        if (useFbo) {
+            // Blit virtual-pixel FBO upward to full screen with exact GL_NEAREST crispness
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glViewport(0, 0, viewW, viewH)
+            GLES20.glUseProgram(blitProgId)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTexId)
+            GLES20.glUniform1i(uBlitTexLoc, 0)
+            val uvW = (viewW.toFloat() / (fboW * intScale).toFloat()).coerceIn(0.01f, 1f)
+            val uvH = (viewH.toFloat() / (fboH * intScale).toFloat()).coerceIn(0.01f, 1f)
+            GLES20.glUniform2f(uBlitUvScaleLoc, uvW, uvH)
+            GLES20.glEnableVertexAttribArray(aBlitPosLoc)
+            GLES20.glVertexAttribPointer(aBlitPosLoc, 2, GLES20.GL_FLOAT, false, 0, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glDisableVertexAttribArray(aBlitPosLoc)
+        }
     }
 
     fun release() {
+        releaseFbo()
+        if (blitProgId != 0) {
+            GLES20.glDeleteProgram(blitProgId)
+            blitProgId = 0
+        }
         if (programId != 0) {
             GLES20.glDeleteProgram(programId)
             programId = 0
@@ -383,7 +540,6 @@ class PlanetGlProgram {
         lastCloudHash = ""
         lastPickHash = ""
         rgbaDirectBuf = null
-        rgbaRowScratch = ByteArray(0)
         alphaDirectBuf = null
         regByteScratch = ByteArray(0)
         uploadedVramBytes = 0L
@@ -418,6 +574,25 @@ class PlanetGlProgram {
          * - Quantized cel-shaded lighting + crisp 1px dark outline silhouette
          * - Exact rotation alignment with PlanetAtlasEngine.projectPoint & pickRegionAtScreenPoint
          */
+        private const val BLIT_VERTEX_SHADER = """
+            attribute vec2 aPos;
+            varying vec2 vUv;
+            uniform vec2 uUvScale;
+            void main() {
+                vUv = (aPos * 0.5 + 0.5) * uUvScale;
+                gl_Position = vec4(aPos, 0.0, 1.0);
+            }
+        """
+
+        private const val BLIT_FRAGMENT_SHADER = """
+            precision mediump float;
+            varying vec2 vUv;
+            uniform sampler2D uTex;
+            void main() {
+                gl_FragColor = texture2D(uTex, vUv);
+            }
+        """
+
         private const val FRAGMENT_SHADER = """
             precision highp float;
 
@@ -425,10 +600,14 @@ class PlanetGlProgram {
             uniform vec2 uCenter;
             uniform float uRadius;
             uniform vec2 uYawPitch;       // x = yawRad, y = pitchRad
-            uniform vec3 uSunDir;         // world-space sun unit vector
+            uniform vec3 uSunDir;         // pre-normalized world-space sun unit vector
             uniform vec4 uTimeCloudMoon;  // x=timeSec, y=cloudShift, z=moonAngle, w=selectedReg/255
             uniform vec4 uFlags;          // x=dayNight, y=clouds, z=rings, w=moon
-            uniform vec4 uFlags2;         // x=waves, y=darkTheme, z=hasSelection, w=pixelScale
+            uniform vec4 uFlags2;         // x=waves, y=darkTheme, z=hasSelection|graticule, w=pixelScale
+            uniform vec3 uViewDirWorld;   // hoisted camera view dir in world space
+            uniform vec3 uRingNormalView; // hoisted tilted ring normal in view space
+            uniform vec3 uMoonViewPos;    // hoisted moon center in view space
+            uniform vec4 uMoonDirEclipse; // xyz=moonDirWorld, w=sunMoonAlign
 
             uniform sampler2D uTexAlbedo;
             uniform sampler2D uTexNormal;
@@ -439,47 +618,30 @@ class PlanetGlProgram {
             const float INV_2PI = 0.15915494309;
             const float INV_PI = 0.31830988618;
 
-            float hash21(vec2 p) {
+            mediump float hash21(vec2 p) {
                 p = fract(p * vec2(123.34, 456.21));
                 p += dot(p, p + 45.32);
                 return fract(p.x * p.y);
             }
 
-            // Branch-free GLSL ES 2.0 safe 4x4 Bayer threshold in [0..1)
-            float bayer4(vec2 pix) {
+            // Exact branch-free GLSL ES 2.0 4x4 Bayer threshold (zero warp divergence)
+            mediump float bayer4(vec2 pix) {
                 vec2 p = mod(floor(pix), 4.0);
-                float x = p.x;
-                float y = p.y;
-                float idx = 0.0;
-                if (y < 0.5) {
-                    idx = (x < 0.5) ? 0.0 : (x < 1.5) ? 8.0 : (x < 2.5) ? 2.0 : 10.0;
-                } else if (y < 1.5) {
-                    idx = (x < 0.5) ? 12.0 : (x < 1.5) ? 4.0 : (x < 2.5) ? 14.0 : 6.0;
-                } else if (y < 2.5) {
-                    idx = (x < 0.5) ? 3.0 : (x < 1.5) ? 11.0 : (x < 2.5) ? 1.0 : 9.0;
-                } else {
-                    idx = (x < 0.5) ? 15.0 : (x < 1.5) ? 7.0 : (x < 2.5) ? 13.0 : 5.0;
-                }
-                return (idx + 0.5) / 16.0;
+                vec2 pLo = mod(p, 2.0);
+                vec2 pHi = floor(p * 0.5);
+                mediump float m0 = 2.0 * abs(pLo.x - pLo.y) + pLo.y;
+                mediump float m1 = 2.0 * abs(pHi.x - pHi.y) + pHi.y;
+                return (4.0 * m0 + m1 + 0.5) * 0.0625;
             }
 
-            // Crisp DS color palette quantization (mild 14-step posterize keeps colors rich without mush)
-            vec3 quantizeDs(vec3 c) {
-                return floor(clamp(c, 0.0, 1.0) * 18.0 + 0.5) / 18.0;
+            mediump vec3 quantizeDs(mediump vec3 c) {
+                return floor(clamp(c, 0.0, 1.0) * 18.0 + 0.5) * 0.05555556;
             }
 
             vec3 viewToWorld(vec3 v, float cy, float sy, float cp, float sp) {
                 float ry = v.y * cp - v.z * sp;
                 float rz = v.y * sp + v.z * cp;
                 return vec3(v.x * cy + rz * sy, ry, -v.x * sy + rz * cy);
-            }
-
-            vec3 worldToView(vec3 w, float cy, float sy, float cp, float sp) {
-                float vx = w.x * cy - w.z * sy;
-                float vz1 = w.x * sy + w.z * cy;
-                float vy = w.y * cp + vz1 * sp;
-                float vz = -w.y * sp + vz1 * cp;
-                return vec3(vx, vy, vz);
             }
 
             vec2 dirToEquirect(vec3 d) {
@@ -489,34 +651,29 @@ class PlanetGlProgram {
                 return vec2(u, v);
             }
 
-            // Tiled crisp pixel starfield backdrop with Bayer-dithered indigo sky band (no blurry nebula haze)
-            vec3 renderPixelSpace(vec2 pix, float yaw, float pitch, float timeSec, float dither, float isDark) {
+            mediump vec3 renderPixelSpace(vec2 pix, float yaw, float pitch, float timeSec, mediump float dither, mediump float isDark) {
                 vec2 vRes = max(uRes / max(uFlags2.w, 1.0), vec2(1.0));
                 vec2 uv = pix / vRes;
-                // 3-step dithered midnight indigo sky gradient
-                float band = clamp(uv.y * 0.85 + 0.08 + dither * 0.14, 0.0, 1.0);
-                vec3 skyDeep = mix(vec3(0.055, 0.082, 0.176), vec3(0.028, 0.044, 0.105), isDark);
-                vec3 skyMid  = mix(vec3(0.082, 0.125, 0.255), vec3(0.048, 0.072, 0.165), isDark);
-                vec3 skyLite = mix(vec3(0.118, 0.176, 0.330), vec3(0.072, 0.110, 0.228), isDark);
-                vec3 col = (band < 0.42) ? skyDeep : (band < 0.78) ? skyMid : skyLite;
+                mediump float band = clamp(uv.y * 0.85 + 0.08 + dither * 0.14, 0.0, 1.0);
+                mediump vec3 skyDeep = mix(vec3(0.055, 0.082, 0.176), vec3(0.028, 0.044, 0.105), isDark);
+                mediump vec3 skyMid  = mix(vec3(0.082, 0.125, 0.255), vec3(0.048, 0.072, 0.165), isDark);
+                mediump vec3 skyLite = mix(vec3(0.118, 0.176, 0.330), vec3(0.072, 0.110, 0.228), isDark);
+                mediump vec3 col = (band < 0.42) ? skyDeep : (band < 0.78) ? skyMid : skyLite;
 
-                // Subtle diagonal DS star-chart milky band using ordered dithering
-                float diag = abs((uv.y - 0.52) + (uv.x - 0.5) * 0.42);
+                mediump float diag = abs((uv.y - 0.52) + (uv.x - 0.5) * 0.42);
                 if (diag < 0.14 && dither > diag * 5.8 + 0.18) {
                     col += vec3(0.045, 0.068, 0.125);
                 }
 
-                // 2-layer parallax crisp pixel stars (snapped to virtual pixel cells!)
                 for (int layer = 0; layer < 2; layer++) {
                     float fl = float(layer);
                     float speed = 18.0 + fl * 26.0;
                     vec2 shift = floor(vec2(yaw * speed, -pitch * (speed * 0.65)));
-                    vec2 starCell = pix + shift;
-                    float rnd = hash21(starCell + fl * 31.7);
-                    float thresh = 0.992 - fl * 0.004;
+                    mediump float rnd = hash21(pix + shift + fl * 31.7);
+                    mediump float thresh = 0.992 - fl * 0.004;
                     if (rnd > thresh) {
-                        float stepBlink = step(0.28, fract(timeSec * 0.45 + rnd * 19.0));
-                        vec3 sCol = (rnd > 0.996)
+                        mediump float stepBlink = step(0.28, fract(timeSec * 0.45 + rnd * 19.0));
+                        mediump vec3 sCol = (rnd > 0.996)
                             ? vec3(1.0, 0.95, 0.72)
                             : vec3(0.76, 0.89, 1.0);
                         col = mix(col, sCol, (fl < 0.5) ? (0.72 + 0.28 * stepBlink) : (0.50 + 0.30 * stepBlink));
@@ -525,85 +682,59 @@ class PlanetGlProgram {
                 return col;
             }
 
-            // Crisp Bayer-dithered pixel-art axial rings with planet shadow cut
-            vec4 samplePixelRings(vec2 p, float cy, float sy, float cp, float sp, vec3 sunDir, float wantFront, float dither) {
-                if (uFlags.z < 0.5) return vec4(0.0);
-                vec3 ro = vec3(p.x, p.y, 3.0);
-                vec3 rd = vec3(0.0, 0.0, -1.0);
-                float rTilt = 0.14;
-                vec3 rnWorld = normalize(vec3(sin(rTilt), cos(rTilt), 0.0));
-                vec3 rnView = normalize(worldToView(rnWorld, cy, sy, cp, sp));
-                float denom = dot(rd, rnView);
+            mediump vec4 samplePixelRings(vec2 p, float cy, float sy, float cp, float sp, float wantFront, mediump float dither) {
+                if (uFlags.z < 0.5 || dot(p, p) > 3.25) return vec4(0.0);
+                float denom = -uRingNormalView.z;
                 if (abs(denom) < 0.02) return vec4(0.0);
-                float t = -dot(ro, rnView) / denom;
+                float t = -(p.x * uRingNormalView.x + p.y * uRingNormalView.y + 3.0 * uRingNormalView.z) / denom;
                 if (t <= 0.0) return vec4(0.0);
-                vec3 hitView = ro + rd * t;
-                float isFront = step(0.0, hitView.z);
-                if (abs(isFront - wantFront) > 0.1) return vec4(0.0);
+                vec3 hitView = vec3(p.x, p.y, 3.0 - t);
+                if (abs(step(0.0, hitView.z) - wantFront) > 0.1) return vec4(0.0);
 
                 float dist = length(hitView);
-                float innerR = 1.24;
-                float outerR = 1.78;
-                if (dist < innerR || dist > outerR) return vec4(0.0);
-
-                float rn = (dist - innerR) / (outerR - innerR);
-                // Cassini gap
+                if (dist < 1.24 || dist > 1.78) return vec4(0.0);
+                float rn = (dist - 1.24) * 1.85185185;
                 if (rn > 0.57 && rn < 0.65) return vec4(0.0);
-                // Stepped concentric ice rings
-                float alpha = (rn < 0.08 || rn > 0.92) ? 0.38 : (rn < 0.57 ? 0.78 : 0.62);
+                mediump float alpha = (rn < 0.08 || rn > 0.92) ? 0.38 : (rn < 0.57 ? 0.78 : 0.62);
                 if (dither > alpha) return vec4(0.0);
 
-                vec3 iceA = vec3(0.84, 0.88, 0.94);
-                vec3 iceB = vec3(0.95, 0.88, 0.76);
-                vec3 iceCol = (fract(rn * 9.0) > 0.45) ? iceA : iceB;
-
-                // Crisp planet shadow across rear rings
+                mediump vec3 iceCol = (fract(rn * 9.0) > 0.45) ? vec3(0.84, 0.88, 0.94) : vec3(0.95, 0.88, 0.76);
                 vec3 hitWorld = viewToWorld(hitView, cy, sy, cp, sp);
-                float projSun = dot(hitWorld, sunDir);
-                float shadow = 1.0;
+                float projSun = dot(hitWorld, uSunDir);
+                mediump float shadow = 1.0;
                 if (uFlags.x > 0.5 && projSun < 0.0) {
-                    vec3 perp = hitWorld - sunDir * projSun;
-                    if (length(perp) < 1.0) shadow = 0.24;
+                    vec3 perp = hitWorld - uSunDir * projSun;
+                    if (dot(perp, perp) < 1.0) shadow = 0.24;
                 }
                 return vec4(iceCol * shadow, 1.0);
             }
 
-            // Crisp pixel-art cratered orbiting moon with 1px dark rim
-            vec4 samplePixelMoon(vec2 p, float cy, float sy, float cp, float sp, vec3 sunDir, float wantFront, float dither, float pxStep) {
+            mediump vec4 samplePixelMoon(vec2 p, float cy, float sy, float cp, float sp, float wantFront, mediump float dither, float pxStep) {
                 if (uFlags.w < 0.5) return vec4(0.0);
-                float ang = uTimeCloudMoon.z;
-                float orbitR = 1.62;
-                vec3 moonWorld = vec3(cos(ang) * orbitR, sin(ang * 0.7) * 0.30 + 0.20, sin(ang) * orbitR);
-                vec3 moonView = worldToView(moonWorld, cy, sy, cp, sp);
-                float isFront = step(0.0, moonView.z);
-                if (abs(isFront - wantFront) > 0.1) return vec4(0.0);
-
-                float moonR = 0.18;
-                vec2 rel = (p - moonView.xy) / moonR;
+                if (abs(step(0.0, uMoonViewPos.z) - wantFront) > 0.1) return vec4(0.0);
+                vec2 rel = (p - uMoonViewPos.xy) * 5.5555556; // / 0.18
                 float r2 = dot(rel, rel);
                 if (r2 > 1.0) return vec4(0.0);
 
-                // 1px dark outline rim
                 float dist = sqrt(r2);
-                if (dist > 1.0 - (pxStep / moonR) * 1.15) {
+                if (dist > 1.0 - (pxStep * 5.5555556) * 1.15) {
                     return vec4(vec3(0.08, 0.11, 0.19), 1.0);
                 }
 
                 float mz = sqrt(max(1.0 - r2, 0.0));
                 vec3 mNormalWorld = normalize(viewToWorld(vec3(rel.x, rel.y, mz), cy, sy, cp, sp));
                 vec2 mUv = dirToEquirect(mNormalWorld);
-                mUv.x += ang * INV_2PI;
-                vec4 mTex = texture2D(uTexMoon, mUv);
-                float ndl = dot(mNormalWorld, sunDir);
-                float shade;
+                mUv.x += uTimeCloudMoon.z * INV_2PI;
+                mediump vec4 mTex = texture2D(uTexMoon, mUv);
+                mediump float ndl = dot(mNormalWorld, uSunDir);
+                mediump float shade;
                 if (uFlags.x > 0.5) {
-                    float ld = ndl + (dither - 0.5) * 0.16;
+                    mediump float ld = ndl + (dither - 0.5) * 0.16;
                     shade = (ld > 0.42) ? 1.08 : (ld > 0.05) ? 0.76 : 0.26;
                 } else {
                     shade = (ndl > 0.25) ? 1.05 : 0.74;
                 }
-                vec3 litCol = quantizeDs(mTex.rgb * shade * (0.86 + mTex.a * 0.22));
-                return vec4(litCol, 1.0);
+                return vec4(quantizeDs(mTex.rgb * shade * (0.86 + mTex.a * 0.22)), 1.0);
             }
 
             void main() {
@@ -614,30 +745,25 @@ class PlanetGlProgram {
                 float pxStep = scale / max(uRadius, 1.0);
                 float r2 = dot(p, p);
                 float r = sqrt(r2);
-                float dither = bayer4(pix);
+                mediump float dither = bayer4(pix);
 
                 float cy = cos(uYawPitch.x);
                 float sy = sin(uYawPitch.x);
                 float cp = cos(uYawPitch.y);
                 float sp = sin(uYawPitch.y);
-                vec3 sunDir = normalize(uSunDir);
                 float timeSec = uTimeCloudMoon.x;
 
-                // 0. Parallax Pixel Starfield Backdrop
-                vec3 col = renderPixelSpace(pix, uYawPitch.x, uYawPitch.y, timeSec, dither, uFlags2.y);
+                mediump vec3 col = renderPixelSpace(pix, uYawPitch.x, uYawPitch.y, timeSec, dither, uFlags2.y);
 
-                // 1. Back half of Rings & Moon
-                vec4 backRing = samplePixelRings(p, cy, sy, cp, sp, sunDir, 0.0, dither);
+                mediump vec4 backRing = samplePixelRings(p, cy, sy, cp, sp, 0.0, dither);
                 if (backRing.a > 0.5) col = backRing.rgb;
-                vec4 backMoon = samplePixelMoon(p, cy, sy, cp, sp, sunDir, 0.0, dither, pxStep);
+                mediump vec4 backMoon = samplePixelMoon(p, cy, sy, cp, sp, 0.0, dither, pxStep);
                 if (backMoon.a > 0.5) col = backMoon.rgb;
 
-                // 2. Crisp Bayer-dithered Outer Atmosphere Rim Band (no smooth blur glow)
                 if (r >= 1.0 && r < 1.12) {
-                    float rimT = (r - 1.0) / 0.12;
-                    vec3 rimView = vec3(p / max(r, 0.001), 0.15);
-                    vec3 rimWorld = normalize(viewToWorld(rimView, cy, sy, cp, sp));
-                    float sunSide = (uFlags.x > 0.5) ? step(-0.22, dot(rimWorld, sunDir)) : 1.0;
+                    mediump float rimT = (r - 1.0) * 8.3333333;
+                    vec3 rimWorld = normalize(viewToWorld(vec3(p / max(r, 0.001), 0.15), cy, sy, cp, sp));
+                    mediump float sunSide = (uFlags.x > 0.5) ? step(-0.22, dot(rimWorld, uSunDir)) : 1.0;
                     if (rimT < 0.34) {
                         col = mix(vec3(0.16, 0.34, 0.62), vec3(0.36, 0.78, 0.98), sunSide);
                     } else if (dither > rimT * 1.15) {
@@ -645,31 +771,28 @@ class PlanetGlProgram {
                     }
                 }
 
-                // 3. Crisp Pixel-Art Planet Sphere with 1px dark outline rim
                 if (r <= 1.0) {
                     if (r > 1.0 - pxStep * 1.18) {
-                        // Iconic 1px dark DS sprite outline
                         col = vec3(0.06, 0.09, 0.16);
                     } else {
                         float vz = sqrt(max(1.0 - r2, 0.0));
-                        vec3 viewN = vec3(p.x, p.y, vz);
-                        vec3 worldN = normalize(viewToWorld(viewN, cy, sy, cp, sp));
+                        vec3 worldN = normalize(viewToWorld(vec3(p.x, p.y, vz), cy, sy, cp, sp));
                         vec2 uv = dirToEquirect(worldN);
 
-                        vec4 albedoH = texture2D(uTexAlbedo, uv);
-                        vec4 nsl = texture2D(uTexNormal, uv);
-                        vec3 baseCol = albedoH.rgb;
-                        float isWater = nsl.b;
-                        float nightLight = nsl.a;
+                        mediump vec4 albedoH = texture2D(uTexAlbedo, uv);
+                        mediump vec4 nsl = texture2D(uTexNormal, uv);
+                        mediump vec3 baseCol = albedoH.rgb;
+                        mediump float isWater = nsl.b;
+                        mediump float nightLight = nsl.a;
 
-                        // Crisp 1px GPU selection perimeter & foreign region dimming
-                        if (uFlags2.z > 0.5) {
+                        float hasSelFlag = mod(uFlags2.z, 2.0);
+                        float showGratFlag = step(1.5, uFlags2.z);
+                        if (hasSelFlag > 0.5) {
                             float selId = uTimeCloudMoon.w;
                             float hereId = texture2D(uTexRegion, uv).r;
-                            float isSel = 1.0 - step(0.002, abs(hereId - selId));
-                            if (isSel > 0.5) {
-                                float dU = 1.0 / 256.0;
-                                float dV = 1.0 / 128.0;
+                            if (abs(hereId - selId) < 0.002) {
+                                float dU = 0.00390625;
+                                float dV = 0.0078125;
                                 float nDiff =
                                     step(0.002, abs(texture2D(uTexRegion, uv + vec2(dU, 0.0)).r - selId)) +
                                     step(0.002, abs(texture2D(uTexRegion, uv - vec2(dU, 0.0)).r - selId)) +
@@ -683,97 +806,99 @@ class PlanetGlProgram {
                             }
                         }
 
-                        // Tangent-space quantized relief shading
-                        vec3 east = normalize(vec3(worldN.z, 0.0, -worldN.x) + vec3(0.0001, 0.0, 0.0));
-                        vec3 north = normalize(cross(worldN, east));
-                        vec3 mapN = vec3(nsl.r * 2.0 - 1.0, nsl.g * 2.0 - 1.0, 1.0);
-                        vec3 reliefN = normalize(worldN + east * (mapN.x * 0.72) + north * (mapN.y * 0.72));
-
-                        float ndlMacro = dot(worldN, sunDir);
-                        float ndlRelief = dot(reliefN, sunDir);
-                        vec3 viewDirWorld = normalize(viewToWorld(vec3(0.0, 0.0, 1.0), cy, sy, cp, sp));
-
-                        // Crisp pixel clouds & offset pixel shadows
-                        float cloudShift = uTimeCloudMoon.y;
-                        vec2 cloudUv = vec2(uv.x + cloudShift, uv.y);
-                        float cloudHit = 0.0;
-                        float cloudShadow = 0.0;
-                        if (uFlags.y > 0.5) {
-                            vec2 shadUv = vec2(cloudUv.x - 0.012, clamp(cloudUv.y + 0.009, 0.0, 1.0));
-                            float cRaw = texture2D(uTexCloud, cloudUv).r;
-                            float sRaw = texture2D(uTexCloud, shadUv).r;
-                            cloudHit = step(0.46, cRaw);
-                            cloudShadow = step(0.50, sRaw) * (1.0 - cloudHit);
+                        if (showGratFlag > 0.5) {
+                            float lonGrid = abs(fract(uv.x * 12.0 + 0.5) - 0.5);
+                            float latGrid = abs(fract(uv.y * 6.0 + 0.5) - 0.5);
+                            if (lonGrid < 0.016 || latGrid < 0.020) {
+                                baseCol = mix(baseCol, vec3(0.92, 0.96, 1.0), 0.34);
+                            }
                         }
 
-                        vec3 surfaceCol;
-                        if (uFlags.x > 0.5) {
-                            // 4-shade quantized cel-shaded terminator with 4x4 Bayer dithering!
-                            float dVal = ndlRelief * 0.55 + ndlMacro * 0.45 + (dither - 0.5) * 0.14;
-                            vec3 litTint;
-                            if (dVal > 0.52) {
-                                litTint = vec3(1.10, 1.08, 1.02);
-                            } else if (dVal > 0.18) {
-                                litTint = vec3(0.88, 0.90, 0.94);
-                            } else if (dVal > -0.02) {
-                                litTint = vec3(0.86, 0.56, 0.46); // Crisp dusk amber-coral band
-                            } else if (dVal > -0.22) {
-                                litTint = vec3(0.36, 0.40, 0.62);
-                            } else {
-                                litTint = vec3(0.18, 0.22, 0.38);
-                            }
-                            surfaceCol = baseCol * litTint;
-                            if (cloudShadow > 0.5) {
-                                surfaceCol *= vec3(0.68, 0.72, 0.84);
-                            }
+                        vec3 east = normalize(vec3(worldN.z, 0.0, -worldN.x) + vec3(0.0001, 0.0, 0.0));
+                        vec3 north = normalize(cross(worldN, east));
+                        vec3 reliefN = normalize(worldN + east * ((nsl.r * 2.0 - 1.0) * 0.72) + north * ((nsl.g * 2.0 - 1.0) * 0.72));
 
-                            // Crisp stepped pixel wave glint on sunlit oceans
+                        mediump float ndlMacro = dot(worldN, uSunDir);
+                        mediump float ndlRelief = dot(reliefN, uSunDir);
+
+                        vec2 cloudUv = vec2(uv.x + uTimeCloudMoon.y, uv.y);
+                        mediump float cloudHit = 0.0;
+                        mediump float cloudShadow = 0.0;
+                        if (uFlags.y > 0.5) {
+                            vec2 shadUv = vec2(cloudUv.x - 0.012, clamp(cloudUv.y + 0.009, 0.0, 1.0));
+                            cloudHit = step(0.46, texture2D(uTexCloud, cloudUv).r);
+                            cloudShadow = step(0.50, texture2D(uTexCloud, shadUv).r) * (1.0 - cloudHit);
+                        }
+
+                        mediump vec3 surfaceCol;
+                        if (uFlags.x > 0.5) {
+                            mediump float dVal = ndlRelief * 0.55 + ndlMacro * 0.45 + (dither - 0.5) * 0.14;
+                            mediump vec3 litTint;
+                            if (dVal > 0.52) litTint = vec3(1.10, 1.08, 1.02);
+                            else if (dVal > 0.18) litTint = vec3(0.88, 0.90, 0.94);
+                            else if (dVal > -0.02) litTint = vec3(0.86, 0.56, 0.46);
+                            else if (dVal > -0.22) litTint = vec3(0.36, 0.40, 0.62);
+                            else litTint = vec3(0.18, 0.22, 0.38);
+                            surfaceCol = baseCol * litTint;
+                            if (cloudShadow > 0.5) surfaceCol *= vec3(0.68, 0.72, 0.84);
+
                             if (uFlags2.x > 0.5 && isWater > 0.4 && ndlMacro > 0.05) {
-                                float wave = step(0.88, sin(uv.x * 110.0 + floor(timeSec * 2.5) * 0.8) * cos(uv.y * 64.0));
+                                mediump float wave = step(0.88, sin(uv.x * 110.0 + floor(timeSec * 2.5) * 0.8) * cos(uv.y * 64.0));
                                 if (wave > 0.5 && cloudShadow < 0.5) {
                                     surfaceCol = mix(surfaceCol, vec3(0.85, 0.96, 1.0), 0.72);
                                 }
-                                vec3 H = normalize(sunDir + viewDirWorld);
-                                float spec = dot(reliefN, H);
-                                if (spec > 0.965 && dither > 0.25 && cloudShadow < 0.5) {
+                                vec3 H = normalize(uSunDir + uViewDirWorld);
+                                if (dot(reliefN, H) > 0.965 && dither > 0.25 && cloudShadow < 0.5) {
                                     surfaceCol = vec3(1.0, 0.98, 0.88);
                                 }
                             }
 
-                            // Warm 1px amber harbor/city lights on night side
                             if (nightLight > 0.18 && ndlMacro < -0.04) {
                                 surfaceCol = (nightLight > 0.65)
                                     ? vec3(1.0, 0.92, 0.48)
                                     : vec3(0.98, 0.62, 0.20);
                             }
 
-                            // Stepped pixel polar aurora strip on night latitudes
-                            float absLat = abs(worldN.y);
-                            if (absLat > 0.78 && absLat < 0.94 && ndlMacro < 0.08) {
-                                float aw = sin(uv.x * 26.0 + floor(timeSec * 3.0) * 0.6);
-                                if (aw > 0.42 && dither > 0.45) {
-                                    surfaceCol = vec3(0.24, 0.92, 0.70);
+                            // Hoisted orbital moon solar eclipse umbra & penumbra
+                            if (uFlags.w > 0.5 && ndlMacro > 0.02 && uMoonDirEclipse.w > 0.72) {
+                                vec3 mDir = uMoonDirEclipse.xyz;
+                                vec3 projToRay = worldN - uSunDir * ndlMacro;
+                                vec3 mToRay = mDir - uSunDir * uMoonDirEclipse.w;
+                                float umbraDist2 = dot(projToRay - mToRay * 0.45, projToRay - mToRay * 0.45);
+                                if (umbraDist2 < 0.0196) {
+                                    surfaceCol *= vec3(0.24, 0.22, 0.36);
+                                } else if (umbraDist2 < 0.0784 && dither > (sqrt(umbraDist2) - 0.14) * 7.142857) {
+                                    surfaceCol *= vec3(0.52, 0.48, 0.64);
+                                }
+                            }
+
+                            // Dual-curtain animated polar auroras on night latitudes (emerald + violet)
+                            mediump float absLat = abs(worldN.y);
+                            if (absLat > 0.72 && absLat < 0.95 && ndlMacro < 0.12) {
+                                float stepT = floor(timeSec * 3.0) * 0.55;
+                                mediump float aw1 = sin(uv.x * 24.0 + stepT);
+                                mediump float aw2 = cos(uv.x * 36.0 - stepT * 0.8 + absLat * 14.0);
+                                if (absLat > 0.76 && absLat < 0.88 && aw1 > 0.34 && dither > 0.38) {
+                                    surfaceCol = vec3(0.22, 0.94, 0.72);
+                                } else if (absLat > 0.82 && absLat < 0.94 && aw2 > 0.48 && dither > 0.48) {
+                                    surfaceCol = vec3(0.76, 0.38, 0.96);
                                 }
                             }
                         } else {
-                            // Full-day crisp stepped relief
-                            float dVal = ndlRelief + (dither - 0.5) * 0.12;
-                            float shade = (dVal > 0.45) ? 1.08 : (dVal > 0.0) ? 0.92 : 0.78;
+                            mediump float dVal = ndlRelief + (dither - 0.5) * 0.12;
+                            mediump float shade = (dVal > 0.45) ? 1.08 : (dVal > 0.0) ? 0.92 : 0.78;
                             surfaceCol = baseCol * shade;
                             if (cloudShadow > 0.5) surfaceCol *= 0.82;
                         }
 
-                        // Chunky flat pixel clouds (white sunlit, lavender dusk, slate night)
                         if (cloudHit > 0.5) {
-                            vec3 cCol = (uFlags.x > 0.5)
+                            surfaceCol = (uFlags.x > 0.5)
                                 ? ((ndlMacro > 0.12) ? vec3(0.96, 0.98, 1.0)
                                     : (ndlMacro > -0.06) ? vec3(0.96, 0.78, 0.68)
                                     : vec3(0.26, 0.30, 0.48))
                                 : vec3(0.96, 0.98, 1.0);
-                            surfaceCol = cCol;
                         }
 
-                        // Subtle inner specular limb pixel band
                         if (vz < 0.24 && (uFlags.x < 0.5 || ndlMacro > 0.0) && dither > 0.52) {
                             surfaceCol = mix(surfaceCol, vec3(0.54, 0.84, 1.0), 0.38);
                         }
@@ -782,10 +907,9 @@ class PlanetGlProgram {
                     }
                 }
 
-                // 4. Front half of Rings & Moon
-                vec4 frontRing = samplePixelRings(p, cy, sy, cp, sp, sunDir, 1.0, dither);
+                mediump vec4 frontRing = samplePixelRings(p, cy, sy, cp, sp, 1.0, dither);
                 if (frontRing.a > 0.5) col = frontRing.rgb;
-                vec4 frontMoon = samplePixelMoon(p, cy, sy, cp, sp, sunDir, 1.0, dither, pxStep);
+                mediump vec4 frontMoon = samplePixelMoon(p, cy, sy, cp, sp, 1.0, dither, pxStep);
                 if (frontMoon.a > 0.5) col = frontMoon.rgb;
 
                 gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

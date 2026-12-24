@@ -162,6 +162,39 @@ fun ToolsScreen(
     onSetLivingDexStatus: (Int, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
     onSetLivingDexBatch: (List<Int>, com.example.domain.LivingDexStatus) -> Unit = { _, _ -> },
     onJumpToHabitat: (String, Int, Int, com.example.domain.EncounterMethod, com.example.domain.DayWindow) -> Unit = { _, _, _, _, _ -> },
+    diceHistory: List<com.example.domain.DiceRollResult> = emptyList(),
+    onRollDice: (com.example.domain.DiceRollRequest) -> Unit = {},
+    onClearDiceHistory: () -> Unit = {},
+    initiativeUnits: List<com.example.domain.InitiativeUnit> = emptyList(),
+    initiativeTrickRoom: Boolean = false,
+    initiativeRound: Int = 1,
+    onAddInitiativeByDex: (Int) -> Unit = {},
+    onLoadTeamToInitiative: (TeamWithMembers) -> Unit = {},
+    onUpdateInitiativeUnit: (com.example.domain.InitiativeUnit) -> Unit = {},
+    onRemoveInitiativeUnit: (Long) -> Unit = {},
+    onClearInitiative: () -> Unit = {},
+    onToggleInitiativeTrickRoom: () -> Unit = {},
+    onStepInitiativeTurn: (Boolean) -> Unit = {},
+    gmCards: List<com.example.domain.GmEncounterCard> = emptyList(),
+    onSaveGmCard: (com.example.domain.GmEncounterCard) -> Unit = {},
+    onDeleteGmCard: (String) -> Unit = {},
+    onLaunchGmCard: (com.example.domain.GmEncounterCard) -> Unit = {},
+    nuzlockeRuns: List<com.example.domain.NuzlockeRunModel> = emptyList(),
+    nuzlockeEncounters: List<com.example.domain.NuzlockeEncounterModel> = emptyList(),
+    shinyHunts: List<com.example.domain.ShinyHuntModel> = emptyList(),
+    gymLeagueNodes: List<com.example.domain.GymLeagueNodeModel> = emptyList(),
+    activeRegionName: String = "Kanto",
+    onSaveNuzlockeRun: (com.example.domain.NuzlockeRunModel) -> Unit = {},
+    onDeleteNuzlockeRun: (String) -> Unit = {},
+    onSaveNuzlockeEncounter: (com.example.domain.NuzlockeEncounterModel) -> Unit = {},
+    onDeleteNuzlockeEncounter: (Long) -> Unit = {},
+    onStartShinyHunt: (PokemonSummary, com.example.domain.ShinyHuntMethod, Boolean) -> Unit = { _, _, _ -> },
+    onAdjustShinyHuntCount: (com.example.domain.ShinyHuntModel, Int) -> Unit = { _, _ -> },
+    onMarkShinyHuntCaught: (com.example.domain.ShinyHuntModel) -> Unit = {},
+    onDeleteShinyHunt: (Long) -> Unit = {},
+    onChallengeLeagueNode: (com.example.domain.GymLeagueNodeModel) -> Unit = {},
+    onToggleLeagueCleared: (com.example.domain.GymLeagueNodeModel) -> Unit = {},
+    onApplyOptimizedEvsToMember: (com.example.domain.TeamMemberModel, com.example.domain.StatsBlock) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
@@ -179,12 +212,12 @@ fun ToolsScreen(
                 items(ToolsTab.entries, key = { it.name }) { tab ->
                     val sel = activeTab == tab
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = if (sel) SensorCrimson else TacticalPanel,
                         border = BorderStroke(1.dp, if (sel) SensorCrimson else TacticalBorder),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(3.dp))
                             .clickable { onSelectTab(tab) }
                             .testTag("tools_tab_${tab.name.lowercase()}")
                     ) {
@@ -238,6 +271,19 @@ fun ToolsScreen(
                 onSetLivingDexBatch = onSetLivingDexBatch,
                 onJumpToHabitat = onJumpToHabitat
             )
+            ToolsTab.LEAGUE -> NuzlockeAndLeagueSection(
+                allPokemon = allPokemon,
+                runs = nuzlockeRuns,
+                encounters = nuzlockeEncounters,
+                leagueNodes = gymLeagueNodes,
+                activeRegionName = activeRegionName,
+                onSaveRun = onSaveNuzlockeRun,
+                onDeleteRun = onDeleteNuzlockeRun,
+                onSaveEncounter = onSaveNuzlockeEncounter,
+                onDeleteEncounter = onDeleteNuzlockeEncounter,
+                onChallengeLeagueNode = onChallengeLeagueNode,
+                onToggleLeagueCleared = onToggleLeagueCleared
+            )
             ToolsTab.CALC -> DamageCalcSection(
                 attacker = compareA,
                 defender = compareB,
@@ -246,7 +292,13 @@ fun ToolsScreen(
                 onPickUnit = onPickCompare,
                 onUpdateUnit = onUpdateCompare,
                 hasActiveBattle = hasActiveBattle,
-                onLoadFromBattle = onLoadFromBattle
+                onLoadFromBattle = onLoadFromBattle,
+                cachedMoves = cachedMoves
+            )
+            ToolsTab.MULTI_CALC -> MultiCalcAndOptimizerSection(
+                teams = teams,
+                shinyMode = shinyMode,
+                onApplyOptimizedSpread = onApplyOptimizedEvsToMember
             )
             ToolsTab.META -> OneVsAllMetaSection(
                 attacker = compareA,
@@ -254,6 +306,15 @@ fun ToolsScreen(
                 shinyMode = shinyMode,
                 onPickAttacker = { id -> onPickCompare(true, id) },
                 onOpenInCalc = onOpenInCalc
+            )
+            ToolsTab.BREEDING -> BreedingAndShinySection(
+                allPokemon = allPokemon,
+                shinyHunts = shinyHunts,
+                shinyMode = shinyMode,
+                onStartHunt = onStartShinyHunt,
+                onAdjustHuntCount = onAdjustShinyHuntCount,
+                onMarkHuntCaught = onMarkShinyHuntCaught,
+                onDeleteHunt = onDeleteShinyHunt
             )
             ToolsTab.COMPARE -> ComparatorPane(compareA, compareB, allPokemon, shinyMode, onPickCompare, onUpdateCompare)
             ToolsTab.SPEED -> SpeedTrackerPane(
@@ -268,6 +329,28 @@ fun ToolsScreen(
                 onRemove = onRemoveSpeedEntry,
                 onToggleTrickRoom = onToggleSpeedTrickRoom,
                 onClear = onClearSpeed
+            )
+            ToolsTab.GM_SUITE -> GmSuiteSection(
+                allPokemon = allPokemon,
+                teams = teams,
+                shinyMode = shinyMode,
+                diceHistory = diceHistory,
+                onRollDice = onRollDice,
+                onClearDiceHistory = onClearDiceHistory,
+                initiativeUnits = initiativeUnits,
+                initiativeTrickRoom = initiativeTrickRoom,
+                initiativeRound = initiativeRound,
+                onAddInitiativeByDex = onAddInitiativeByDex,
+                onLoadTeamToInitiative = onLoadTeamToInitiative,
+                onUpdateInitiativeUnit = onUpdateInitiativeUnit,
+                onRemoveInitiativeUnit = onRemoveInitiativeUnit,
+                onClearInitiative = onClearInitiative,
+                onToggleInitiativeTrickRoom = onToggleInitiativeTrickRoom,
+                onStepInitiativeTurn = onStepInitiativeTurn,
+                gmCards = gmCards,
+                onSaveGmCard = onSaveGmCard,
+                onDeleteGmCard = onDeleteGmCard,
+                onLaunchGmCard = onLaunchGmCard
             )
             ToolsTab.REPLAYS -> ReplayLibrarySection(
                 replays = replays,
@@ -702,7 +785,7 @@ private fun EncyclopediaPane(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(3.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = ScannerCyan,
                 unfocusedBorderColor = TacticalBorder,
@@ -721,7 +804,7 @@ private fun EncyclopediaPane(
                 when (wikiMode) {
                     0 -> items(filteredAbilities, key = { it.apiName }) { item ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = TacticalSurface,
                             border = BorderStroke(1.dp, TacticalBorder),
                             modifier = Modifier.fillMaxWidth().clickable { onInspectAbility(item.apiName) }
@@ -735,7 +818,7 @@ private fun EncyclopediaPane(
                     1 -> items(filteredMoves, key = { it.apiName }) { item ->
                         val curated = MoveEffectsCatalog.curatedSpec(item.apiName)
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = TacticalSurface,
                             border = BorderStroke(1.dp, TacticalBorder),
                             modifier = Modifier.fillMaxWidth().clickable { onInspectMove(item.apiName) }
@@ -756,7 +839,7 @@ private fun EncyclopediaPane(
                             MoveSupportLevel.UNSUPPORTED -> SensorCrimson
                         }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = TacticalSurface,
                             border = BorderStroke(1.dp, TacticalBorder),
                             modifier = Modifier.fillMaxWidth()

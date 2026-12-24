@@ -10,10 +10,10 @@ import kotlin.random.Random
  * tag inside world.gmNotes (zero Room migration risk).
  */
 enum class QuestArchetype(val label: String, val code: String, val colorArgb: Long) {
-    BOUNTY("Bounty Hunt", "BNT", 0xFFDC2626),
-    DELIVERY("Guild Delivery", "DLV", 0xFF0284C7),
-    SURVEY("Layer Survey", "SRV", 0xFF7C3AED),
-    AID("Town Aid", "AID", 0xFF16A34A)
+    BOUNTY("Catch Task", "CTH", 0xFFDC2626),
+    DELIVERY("Parcel Run", "DLV", 0xFF0284C7),
+    SURVEY("Map Check", "MAP", 0xFF7C3AED),
+    AID("Town Help", "HLP", 0xFF16A34A)
 }
 
 enum class QuestStatus(val label: String) {
@@ -46,36 +46,36 @@ object RegionalQuestEngine {
 
     private val npcFirstNames: Map<RegionNamingCulture, List<String>> = mapOf(
         RegionNamingCulture.PIGMENT_HUE to listOf("Ren", "Sora", "Aoi", "Hana", "Kenji", "Mio", "Taro", "Kazu"),
-        RegionNamingCulture.BOTANY_WOOD to listOf("Maren", "Cale", "Tessa", "Brine", "Nora", "Finn", "Corin", "Lina"),
-        RegionNamingCulture.WEATHER_SKY to listOf("Grant", "Claire", "Devin", "Maya", "Vance", "Tessa", "Cole", "Nadia"),
-        RegionNamingCulture.AROMATIC_FLORA to listOf("Rowan", "Freya", "Callum", "Gemma", "Owen", "Iris", "Arthur", "Hazel"),
+        RegionNamingCulture.BOTANY_WOOD to listOf("Maren", "Sam", "Tessa", "Ben", "Nora", "Finn", "Kate", "Lina"),
+        RegionNamingCulture.WEATHER_SKY to listOf("Grant", "Claire", "Devin", "Maya", "Leo", "Tessa", "Cole", "Nadia"),
+        RegionNamingCulture.AROMATIC_FLORA to listOf("Dan", "Amy", "Callum", "Gemma", "Owen", "Iris", "Arthur", "Hazel"),
         RegionNamingCulture.PASTORAL_IBERIAN to listOf("Mateo", "Lucia", "Ines", "Diego", "Sofia", "Marco", "Clara", "Rafa"),
-        RegionNamingCulture.NATURE_COMPOUND to listOf("Alder", "Bryn", "Cedar", "Dawn", "Ember", "Gale", "Lark", "Sylvi")
+        RegionNamingCulture.NATURE_COMPOUND to listOf("Ken", "Mina", "Haru", "Riku", "Yuki", "Sato", "Nami", "Koji")
     )
 
     private val bountyTitles = listOf(
-        "Alpha Stalker on the Ridge",
-        "Runaway Ace Bounty",
-        "Subterranean Tunnel Menace",
-        "Storm-Touched Rogue"
+        "Strong Wild Sighting",
+        "Loose Team Member",
+        "Noisy Cave Pokemon",
+        "Storm Route Trouble"
     )
     private val deliveryTitles = listOf(
-        "Urgent Medicine Parcel",
-        "League Seal Dispatch",
-        "Sky Dock Beacon Parts",
-        "Harbor Spice Crate"
+        "Medicine Box Run",
+        "Town Hall Letter",
+        "Dock Radio Parts",
+        "Market Spice Crate"
     )
     private val surveyTitles = listOf(
-        "Map the Glowing Grotto",
-        "High-Altitude Wind Survey",
-        "Ancient Shrine Rubbing",
-        "Deep Fossil Vein Check"
+        "Check Cave Exit",
+        "Wind Gauge Read",
+        "Copy Old Stone Sign",
+        "Check Fossil Wall"
     )
     private val aidTitles = listOf(
-        "Clear Blocked Route",
-        "Escort Ranger Caravan",
-        "Calm Restless Flock",
-        "Restore Lantern Relay"
+        "Clear Fallen Logs",
+        "Guide Supply Cart",
+        "Calm Local Flock",
+        "Fix Path Lantern"
     )
     private val rewards = listOf(
         "2,400₽ · 2× Ultra Ball",

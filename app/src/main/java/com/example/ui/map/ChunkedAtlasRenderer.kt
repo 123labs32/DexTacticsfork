@@ -112,6 +112,14 @@ object ChunkedAtlasRenderer {
 
     fun cacheUsageBytes(): Long = chunkCache.size().toLong()
 
+    fun cacheBudgetBytes(): Long = synchronized(budgetLock) { currentMaxBytes.toLong() }
+
+    fun invalidateRegion(regionId: String) {
+        val needle = "_${regionId}_"
+        chunkCache.snapshot().keys.forEach { k -> if (k.contains(needle)) chunkCache.remove(k) }
+        landDistCache.remove(regionId)
+    }
+
     fun trimMemory() {
         val trimTo = synchronized(budgetLock) { (currentMaxBytes / 3).coerceAtLeast(1 * 1024 * 1024) }
         chunkCache.trimToSize(trimTo)

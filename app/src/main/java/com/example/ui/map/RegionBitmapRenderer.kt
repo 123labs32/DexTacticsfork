@@ -52,7 +52,7 @@ class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: In
     )
     val imageBitmap: ImageBitmap = bitmap.asImageBitmap()
     private val canvas = Canvas(bitmap)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = PixelPaint.bitmap()
     private val rect = RectF()
     private var lastGm = false
     private var lastDark = false
@@ -147,6 +147,13 @@ object RegionBitmapRenderer {
             }
         }
         return Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    }
+
+    fun invalidateRegion(regionId: String) {
+        val needle = "_${regionId}_"
+        opaqueBaseCache.snapshot().keys.forEach { k -> if (k.contains(needle)) opaqueBaseCache.remove(k) }
+        previewCache.snapshot().keys.forEach { k -> if (k.contains(needle)) previewCache.remove(k) }
+        mipCache.snapshot().keys.forEach { k -> if (k.contains(needle)) mipCache.remove(k) }
     }
 
     fun getCachedIfAvailable(region: TtrpgRegion, pins: List<TtrpgPin>, lod: MapLod, darkTheme: Boolean): ImageBitmap? {
@@ -261,9 +268,9 @@ object RegionBitmapRenderer {
         "lod_v3_${lod.name}_${region.id}_${region.seed}_${darkTheme}_${region.width}x${region.height}_$pinCount"
 
     internal class RenderScratch {
-        val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val tilePaint = PixelPaint.bitmap()
+        val detailPaint = PixelPaint.bitmap()
+        val strokePaint = PixelPaint.stroke(Color.BLACK, 1f)
         val riverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -281,8 +288,7 @@ object RegionBitmapRenderer {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
         }
-        val bridgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
+        val bridgePaint = PixelPaint.stroke(Color.BLACK, 1f).apply {
             strokeCap = Paint.Cap.BUTT
         }
         val path = Path()

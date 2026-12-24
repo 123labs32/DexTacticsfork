@@ -395,7 +395,7 @@ fun PokemonDossierScreen(
                                 Button(
                                     onClick = { showAddToTeamDialog = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     modifier = Modifier.weight(1f).testTag("dossier_add_to_team_button")
                                 ) {
                                     Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -414,7 +414,7 @@ fun PokemonDossierScreen(
                                             )
                                         )
                                     },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Rounded.Calculate, contentDescription = null, tint = ScannerCyan, modifier = Modifier.size(18.dp))
@@ -426,7 +426,7 @@ fun PokemonDossierScreen(
                                 OutlinedButton(
                                     onClick = { onSendToArena(detail, level, nature, ivs, evs, heldItem, teraType, BattleSideId.SIDE_A) },
                                     border = BorderStroke(1.dp, SideABlue.copy(alpha = 0.5f)),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Rounded.FlashOn, contentDescription = null, tint = SideABlue, modifier = Modifier.size(16.dp))
@@ -436,7 +436,7 @@ fun PokemonDossierScreen(
                                 OutlinedButton(
                                     onClick = { onSendToArena(detail, level, nature, ivs, evs, heldItem, teraType, BattleSideId.SIDE_B) },
                                     border = BorderStroke(1.dp, SideBRed.copy(alpha = 0.5f)),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(Icons.Rounded.Shield, contentDescription = null, tint = SideBRed, modifier = Modifier.size(16.dp))
@@ -477,7 +477,7 @@ fun PokemonDossierScreen(
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(presets, key = { it.id }) { p ->
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(3.dp),
                                         color = ObsidianBg,
                                         border = BorderStroke(1.dp, TacticalBorder),
                                         modifier = Modifier.clickable {
@@ -647,7 +647,7 @@ fun PokemonDossierScreen(
                                 placeholder = { Text("Jot down calcs, threats, tabletop notes...", color = SlateMuted) },
                                 minLines = 2,
                                 maxLines = 4,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = TacticalAmber,
                                     unfocusedBorderColor = TacticalBorder
@@ -707,7 +707,7 @@ fun PokemonDossierScreen(
                                     }
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(Modifier.height(8.dp))

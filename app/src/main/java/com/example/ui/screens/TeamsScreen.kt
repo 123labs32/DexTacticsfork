@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -81,13 +81,14 @@ import com.example.domain.MainlineMechanics
 import com.example.domain.PokeType
 import com.example.domain.PokemonSummary
 import com.example.domain.TeamMemberModel
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import com.example.domain.ShowdownCodec
 import com.example.domain.TeamAnalyzer
+import com.example.domain.TeamCoverageExtensions
 import com.example.domain.TeamRulesetClause
 import com.example.domain.TeamWithMembers
 import com.example.domain.toDisplayTitle
+import com.example.ui.components.copyPlainTextToClipboard
 import com.example.ui.components.PokemonArtwork
 import com.example.ui.components.QrCodeDialog
 import com.example.ui.components.SectionEyebrow
@@ -166,7 +167,7 @@ fun TeamsListScreen(
                     OutlinedButton(
                         onClick = { showImportDialog = true },
                         border = BorderStroke(1.dp, ScannerCyan),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(3.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("teams_import_showdown_button")
                     ) {
@@ -213,7 +214,7 @@ fun TeamsListScreen(
                             Button(
                                 onClick = { showCreateDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier.testTag("teams_empty_create_button")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null)
@@ -251,36 +252,11 @@ fun TeamsListScreen(
     }
 
     if (showImportDialog) {
-        var nameInput by remember { mutableStateOf("") }
-        var pasteInput by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            containerColor = TacticalSurface,
-            title = { Text("Import Showdown Paste") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = nameInput, onValueChange = { nameInput = it }, label = { Text("Squad Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
-                        value = pasteInput,
-                        onValueChange = { pasteInput = it },
-                        label = { Text("Paste Pokémon Showdown team text") },
-                        minLines = 6,
-                        maxLines = 10,
-                        modifier = Modifier.fillMaxWidth().testTag("showdown_import_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onImportShowdown(pasteInput, nameInput.ifBlank { "Imported Squad" })
-                        showImportDialog = false
-                    },
-                    enabled = pasteInput.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson)
-                ) { Text("Import") }
-            },
-            dismissButton = { TextButton(onClick = { showImportDialog = false }) { Text("Cancel", color = SlateMuted) } }
+        ShowdownImportPreviewDialog(
+            onDismiss = { showImportDialog = false },
+            onConfirmImport = { paste, name ->
+                onImportShowdown(paste, name)
+            }
         )
     }
 }
@@ -356,12 +332,12 @@ private fun TeamSummaryCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .background(if (member != null) slotAccent.copy(alpha = 0.10f) else TacticalPanel)
                         .border(
                             1.dp,
                             if (member != null) slotAccent.copy(alpha = 0.30f) else TacticalBorder,
-                            RoundedCornerShape(10.dp)
+                            RoundedCornerShape(3.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -403,7 +379,7 @@ fun TeamDetailScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var showRenameDialog by remember { mutableStateOf(false) }
     var showAddPokemonSheet by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -411,6 +387,10 @@ fun TeamDetailScreen(
     var showMetaDialog by remember { mutableStateOf(false) }
     var clause by remember { mutableStateOf(TeamRulesetClause.VGC_OPEN) }
     val analysis = remember(team, clause) { TeamAnalyzer.analyze(team, clause) }
+    val coverageMatrix = remember(team, analysis) { TeamCoverageExtensions.buildMatrix(team, analysis) }
+    val autoFixCandidates = remember(team, coverageMatrix, allPokemon) {
+        TeamCoverageExtensions.findAutoFixCandidates(team, coverageMatrix, allPokemon)
+    }
     val coverage = analysis.defense
     val showdownExport = remember(team) { ShowdownCodec.exportTeam(team) }
 
@@ -428,7 +408,7 @@ fun TeamDetailScreen(
                     Text("${team.members.size}/6 · ${team.wins}W-${team.losses}L", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
                 }
                 IconButton(onClick = onUndoTeamChange) {
-                    Icon(Icons.Rounded.Undo, contentDescription = "Undo last change", tint = SlateMuted)
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo last change", tint = SlateMuted)
                 }
                 IconButton(onClick = onHealTeam, modifier = Modifier.testTag("team_heal_all")) {
                     Icon(Icons.Rounded.Healing, contentDescription = "Heal entire squad", tint = TacticalEmerald)
@@ -448,7 +428,7 @@ fun TeamDetailScreen(
                             Button(
                                 onClick = { onLoadTeamToArena(BattleSideId.SIDE_A) },
                                 colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -458,7 +438,7 @@ fun TeamDetailScreen(
                             Button(
                                 onClick = { onLoadTeamToArena(BattleSideId.SIDE_B) },
                                 colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -468,7 +448,7 @@ fun TeamDetailScreen(
                             OutlinedButton(
                                 onClick = onLoadTeamToSpeed,
                                 border = BorderStroke(1.dp, TacticalAmber),
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Text("Speed", color = TacticalAmber, maxLines = 1)
                             }
@@ -487,7 +467,7 @@ fun TeamDetailScreen(
                     OutlinedButton(
                         onClick = { showAddPokemonSheet = true },
                         border = BorderStroke(1.dp, ScannerCyan),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier.fillMaxWidth().testTag("team_add_member_button")
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = ScannerCyan)
@@ -570,6 +550,16 @@ fun TeamDetailScreen(
                     }
                 }
 
+                // 18xN Coverage Matrix & Auto-Fix Picks
+                item {
+                    TeamCoverageMatrixCard(
+                        team = team,
+                        matrix = coverageMatrix,
+                        autoFixCandidates = autoFixCandidates,
+                        onAddAutoFix = onAddPokemonById
+                    )
+                }
+
                 // Defensive Coverage Scan
                 item {
                     TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
@@ -591,7 +581,7 @@ fun TeamDetailScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TacticalPanel).padding(end = 6.dp)
+                                        modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(TacticalPanel).padding(end = 6.dp)
                                     ) {
                                         TypeBadge(t, compact = true)
                                         Text("×$cnt", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (cnt >= 3) SensorCrimson else TacticalAmber)
@@ -612,7 +602,7 @@ fun TeamDetailScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(TacticalPanel).padding(end = 6.dp)
+                                        modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(TacticalPanel).padding(end = 6.dp)
                                     ) {
                                         TypeBadge(t, compact = true)
                                         Text("×$cnt", fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TacticalEmerald)
@@ -620,57 +610,8 @@ fun TeamDetailScreen(
                                 }
                             }
                         }
-
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(8.dp))
                         val coveredCount = PokeType.entries.count { (analysis.offensiveSuperEffectiveCounts[it] ?: 0) > 0 }
-                        Text("18-TYPE DEFENSIVE HEATMAP", style = MaterialTheme.typography.labelSmall, color = ScannerCyan)
-                        Spacer(Modifier.height(6.dp))
-                        com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth(), padding = 8.dp) {
-                            val palette = com.example.ui.theme.LocalDexColors.current
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                PokeType.entries.forEach { t ->
-                                    val wk = coverage.weakCounts[t] ?: 0
-                                    val rs = (coverage.resistCounts[t] ?: 0) + (coverage.immuneCounts[t] ?: 0)
-                                    val net = rs - wk
-                                    val cellBg = when {
-                                        net <= -2 -> palette.crimsonContainer
-                                        net == -1 -> palette.amberContainer
-                                        net >= 2 -> palette.emeraldContainer
-                                        net == 1 -> palette.cyanContainer
-                                        else -> palette.panel
-                                    }
-                                    val cellFg = when {
-                                        net <= -2 -> palette.crimson
-                                        net == -1 -> palette.amber
-                                        net >= 2 -> palette.emerald
-                                        net == 1 -> palette.cyan
-                                        else -> palette.inkMuted
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .width(50.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(cellBg)
-                                            .padding(vertical = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(t.shortName, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = cellFg, maxLines = 1)
-                                        Text(
-                                            text = if (net > 0) "+$net" else "$net",
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = cellFg
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
                         Text("Offensive SE Coverage: $coveredCount / 18 types", style = MaterialTheme.typography.bodySmall, color = ScannerCyan)
                     }
                 }
@@ -726,9 +667,9 @@ fun TeamDetailScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    clipboard.setText(AnnotatedString(showdownExport))
+                    copyPlainTextToClipboard(context, "Showdown Team", showdownExport)
                     showExportDialog = false
-                }) { Text("Copy & Close") }
+                }, shape = RoundedCornerShape(3.dp)) { Text("Copy & Close") }
             },
             dismissButton = { TextButton(onClick = { showExportDialog = false }) { Text("Close", color = SlateMuted) } }
         )

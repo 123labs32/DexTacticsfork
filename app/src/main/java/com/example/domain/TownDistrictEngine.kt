@@ -1,0 +1,160 @@
+package com.example.domain
+
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+/**
+ * Deterministic climate- and level-scaled Gym Challenge generated for any Atlas town pin.
+ */
+data class TownGymBlueprint(
+    val leaderName: String,
+    val leaderTitle: String,
+    val specialtyType: PokeType,
+    val prizeDollars: Int,
+    val badgeId: String,
+    val badgeTitle: String,
+    val roster: List<LeaderPokemonSlot>
+)
+
+/**
+ * Live ferry/bridge/rail route derived directly from the world's region link graph.
+ */
+data class HarborRouteInfo(
+    val destinationRegionId: String,
+    val destinationName: String,
+    val linkType: String,
+    val voyageLabel: String
+)
+
+object TownDistrictEngine {
+
+    private val LEADER_NAMES_BY_TYPE: Map<PokeType, List<String>> = mapOf(
+        PokeType.GRASS to listOf("Hana", "Mina", "Ben"),
+        PokeType.WATER to listOf("Nora", "Kai", "Sam"),
+        PokeType.FIRE to listOf("Kenji", "Marco", "Rita"),
+        PokeType.ICE to listOf("Yuki", "Claire", "Dan"),
+        PokeType.GROUND to listOf("Taro", "Cole", "Omar"),
+        PokeType.ROCK to listOf("Grant", "Ken", "Tess"),
+        PokeType.FLYING to listOf("Sora", "Maya", "Kate"),
+        PokeType.ELECTRIC to listOf("Tessa", "Leo", "Max"),
+        PokeType.STEEL to listOf("Owen", "Maren", "Tom"),
+        PokeType.DARK to listOf("Nadia", "Devon", "Riku"),
+        PokeType.DRAGON to listOf("Ren", "Lucia", "Gavin")
+    )
+
+    private val FALLBACK_POOL_BY_TYPE: Map<PokeType, List<Pair<Int, String>>> = mapOf(
+        PokeType.GRASS to listOf(1 to "Bulbasaur", 43 to "Oddish", 152 to "Chikorita", 252 to "Treecko", 387 to "Turtwig"),
+        PokeType.WATER to listOf(7 to "Squirtle", 120 to "Staryu", 131 to "Lapras", 258 to "Mudkip", 393 to "Piplup"),
+        PokeType.FIRE to listOf(4 to "Charmander", 58 to "Growlithe", 155 to "Cyndaquil", 255 to "Torchic", 322 to "Numel"),
+        PokeType.ICE to listOf(86 to "Seel", 131 to "Lapras", 215 to "Sneasel", 220 to "Swinub", 361 to "Snorunt"),
+        PokeType.GROUND to listOf(27 to "Sandshrew", 104 to "Cubone", 328 to "Trapinch", 343 to "Baltoy", 449 to "Hippopotas"),
+        PokeType.ROCK to listOf(74 to "Geodude", 95 to "Onix", 246 to "Larvitar", 304 to "Aron", 408 to "Cranidos"),
+        PokeType.FLYING to listOf(16 to "Pidgey", 21 to "Spearow", 163 to "Hoothoot", 276 to "Taillow", 396 to "Starly"),
+        PokeType.ELECTRIC to listOf(25 to "Pikachu", 81 to "Magnemite", 100 to "Voltorb", 179 to "Mareep", 403 to "Shinx"),
+        PokeType.STEEL to listOf(81 to "Magnemite", 205 to "Forretress", 227 to "Skarmory", 304 to "Aron", 436 to "Bronzor"),
+        PokeType.DARK to listOf(197 to "Umbreon", 198 to "Murkrow", 215 to "Sneasel", 228 to "Houndour", 261 to "Poochyena"),
+        PokeType.DRAGON to listOf(147 to "Dratini", 329 to "Vibrava", 333 to "Swablu", 371 to "Bagon", 443 to "Gible")
+    )
+
+    private fun specialtyForClimate(climate: RegionClimateBias, seed: Long): PokeType {
+        val candidates = when (climate) {
+            RegionClimateBias.TEMPERATE -> listOf(PokeType.GRASS, PokeType.FLYING, PokeType.ELECTRIC)
+            RegionClimateBias.TROPICAL -> listOf(PokeType.GRASS, PokeType.WATER, PokeType.DRAGON)
+            RegionClimateBias.ARID -> listOf(PokeType.GROUND, PokeType.ROCK, PokeType.FIRE)
+            RegionClimateBias.ALPINE -> listOf(PokeType.ICE, PokeType.STEEL, PokeType.FLYING)
+            RegionClimateBias.VOLCANIC -> listOf(PokeType.FIRE, PokeType.ROCK, PokeType.DARK)
+            RegionClimateBias.ARCHIPELAGO -> listOf(PokeType.WATER, PokeType.ELECTRIC, PokeType.FLYING)
+        }
+        val idx = ((seed ushr 3) and 0x7FFFFFFFL).toInt() % candidates.size
+        return candidates[idx]
+    }
+
+    /**
+     * Generates a deterministic, climate-themed, level-scaled Gym Challenge roster for [pin] in [region].
+     * Uses [allPokemon] when available so species match the user's loaded offline Pokédex.
+     */
+    fun buildTownGym(
+        worldSeed: Long,
+        region: TtrpgRegion,
+        pin: TtrpgPin,
+        allPokemon: List<PokemonSummary>
+    ): TownGymBlueprint {
+        val seed = worldSeed xor (pin.id.hashCode().toLong() * 31L) xor (region.id.hashCode().toLong() * 17L)
+        val rng = Random(seed)
+        val specialty = specialtyForClimate(region.climate, seed)
+        val names = LEADER_NAMES_BY_TYPE[specialty] ?: listOf("Kenji", "Nora", "Sam")
+        val leaderName = names[rng.nextInt(names.size)]
+
+        val avgLevel = ((region.minLevel + region.maxLevel) / 2).coerceIn(8, 85)
+        val teamSize = when {
+            avgLevel >= 45 -> 4
+            avgLevel >= 24 -> 3
+            else -> 2
+        }
+
+        val matchingDex = allPokemon.filter { specialty in it.types && it.bst in 240..540 }
+        val pool: List<Pair<Int, String>> = if (matchingDex.size >= teamSize) {
+            matchingDex.shuffled(rng).take(teamSize).map { it.id to it.displayName }
+        } else {
+            (FALLBACK_POOL_BY_TYPE[specialty] ?: FALLBACK_POOL_BY_TYPE[PokeType.ELECTRIC]!!)
+                .shuffled(rng)
+                .take(teamSize)
+        }
+
+        val roster = pool.mapIndexed { idx, (id, name) ->
+            val isAce = idx == pool.lastIndex
+            val lv = (avgLevel - (pool.lastIndex - idx) * 2 + if (isAce) 2 else 0).coerceIn(5, 100)
+            LeaderPokemonSlot(
+                pokemonId = id,
+                displayName = name,
+                level = lv,
+                role = if (isAce) "Ace" else if (idx == 0) "Lead" else "Support"
+            )
+        }
+
+        val badgeTitle = "${specialty.displayName} Crest (${pin.title.take(16)})"
+        val badgeId = "town_gym_${pin.id}"
+        val prize = (600 + avgLevel * 35 + teamSize * 150).coerceIn(600, 6500)
+
+        return TownGymBlueprint(
+            leaderName = leaderName,
+            leaderTitle = "$leaderName · ${pin.title} Gym",
+            specialtyType = specialty,
+            prizeDollars = prize,
+            badgeId = badgeId,
+            badgeTitle = badgeTitle,
+            roster = roster
+        )
+    }
+
+    /**
+     * Resolves real ferry/rail/bridge destinations connected to [regionId] in [world].
+     */
+    fun buildHarborRoutes(world: TtrpgWorld, regionId: String): List<HarborRouteInfo> {
+        val origin = world.regions.firstOrNull { it.id == regionId } ?: return emptyList()
+        val byId = world.regions.associateBy { it.id }
+        val seen = HashSet<String>()
+        val out = ArrayList<HarborRouteInfo>()
+        world.links.forEach { link ->
+            val targetId = when (regionId) {
+                link.fromRegionId -> link.toRegionId
+                link.toRegionId -> link.fromRegionId
+                else -> return@forEach
+            }
+            if (!seen.add(targetId)) return@forEach
+            val dest = byId[targetId] ?: return@forEach
+            val dist = hypot((dest.atlasX - origin.atlasX).toDouble(), (dest.atlasY - origin.atlasY).toDouble())
+            val hours = (dist * 18.0).roundToInt().coerceIn(2, 36)
+            out.add(
+                HarborRouteInfo(
+                    destinationRegionId = dest.id,
+                    destinationName = dest.name,
+                    linkType = link.linkType,
+                    voyageLabel = "~${hours}h via ${link.linkType}"
+                )
+            )
+        }
+        return out
+    }
+}

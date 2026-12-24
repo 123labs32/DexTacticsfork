@@ -27,7 +27,7 @@ enum class TtrpgBiome(
     BADLANDS_CANYON(9, "Red Badlands", "Canyon", HabitatGroup.ROUGH_TERRAIN, 0xFFC97B53, 0xFF6E3F28, 2, false, "Rust-hued mesas and windswept gorges rich in fossils and Rock types."),
     HIGHLAND_HILLS(10, "Highland Hills", "Hills", HabitatGroup.MOUNTAIN, 0xFF9EA87F, 0xFF4D543D, 2, false, "Breezy terraced hills linking lowlands to jagged peaks."),
     MOUNTAIN_PEAK(11, "Mountain Peak", "Peak", HabitatGroup.MOUNTAIN, 0xFF8C8F94, 0xFF454952, 4, false, "Steep granite ridges inhabited by Flying, Steel, Rock, and Fighting Pokémon."),
-    VOLCANIC_CALDERA(12, "Volcanic Caldera", "Volcano", HabitatGroup.ROUGH_TERRAIN, 0xFFA3423C, 0xFF6B2420, 4, false, "Obsidian vents and lava fields radiating extreme Fire energy."),
+    VOLCANIC_CALDERA(12, "Volcanic Caldera", "Volcano", HabitatGroup.ROUGH_TERRAIN, 0xFFA3423C, 0xFF6B2420, 4, false, "Dark rock vents and lava fields rich with Fire Pokemon."),
     TUNDRA(13, "Frozen Tundra", "Tundra", HabitatGroup.MOUNTAIN, 0xFFC9DCE3, 0xFF4A626D, 2, false, "Permafrost plains and icy winds favoring Ice and Steel species."),
     SNOW_ALPINE(14, "Alpine Glacier", "Glacier", HabitatGroup.MOUNTAIN, 0xFFEFF6FA, 0xFF7B93A3, 4, false, "Crystalline high-altitude snowfields guarding elusive Ice types."),
     ANCIENT_RUINS(15, "Ancient Ruins", "Ruins", HabitatGroup.CAVE, 0xFFB8A98E, 0xFF5D5444, 2, false, "Weathered monoliths resonating with Psychic, Ghost, and Dragon lore."),

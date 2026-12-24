@@ -31,16 +31,21 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Non-blocking background startup prewarm: zero main-thread hitch when opening Dex or Atlas!
+        // Immediate off-main DB open on IO dispatcher; defer non-critical Atlas prewarm past first frame
+        // so 2-3GB RAM devices reach an interactive frame sharply faster (lower TTID).
+        prewarmScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.example.data.local.DexDatabase.getInstance(this@DexTacticsApplication).openHelper.readableDatabase
+            }
+        }
         prewarmScope.launch {
             runCatching {
+                kotlinx.coroutines.delay(450L)
                 val caps = DevicePerfDetector.detect(this@DexTacticsApplication)
                 val profile = com.example.domain.PerformanceGovernor.resolve(
                     DevicePerfDetector.loadPerfMode(this@DexTacticsApplication),
                     caps
                 )
-                // Warm SQLite WAL connection + core sprite lookup off the UI thread
-                com.example.data.local.DexDatabase.getInstance(this@DexTacticsApplication).openHelper.readableDatabase
                 PlanetAtlasEngine.getOrBuildLut(profile.globeResolutionPx)
                 DsPixelSpriteAtlas.rasterizeLandmark(com.example.domain.TtrpgPinCategory.TOWN)
                 AtlasRenderStats.prewarmComplete = true
@@ -50,26 +55,43 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        ) {
-            AtlasRenderStats.recordTrim()
-            ChunkedAtlasRenderer.trimMemory()
-            RegionBitmapRenderer.trimMemory()
-            PlanetAtlasEngine.trimCaches()
-            HdPlanetTextureBaker.trimCaches()
-            SpriteRequestFactory.clearPrefetchTracker()
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> trimAllCaches(hard = true)
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> trimAllCaches(hard = false)
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                AtlasRenderStats.recordTrim()
+                ChunkedAtlasRenderer.trimMemory()
+                SpriteRequestFactory.clearPrefetchTracker()
+            }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        AtlasRenderStats.recordTrim()
-        ChunkedAtlasRenderer.clearAll()
-        RegionBitmapRenderer.trimMemory()
-        PlanetAtlasEngine.trimCaches()
-        HdPlanetTextureBaker.trimCaches()
-        SpriteRequestFactory.clearPrefetchTracker()
+        trimAllCaches(hard = true)
+    }
+
+    companion object {
+        /** Shared safe cache-shedding path used by onTrimMemory, onLowMemory, and Diagnostics "Trim Now". */
+        fun trimAllCaches(hard: Boolean): Long {
+            val beforeBytes = ChunkedAtlasRenderer.cacheUsageBytes()
+            AtlasRenderStats.recordTrim()
+            if (hard) {
+                ChunkedAtlasRenderer.clearAll()
+            } else {
+                ChunkedAtlasRenderer.trimMemory()
+            }
+            RegionBitmapRenderer.trimMemory()
+            PlanetAtlasEngine.trimCaches()
+            HdPlanetTextureBaker.trimCaches()
+            com.example.domain.TectonicPlanetEngine.trimCache()
+            com.example.domain.DsPixelChunkRasterizer.trimCaches()
+            SpriteRequestFactory.clearPrefetchTracker()
+            val afterBytes = ChunkedAtlasRenderer.cacheUsageBytes()
+            return (beforeBytes - afterBytes).coerceAtLeast(0L)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

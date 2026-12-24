@@ -251,13 +251,13 @@ fun AtlasMiniMap(
     val partyColor = SensorCrimson
     val viewportColor = ScannerCyan
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(3.dp),
         color = Color(0xCC0A1A30),
         shadowElevation = 6.dp,
         modifier = modifier
             .size(width = 112.dp, height = 78.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.5.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(3.dp))
+            .border(1.5.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(3.dp))
             .testTag("atlas_minimap")
     ) {
         Canvas(

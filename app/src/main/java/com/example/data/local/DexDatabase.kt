@@ -28,9 +28,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TrainerProfileEntity::class,
         BadgeCaseEntity::class,
         ExpeditionLogEntity::class,
-        SearchIndexFtsEntity::class
+        SearchIndexFtsEntity::class,
+        GmEncounterCardEntity::class,
+        InitiativeEntryEntity::class,
+        NuzlockeRunEntity::class,
+        NuzlockeEncounterEntity::class,
+        ShinyHuntEntity::class,
+        GymLeagueNodeEntity::class,
+        WorldChronicleEntity::class,
+        FactionStateEntity::class,
+        DungeonProgressEntity::class,
+        RegionPainterOverrideEntity::class
     ],
-    version = 11,
+    version = 14,
     exportSchema = false
 )
 abstract class DexDatabase : RoomDatabase() {
@@ -298,18 +308,269 @@ abstract class DexDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `gm_encounter_cards` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `biomeTag` TEXT NOT NULL,
+                        `weatherTag` TEXT NOT NULL,
+                        `targetLevel` INTEGER NOT NULL,
+                        `crScore` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `lootText` TEXT NOT NULL,
+                        `teamJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gm_encounter_cards_updatedAt` ON `gm_encounter_cards` (`updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gm_encounter_cards_categoryName` ON `gm_encounter_cards` (`categoryName`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `initiative_entries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `pokemonId` INTEGER NOT NULL,
+                        `level` INTEGER NOT NULL,
+                        `baseSpeed` INTEGER NOT NULL,
+                        `rawSpeed` INTEGER NOT NULL,
+                        `currentHp` INTEGER NOT NULL,
+                        `maxHp` INTEGER NOT NULL,
+                        `statusCode` TEXT NOT NULL,
+                        `hasChoiceScarf` INTEGER NOT NULL,
+                        `hasTailwind` INTEGER NOT NULL,
+                        `speedStage` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isActiveTurn` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_initiative_entries_sortOrder` ON `initiative_entries` (`sortOrder`)")
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `nuzlocke_runs` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `duplicateClause` INTEGER NOT NULL,
+                        `setMode` INTEGER NOT NULL,
+                        `hardcoreLevelCap` INTEGER NOT NULL,
+                        `levelCap` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nuzlocke_runs_updatedAt` ON `nuzlocke_runs` (`updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nuzlocke_runs_status` ON `nuzlocke_runs` (`status`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `nuzlocke_encounters` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `runId` TEXT NOT NULL,
+                        `routeKey` TEXT NOT NULL,
+                        `routeLabel` TEXT NOT NULL,
+                        `pokemonId` INTEGER NOT NULL,
+                        `speciesName` TEXT NOT NULL,
+                        `nickname` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `caughtLevel` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `causeOfDefeat` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`runId`) REFERENCES `nuzlocke_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nuzlocke_encounters_runId` ON `nuzlocke_encounters` (`runId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nuzlocke_encounters_routeKey` ON `nuzlocke_encounters` (`routeKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_nuzlocke_encounters_status` ON `nuzlocke_encounters` (`status`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `shiny_hunts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `pokemonId` INTEGER NOT NULL,
+                        `speciesName` TEXT NOT NULL,
+                        `method` TEXT NOT NULL,
+                        `currentCount` INTEGER NOT NULL,
+                        `charmActive` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `startedAt` INTEGER NOT NULL,
+                        `caughtAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shiny_hunts_status` ON `shiny_hunts` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_shiny_hunts_startedAt` ON `shiny_hunts` (`startedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `gym_league_nodes` (
+                        `id` TEXT NOT NULL,
+                        `regionKey` TEXT NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `tier` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `leaderName` TEXT NOT NULL,
+                        `specialtyTypeApi` TEXT NOT NULL,
+                        `levelCap` INTEGER NOT NULL,
+                        `teamJson` TEXT NOT NULL,
+                        `wins` INTEGER NOT NULL,
+                        `losses` INTEGER NOT NULL,
+                        `cleared` INTEGER NOT NULL,
+                        `clearedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gym_league_nodes_regionKey` ON `gym_league_nodes` (`regionKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gym_league_nodes_orderIndex` ON `gym_league_nodes` (`orderIndex`)")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `world_chronicle` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `worldId` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `worldDay` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `detail` TEXT NOT NULL,
+                        `tileX` INTEGER NOT NULL,
+                        `tileY` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_chronicle_worldId` ON `world_chronicle` (`worldId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_chronicle_regionId` ON `world_chronicle` (`regionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_chronicle_worldDay` ON `world_chronicle` (`worldDay`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_world_chronicle_createdAt` ON `world_chronicle` (`createdAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `faction_states` (
+                        `id` TEXT NOT NULL,
+                        `worldId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `colorArgb` INTEGER NOT NULL,
+                        `ethos` TEXT NOT NULL,
+                        `centerLon` REAL NOT NULL,
+                        `centerLat` REAL NOT NULL,
+                        `strength` INTEGER NOT NULL,
+                        `relation` TEXT NOT NULL,
+                        `capitalName` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_faction_states_worldId` ON `faction_states` (`worldId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_faction_states_relation` ON `faction_states` (`relation`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `dungeon_progress` (
+                        `id` TEXT NOT NULL,
+                        `regionId` TEXT NOT NULL,
+                        `pinId` TEXT NOT NULL,
+                        `floorIndex` INTEGER NOT NULL,
+                        `playerX` INTEGER NOT NULL,
+                        `playerY` INTEGER NOT NULL,
+                        `keysHeld` INTEGER NOT NULL,
+                        `unlockedDoorsCsv` TEXT NOT NULL,
+                        `openedChestsCsv` TEXT NOT NULL,
+                        `activatedSwitchesCsv` TEXT NOT NULL,
+                        `boulderOffsetsJson` TEXT NOT NULL,
+                        `revealedFogHex` TEXT NOT NULL,
+                        `bossDefeated` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dungeon_progress_regionId` ON `dungeon_progress` (`regionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_dungeon_progress_pinId` ON `dungeon_progress` (`pinId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `region_painter_overrides` (
+                        `regionId` TEXT NOT NULL,
+                        `elevDeltaRle` TEXT NOT NULL,
+                        `biomeOverrideRle` TEXT NOT NULL,
+                        `roadMaskRle` TEXT NOT NULL,
+                        `riverMaskRle` TEXT NOT NULL,
+                        `fogOverrideHex` TEXT NOT NULL,
+                        `secretPinsJson` TEXT NOT NULL,
+                        `revision` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`regionId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_region_painter_overrides_updatedAt` ON `region_painter_overrides` (`updatedAt`)")
+            }
+        }
+
+        @Volatile private var lowRamDevice: Boolean = false
+
         private val perfCallback = object : Callback() {
             override fun onOpen(db: SupportSQLiteDatabase) {
                 super.onOpen(db)
                 // Keep temp sorting/grouping tables in RAM (mmap_size intentionally left at 0 for flash safety).
+                // Bound SQLite page cache tightly for 2-3GB RAM devices (4 MB low-RAM / 8 MB standard).
+                val cacheKb = if (lowRamDevice) -4000 else -8000
                 runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+                runCatching { db.execSQL("PRAGMA cache_size = $cacheKb") }
+                runCatching { db.execSQL("PRAGMA synchronous = NORMAL") }
+                runCatching { db.execSQL("PRAGMA busy_timeout = 5000") }
+                runCatching { db.execSQL("PRAGMA wal_autocheckpoint = 1000") }
+                runCatching { db.execSQL("PRAGMA optimize") }
             }
+        }
+
+        /** Total on-disk SQLite footprint (main DB + WAL + SHM) for Diagnostics HUD. */
+        fun dbTotalBytes(context: Context): Long {
+            val base = context.getDatabasePath("dextactics.db")
+            var total = if (base.exists()) base.length() else 0L
+            val wal = java.io.File("${base.path}-wal")
+            val shm = java.io.File("${base.path}-shm")
+            if (wal.exists()) total += wal.length()
+            if (shm.exists()) total += shm.length()
+            return total
         }
 
         fun getInstance(context: Context): DexDatabase {
             return INSTANCE ?: synchronized(this) {
+                val appCtx = context.applicationContext
+                val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                lowRamDevice = runCatching {
+                    (am?.isLowRamDevice == true) || ((am?.memoryClass ?: 256) <= 192)
+                }.getOrDefault(false)
                 INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
+                    appCtx,
                     DexDatabase::class.java,
                     "dextactics.db"
                 )
@@ -317,7 +578,8 @@ abstract class DexDatabase : RoomDatabase() {
                     .addCallback(perfCallback)
                     .addMigrations(
                         MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
-                        MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11
+                        MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                        MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
                     )
                     .build()
                     .also { INSTANCE = it }

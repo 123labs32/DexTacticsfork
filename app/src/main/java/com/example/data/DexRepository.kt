@@ -20,6 +20,37 @@ import com.example.data.local.TrainerProfileEntity
 import com.example.data.local.TtrpgPinEntity
 import com.example.data.local.TtrpgRegionEntity
 import com.example.data.local.TtrpgWorldEntity
+import com.example.data.local.GmEncounterCardEntity
+import com.example.data.local.GymLeagueNodeEntity
+import com.example.data.local.InitiativeEntryEntity
+import com.example.data.local.DungeonProgressEntity
+import com.example.data.local.FactionStateEntity
+import com.example.data.local.NuzlockeEncounterEntity
+import com.example.data.local.NuzlockeRunEntity
+import com.example.data.local.RegionPainterOverrideEntity
+import com.example.data.local.ShinyHuntEntity
+import com.example.data.local.WorldChronicleEntity
+import com.example.domain.ChronicleEventKind
+import com.example.domain.DungeonProgressModel
+import com.example.domain.FactionStateModel
+import com.example.domain.GmEncounterCard
+import com.example.domain.GmEncounterCategory
+import com.example.domain.GmEncounterCodec
+import com.example.domain.GymLeagueEngine
+import com.example.domain.GymLeagueNodeModel
+import com.example.domain.InitiativeStatus
+import com.example.domain.InitiativeUnit
+import com.example.domain.LeagueTier
+import com.example.domain.NuzlockeEncounterModel
+import com.example.domain.NuzlockeEncounterStatus
+import com.example.domain.NuzlockeRunModel
+import com.example.domain.NuzlockeRunStatus
+import com.example.domain.PokeType
+import com.example.domain.RegionPainterOverrideModel
+import com.example.domain.ShinyHuntMethod
+import com.example.domain.ShinyHuntModel
+import com.example.domain.ShinyHuntStatus
+import com.example.domain.WorldChronicleEntry
 import com.example.data.remote.ChainLinkDto
 import com.example.data.remote.EvolutionDetailDto
 import com.example.data.remote.PokeApiService
@@ -43,7 +74,6 @@ import com.example.domain.Nature
 import com.example.domain.CampaignBadgeSlot
 import com.example.domain.LivingDexStatus
 import com.example.domain.PcBoxEntry
-import com.example.domain.PokeType
 import com.example.domain.TrainerProfile
 import com.example.domain.PokemonDetail
 import com.example.domain.PokemonGender
@@ -1197,6 +1227,14 @@ class DexRepository(
         dao.saveWorldGraph(worldEntity, regionEntities, pinEntities)
     }
 
+    suspend fun applyRerolledWorldNames(world: TtrpgWorld) = withContext(Dispatchers.IO) {
+        dao.renameWorldContents(
+            worldId = world.id,
+            regionNames = world.regions.map { it.id to it.name },
+            pins = world.pins.map { it.toEntity() }
+        )
+    }
+
     suspend fun deleteTtrpgWorld(worldId: String) = withContext(Dispatchers.IO) {
         dao.deleteTtrpgWorld(worldId)
     }
@@ -1268,6 +1306,36 @@ class DexRepository(
                     category = "PIN",
                     title = pin.title,
                     subtitle = "${pin.categoryName} · ${reg?.name ?: "Region"} Lv ${pin.recommendedLevel}"
+                )
+            )
+        }
+        dao.getAllGmEncounterCardsSnapshot().forEach { card ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "gmcard:${card.id}",
+                    category = "GM_CARD",
+                    title = card.title,
+                    subtitle = "${card.categoryName} · CR ${card.crScore} · Lv ${card.targetLevel} ${card.biomeTag}"
+                )
+            )
+        }
+        dao.getAllNuzlockeEncountersSnapshot().forEach { enc ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "nuzlocke:${enc.runId}:${enc.id}",
+                    category = "NUZLOCKE",
+                    title = enc.nickname.ifBlank { enc.speciesName }.ifBlank { enc.routeLabel },
+                    subtitle = "${enc.routeLabel} · ${enc.status} · Lv ${enc.caughtLevel}"
+                )
+            )
+        }
+        dao.getAllWorldChronicleSnapshot().forEach { ch ->
+            entries.add(
+                SearchIndexFtsEntity(
+                    docKey = "chronicle:${ch.worldId}:${ch.id}",
+                    category = "CHRONICLE",
+                    title = ch.title,
+                    subtitle = "Day ${ch.worldDay} · ${ch.kind} · ${ch.detail.take(60)}"
                 )
             )
         }
@@ -1617,5 +1685,510 @@ class DexRepository(
     suspend fun deleteExpeditionLog(id: Long) = withContext(Dispatchers.IO) {
         dao.deleteExpeditionLog(id)
     }
+
+    // Room v12: GM Encounter Cards
+    val gmEncounterCards: Flow<List<GmEncounterCard>> = dao.observeGmEncounterCards().map { list ->
+        list.map { e ->
+            GmEncounterCard(
+                id = e.id,
+                title = e.title,
+                category = GmEncounterCategory.fromCode(e.categoryName),
+                regionName = e.regionName,
+                biomeTag = e.biomeTag,
+                weatherTag = e.weatherTag,
+                targetLevel = e.targetLevel,
+                crScore = e.crScore,
+                notes = e.notes,
+                lootText = e.lootText,
+                slots = GmEncounterCodec.parseSlots(e.teamJson),
+                updatedAt = e.updatedAt
+            )
+        }
+    }
+
+    suspend fun saveGmEncounterCard(card: GmEncounterCard) = withContext(Dispatchers.IO) {
+        val computedCr = GmEncounterCodec.computeCr(card.slots, card.targetLevel, card.category)
+        dao.upsertGmEncounterCard(
+            GmEncounterCardEntity(
+                id = card.id,
+                title = card.title.trim().ifBlank { "Untitled Encounter" },
+                categoryName = card.category.name,
+                regionName = card.regionName.trim(),
+                biomeTag = card.biomeTag.trim().ifBlank { "Grass" },
+                weatherTag = card.weatherTag.trim().ifBlank { "Clear" },
+                targetLevel = card.targetLevel.coerceIn(1, 100),
+                crScore = computedCr,
+                notes = card.notes.trim(),
+                lootText = card.lootText.trim(),
+                teamJson = GmEncounterCodec.serializeSlots(card.slots),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteGmEncounterCard(id: String) = withContext(Dispatchers.IO) {
+        dao.deleteGmEncounterCard(id)
+    }
+
+    // Room v12: Persistent Initiative Ladder
+    val initiativeUnits: Flow<List<InitiativeUnit>> = dao.observeInitiativeEntries().map { list ->
+        list.map { e ->
+            InitiativeUnit(
+                id = e.id,
+                name = e.name,
+                pokemonId = e.pokemonId,
+                level = e.level,
+                baseSpeed = e.baseSpeed,
+                rawSpeed = e.rawSpeed,
+                currentHp = e.currentHp,
+                maxHp = e.maxHp,
+                status = InitiativeStatus.fromCode(e.statusCode),
+                hasChoiceScarf = e.hasChoiceScarf,
+                hasTailwind = e.hasTailwind,
+                speedStage = e.speedStage,
+                sortOrder = e.sortOrder,
+                isActiveTurn = e.isActiveTurn
+            )
+        }
+    }
+
+    suspend fun upsertInitiativeUnit(unit: InitiativeUnit): Long = withContext(Dispatchers.IO) {
+        dao.upsertInitiativeEntry(
+            InitiativeEntryEntity(
+                id = unit.id,
+                name = unit.name,
+                pokemonId = unit.pokemonId,
+                level = unit.level.coerceIn(1, 100),
+                baseSpeed = unit.baseSpeed.coerceAtLeast(1),
+                rawSpeed = unit.rawSpeed.coerceAtLeast(1),
+                currentHp = unit.currentHp.coerceIn(0, unit.maxHp.coerceAtLeast(1)),
+                maxHp = unit.maxHp.coerceAtLeast(1),
+                statusCode = unit.status.code,
+                hasChoiceScarf = unit.hasChoiceScarf,
+                hasTailwind = unit.hasTailwind,
+                speedStage = unit.speedStage.coerceIn(-6, 6),
+                sortOrder = unit.sortOrder,
+                isActiveTurn = unit.isActiveTurn
+            )
+        )
+    }
+
+    suspend fun deleteInitiativeUnit(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteInitiativeEntry(id)
+    }
+
+    suspend fun clearInitiativeUnits() = withContext(Dispatchers.IO) {
+        dao.clearInitiativeEntries()
+    }
+
+    suspend fun setActiveInitiativeTurn(activeId: Long) = withContext(Dispatchers.IO) {
+        dao.setActiveInitiativeTurn(activeId)
+    }
+
+    // Room v13: Nuzlocke Runs & Route Encounters
+    val nuzlockeRuns: Flow<List<NuzlockeRunModel>> = dao.observeNuzlockeRuns().map { list ->
+        list.map { e ->
+            NuzlockeRunModel(
+                id = e.id,
+                name = e.name,
+                regionId = e.regionId,
+                regionName = e.regionName,
+                duplicateClause = e.duplicateClause,
+                setMode = e.setMode,
+                hardcoreLevelCap = e.hardcoreLevelCap,
+                levelCap = e.levelCap,
+                status = NuzlockeRunStatus.fromRaw(e.status),
+                createdAt = e.createdAt,
+                updatedAt = e.updatedAt
+            )
+        }
+    }
+
+    val nuzlockeEncounters: Flow<List<NuzlockeEncounterModel>> = dao.observeAllNuzlockeEncounters().map { list ->
+        list.map { e ->
+            NuzlockeEncounterModel(
+                id = e.id,
+                runId = e.runId,
+                routeKey = e.routeKey,
+                routeLabel = e.routeLabel,
+                pokemonId = e.pokemonId,
+                speciesName = e.speciesName,
+                nickname = e.nickname,
+                status = NuzlockeEncounterStatus.fromRaw(e.status),
+                caughtLevel = e.caughtLevel,
+                notes = e.notes,
+                causeOfDefeat = e.causeOfDefeat,
+                updatedAt = e.updatedAt
+            )
+        }
+    }
+
+    suspend fun saveNuzlockeRun(run: NuzlockeRunModel) = withContext(Dispatchers.IO) {
+        dao.upsertNuzlockeRun(
+            NuzlockeRunEntity(
+                id = run.id,
+                name = run.name.trim().ifBlank { "Nuzlocke Run" },
+                regionId = run.regionId,
+                regionName = run.regionName.trim().ifBlank { "Kanto" },
+                duplicateClause = run.duplicateClause,
+                setMode = run.setMode,
+                hardcoreLevelCap = run.hardcoreLevelCap,
+                levelCap = run.levelCap.coerceIn(1, 100),
+                status = run.status.name,
+                createdAt = run.createdAt,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteNuzlockeRun(runId: String) = withContext(Dispatchers.IO) {
+        dao.deleteNuzlockeRun(runId)
+    }
+
+    suspend fun saveNuzlockeEncounter(entry: NuzlockeEncounterModel): Long = withContext(Dispatchers.IO) {
+        dao.upsertNuzlockeEncounter(
+            NuzlockeEncounterEntity(
+                id = entry.id,
+                runId = entry.runId,
+                routeKey = entry.routeKey.trim().ifBlank { entry.routeLabel.lowercase().replace(" ", "_") },
+                routeLabel = entry.routeLabel.trim().ifBlank { "Route" },
+                pokemonId = entry.pokemonId,
+                speciesName = entry.speciesName.trim(),
+                nickname = entry.nickname.trim(),
+                status = entry.status.name,
+                caughtLevel = entry.caughtLevel.coerceIn(1, 100),
+                notes = entry.notes.trim(),
+                causeOfDefeat = entry.causeOfDefeat.trim(),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteNuzlockeEncounter(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteNuzlockeEncounter(id)
+    }
+
+    // Room v13: Shiny Hunts
+    val shinyHunts: Flow<List<ShinyHuntModel>> = dao.observeShinyHunts().map { list ->
+        list.map { e ->
+            ShinyHuntModel(
+                id = e.id,
+                pokemonId = e.pokemonId,
+                speciesName = e.speciesName,
+                method = runCatching { ShinyHuntMethod.valueOf(e.method) }.getOrDefault(ShinyHuntMethod.SHINY_CHARM),
+                currentCount = e.currentCount,
+                charmActive = e.charmActive,
+                status = ShinyHuntStatus.fromRaw(e.status),
+                notes = e.notes,
+                startedAt = e.startedAt,
+                caughtAt = e.caughtAt
+            )
+        }
+    }
+
+    suspend fun saveShinyHunt(hunt: ShinyHuntModel): Long = withContext(Dispatchers.IO) {
+        dao.upsertShinyHunt(
+            ShinyHuntEntity(
+                id = hunt.id,
+                pokemonId = hunt.pokemonId,
+                speciesName = hunt.speciesName.trim(),
+                method = hunt.method.name,
+                currentCount = hunt.currentCount.coerceAtLeast(0),
+                charmActive = hunt.charmActive,
+                status = hunt.status.name,
+                notes = hunt.notes.trim(),
+                startedAt = hunt.startedAt,
+                caughtAt = hunt.caughtAt
+            )
+        )
+    }
+
+    suspend fun updateShinyHuntCount(id: Long, count: Int) = withContext(Dispatchers.IO) {
+        dao.updateShinyHuntCount(id, count.coerceAtLeast(0))
+    }
+
+    suspend fun deleteShinyHunt(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteShinyHunt(id)
+    }
+
+    // Room v13: Gym League Bracket Nodes
+    val gymLeagueNodes: Flow<List<GymLeagueNodeModel>> = dao.observeGymLeagueNodes().map { list ->
+        list.map { e ->
+            GymLeagueNodeModel(
+                id = e.id,
+                regionKey = e.regionKey,
+                orderIndex = e.orderIndex,
+                tier = LeagueTier.fromRaw(e.tier),
+                title = e.title,
+                leaderName = e.leaderName,
+                specialtyType = PokeType.fromApi(e.specialtyTypeApi) ?: PokeType.NORMAL,
+                levelCap = e.levelCap,
+                slots = GmEncounterCodec.parseSlots(e.teamJson),
+                wins = e.wins,
+                losses = e.losses,
+                cleared = e.cleared,
+                clearedAt = e.clearedAt
+            )
+        }
+    }
+
+    suspend fun seedGymLeagueIfEmpty(regionKey: String = "default") = withContext(Dispatchers.IO) {
+        if (dao.countGymLeagueNodes() > 0) return@withContext
+        val defaults = GymLeagueEngine.generateDefaultBracket(regionKey)
+        dao.upsertGymLeagueNodes(
+            defaults.map { n ->
+                GymLeagueNodeEntity(
+                    id = n.id,
+                    regionKey = n.regionKey,
+                    orderIndex = n.orderIndex,
+                    tier = n.tier.name,
+                    title = n.title,
+                    leaderName = n.leaderName,
+                    specialtyTypeApi = n.specialtyType.apiName,
+                    levelCap = n.levelCap,
+                    teamJson = GmEncounterCodec.serializeSlots(n.slots),
+                    wins = n.wins,
+                    losses = n.losses,
+                    cleared = n.cleared,
+                    clearedAt = n.clearedAt
+                )
+            }
+        )
+    }
+
+    suspend fun saveGymLeagueNode(node: GymLeagueNodeModel) = withContext(Dispatchers.IO) {
+        dao.upsertGymLeagueNode(
+            GymLeagueNodeEntity(
+                id = node.id,
+                regionKey = node.regionKey,
+                orderIndex = node.orderIndex,
+                tier = node.tier.name,
+                title = node.title,
+                leaderName = node.leaderName,
+                specialtyTypeApi = node.specialtyType.apiName,
+                levelCap = node.levelCap.coerceIn(1, 100),
+                teamJson = GmEncounterCodec.serializeSlots(node.slots),
+                wins = node.wins.coerceAtLeast(0),
+                losses = node.losses.coerceAtLeast(0),
+                cleared = node.cleared,
+                clearedAt = node.clearedAt
+            )
+        )
+    }
+
+    // Room v14: World Chronicle, Factions, Dungeon Progress & GM Painter Overrides
+    val worldChronicle: Flow<List<WorldChronicleEntry>> = dao.observeWorldChronicle().map { list ->
+        list.map { e ->
+            WorldChronicleEntry(
+                id = e.id,
+                worldId = e.worldId,
+                regionId = e.regionId,
+                worldDay = e.worldDay,
+                kind = ChronicleEventKind.fromRaw(e.kind),
+                title = e.title,
+                detail = e.detail,
+                tileX = e.tileX,
+                tileY = e.tileY,
+                createdAt = e.createdAt
+            )
+        }
+    }
+
+    suspend fun logChronicleEntry(entry: WorldChronicleEntry): Long = withContext(Dispatchers.IO) {
+        dao.insertChronicleEntry(
+            WorldChronicleEntity(
+                id = entry.id,
+                worldId = entry.worldId,
+                regionId = entry.regionId,
+                worldDay = entry.worldDay.coerceAtLeast(1),
+                kind = entry.kind.name,
+                title = entry.title.trim().ifBlank { "Recorded Event" },
+                detail = entry.detail.trim(),
+                tileX = entry.tileX,
+                tileY = entry.tileY,
+                createdAt = entry.createdAt
+            )
+        )
+    }
+
+    suspend fun deleteChronicleEntry(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteChronicleEntry(id)
+    }
+
+    val factions: Flow<List<FactionStateModel>> = dao.observeAllFactions().map { list ->
+        list.map { e ->
+            FactionStateModel(
+                id = e.id,
+                worldId = e.worldId,
+                name = e.name,
+                colorArgb = e.colorArgb,
+                ethos = e.ethos,
+                centerLon = e.centerLon,
+                centerLat = e.centerLat,
+                strength = e.strength,
+                relation = e.relation,
+                capitalName = e.capitalName,
+                updatedAt = e.updatedAt
+            )
+        }
+    }
+
+    suspend fun saveFactions(list: List<FactionStateModel>) = withContext(Dispatchers.IO) {
+        dao.upsertFactions(
+            list.map { f ->
+                FactionStateEntity(
+                    id = f.id,
+                    worldId = f.worldId,
+                    name = f.name,
+                    colorArgb = f.colorArgb,
+                    ethos = f.ethos,
+                    centerLon = f.centerLon,
+                    centerLat = f.centerLat,
+                    strength = f.strength.coerceIn(0, 100),
+                    relation = f.relation,
+                    capitalName = f.capitalName,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+        )
+    }
+
+    suspend fun saveFaction(faction: FactionStateModel) = withContext(Dispatchers.IO) {
+        dao.upsertFaction(
+            FactionStateEntity(
+                id = faction.id,
+                worldId = faction.worldId,
+                name = faction.name,
+                colorArgb = faction.colorArgb,
+                ethos = faction.ethos,
+                centerLon = faction.centerLon,
+                centerLat = faction.centerLat,
+                strength = faction.strength.coerceIn(0, 100),
+                relation = faction.relation,
+                capitalName = faction.capitalName,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    val allDungeonProgress: Flow<List<DungeonProgressModel>> = dao.observeAllDungeonProgress().map { list ->
+        list.map { e ->
+            DungeonProgressModel(
+                id = e.id,
+                regionId = e.regionId,
+                pinId = e.pinId,
+                floorIndex = e.floorIndex,
+                playerX = e.playerX,
+                playerY = e.playerY,
+                keysHeld = e.keysHeld,
+                unlockedDoorsCsv = e.unlockedDoorsCsv,
+                openedChestsCsv = e.openedChestsCsv,
+                activatedSwitchesCsv = e.activatedSwitchesCsv,
+                boulderOffsetsJson = e.boulderOffsetsJson,
+                revealedFogHex = e.revealedFogHex,
+                bossDefeated = e.bossDefeated,
+                updatedAt = e.updatedAt
+            )
+        }
+    }
+
+    suspend fun saveDungeonProgress(progress: DungeonProgressModel) = withContext(Dispatchers.IO) {
+        dao.upsertDungeonProgress(
+            DungeonProgressEntity(
+                id = progress.id,
+                regionId = progress.regionId,
+                pinId = progress.pinId,
+                floorIndex = progress.floorIndex,
+                playerX = progress.playerX,
+                playerY = progress.playerY,
+                keysHeld = progress.keysHeld.coerceAtLeast(0),
+                unlockedDoorsCsv = progress.unlockedDoorsCsv,
+                openedChestsCsv = progress.openedChestsCsv,
+                activatedSwitchesCsv = progress.activatedSwitchesCsv,
+                boulderOffsetsJson = progress.boulderOffsetsJson,
+                revealedFogHex = progress.revealedFogHex,
+                bossDefeated = progress.bossDefeated,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    val regionPainterOverrides: Flow<List<RegionPainterOverrideModel>> =
+        dao.observeAllRegionPainterOverrides().map { list ->
+            list.map { e ->
+                RegionPainterOverrideModel(
+                    regionId = e.regionId,
+                    elevDeltaRle = e.elevDeltaRle,
+                    biomeOverrideRle = e.biomeOverrideRle,
+                    roadMaskRle = e.roadMaskRle,
+                    riverMaskRle = e.riverMaskRle,
+                    fogOverrideHex = e.fogOverrideHex,
+                    secretPinsJson = e.secretPinsJson,
+                    revision = e.revision,
+                    updatedAt = e.updatedAt
+                )
+            }
+        }
+
+    suspend fun saveRegionPainterOverride(override: RegionPainterOverrideModel) = withContext(Dispatchers.IO) {
+        dao.upsertRegionPainterOverride(
+            RegionPainterOverrideEntity(
+                regionId = override.regionId,
+                elevDeltaRle = override.elevDeltaRle,
+                biomeOverrideRle = override.biomeOverrideRle,
+                roadMaskRle = override.roadMaskRle,
+                riverMaskRle = override.riverMaskRle,
+                fogOverrideHex = override.fogOverrideHex,
+                secretPinsJson = override.secretPinsJson,
+                revision = override.revision,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteRegionPainterOverride(regionId: String) = withContext(Dispatchers.IO) {
+        dao.deleteRegionPainterOverride(regionId)
+    }
+
+    suspend fun loadDiagnosticsDbCounts(): DiagnosticsDbCounts = withContext(Dispatchers.IO) {
+        DiagnosticsDbCounts(
+            dexIndexed = runCatching { dao.countPokemonIndex() }.getOrDefault(0),
+            dexCached = runCatching { dao.countPokemonDetails() }.getOrDefault(0),
+            teams = runCatching { dao.countTeams() }.getOrDefault(0),
+            gmCards = runCatching { dao.countGmEncounterCards() }.getOrDefault(0),
+            initiativeUnits = runCatching { dao.countInitiativeEntries() }.getOrDefault(0),
+            regions = runCatching { dao.countTtrpgRegions() }.getOrDefault(0),
+            badgesEarned = runCatching { dao.countEarnedBadges() }.getOrDefault(0),
+            nuzlockeRuns = runCatching { dao.countNuzlockeRuns() }.getOrDefault(0),
+            nuzlockeEncounters = runCatching { dao.countNuzlockeEncounters() }.getOrDefault(0),
+            shinyHunts = runCatching { dao.countShinyHunts() }.getOrDefault(0),
+            leagueNodes = runCatching { dao.countGymLeagueNodes() }.getOrDefault(0),
+            chronicleEntries = runCatching { dao.countWorldChronicle() }.getOrDefault(0),
+            factions = runCatching { dao.countFactions() }.getOrDefault(0),
+            dungeonSaves = runCatching { dao.countDungeonProgress() }.getOrDefault(0),
+            painterOverrides = runCatching { dao.countRegionPainterOverrides() }.getOrDefault(0),
+            ftsRows = runCatching { dao.countFtsRows() }.getOrDefault(0)
+        )
+    }
 }
+
+data class DiagnosticsDbCounts(
+    val dexIndexed: Int = 0,
+    val dexCached: Int = 0,
+    val teams: Int = 0,
+    val gmCards: Int = 0,
+    val initiativeUnits: Int = 0,
+    val regions: Int = 0,
+    val badgesEarned: Int = 0,
+    val nuzlockeRuns: Int = 0,
+    val nuzlockeEncounters: Int = 0,
+    val shinyHunts: Int = 0,
+    val leagueNodes: Int = 0,
+    val chronicleEntries: Int = 0,
+    val factions: Int = 0,
+    val dungeonSaves: Int = 0,
+    val painterOverrides: Int = 0,
+    val ftsRows: Int = 0
+)
+
 

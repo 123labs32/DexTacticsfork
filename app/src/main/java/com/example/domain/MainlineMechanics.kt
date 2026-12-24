@@ -121,12 +121,40 @@ object MainlineMechanics {
         )
     )
 
+    private val TYPE_COUNT: Int = PokeType.entries.size
+    private val typeMatrix: DoubleArray = DoubleArray(TYPE_COUNT * TYPE_COUNT) { idx ->
+        val atk = PokeType.entries[idx / TYPE_COUNT]
+        val def = PokeType.entries[idx % TYPE_COUNT]
+        chart[atk]?.get(def) ?: 1.0
+    }
+
+    fun singleTypeEffectiveness(attackType: PokeType, defendingType: PokeType): Double =
+        typeMatrix[attackType.ordinal * TYPE_COUNT + defendingType.ordinal]
+
     fun effectiveness(attackType: PokeType, defendingTypes: List<PokeType>): Double {
-        if (defendingTypes.isEmpty()) return 1.0
-        val row = chart[attackType].orEmpty()
-        return defendingTypes.distinct().fold(1.0) { acc, defType ->
-            acc * (row[defType] ?: 1.0)
+        val sz = defendingTypes.size
+        if (sz == 0) return 1.0
+        val rowOff = attackType.ordinal * TYPE_COUNT
+        val d0 = defendingTypes[0]
+        if (sz == 1) return typeMatrix[rowOff + d0.ordinal]
+        val d1 = defendingTypes[1]
+        if (sz == 2) {
+            return if (d1 === d0) typeMatrix[rowOff + d0.ordinal]
+            else typeMatrix[rowOff + d0.ordinal] * typeMatrix[rowOff + d1.ordinal]
         }
+        var mult = typeMatrix[rowOff + d0.ordinal]
+        for (i in 1 until sz) {
+            val di = defendingTypes[i]
+            var seen = false
+            for (j in 0 until i) {
+                if (defendingTypes[j] === di) {
+                    seen = true
+                    break
+                }
+            }
+            if (!seen) mult *= typeMatrix[rowOff + di.ordinal]
+        }
+        return mult
     }
 
     fun offensiveMatchups(attackType: PokeType): Map<Double, List<PokeType>> =

@@ -11,12 +11,12 @@ package com.example.domain
 object LocationLoreEngine {
 
     private val firstNamesByCulture: Map<RegionNamingCulture, List<String>> = mapOf(
-        RegionNamingCulture.PIGMENT_HUE to listOf("Milo", "Sienna", "Tessa", "Bram", "Kira", "Devon", "Nora", "Gideon", "Vera", "Caleb"),
+        RegionNamingCulture.PIGMENT_HUE to listOf("Milo", "Tessa", "Bram", "Kira", "Devon", "Nora", "Ben", "Vera", "Caleb", "Sam"),
         RegionNamingCulture.BOTANY_WOOD to listOf("Koji", "Ren", "Hana", "Sora", "Yuki", "Takumi", "Mei", "Haru", "Aoi", "Kenji"),
-        RegionNamingCulture.NATURE_COMPOUND to listOf("Flint", "Rowan", "Brooke", "Heath", "Cliff", "Robin", "Coral", "Reed", "Dale", "June"),
-        RegionNamingCulture.WEATHER_SKY to listOf("Skyla", "Gale", "Cirrus", "Stratos", "Sunny", "Raine", "Breeze", "Storm", "Dawn", "Lark"),
-        RegionNamingCulture.AROMATIC_FLORA to listOf("Celine", "Henri", "Camille", "Léo", "Amélie", "Julian", "Margot", "Nico", "Elise", "Luc"),
-        RegionNamingCulture.PASTORAL_IBERIAN to listOf("Mateo", "Inez", "Arthur", "Clara", "Rafa", "Owen", "Lucia", "Toby", "Sofia", "Gavin")
+        RegionNamingCulture.NATURE_COMPOUND to listOf("Taro", "Mina", "Brooke", "Heath", "Cliff", "Robin", "Kate", "Reed", "Dale", "June"),
+        RegionNamingCulture.WEATHER_SKY to listOf("Grant", "Claire", "Maya", "Cole", "Dan", "Rina", "Leo", "Omar", "Dawn", "Amy"),
+        RegionNamingCulture.AROMATIC_FLORA to listOf("Celine", "Henri", "Camille", "Leo", "Amelie", "Julian", "Margot", "Nico", "Elise", "Luc"),
+        RegionNamingCulture.PASTORAL_IBERIAN to listOf("Mateo", "Ines", "Arthur", "Clara", "Rafa", "Owen", "Lucia", "Toby", "Sofia", "Gavin")
     )
 
     private val leaderTitlesByType: Map<PokeType, List<String>> = mapOf(

@@ -253,6 +253,21 @@ interface DexDao {
         upsertTtrpgPins(pins)
     }
 
+    @Query("UPDATE ttrpg_regions SET name = :name WHERE id = :regionId")
+    suspend fun updateRegionName(regionId: String, name: String)
+
+    @Transaction
+    suspend fun renameWorldContents(
+        worldId: String,
+        regionNames: List<Pair<String, String>>,
+        pins: List<TtrpgPinEntity>,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
+        regionNames.forEach { (id, name) -> updateRegionName(id, name) }
+        if (pins.isNotEmpty()) upsertTtrpgPins(pins)
+        touchTtrpgWorld(worldId, timestamp)
+    }
+
     // Campaign PC Box
     @Query("SELECT * FROM pc_box_entries ORDER BY boxName ASC, caughtAt DESC")
     fun observePcBox(): Flow<List<PcBoxEntity>>
@@ -326,5 +341,190 @@ interface DexDao {
 
     @Query("SELECT * FROM ttrpg_pins ORDER BY title ASC")
     suspend fun getAllTtrpgPinsSnapshot(): List<TtrpgPinEntity>
+
+    // Room v12: GM Encounter Cards
+    @Query("SELECT * FROM gm_encounter_cards ORDER BY updatedAt DESC")
+    fun observeGmEncounterCards(): Flow<List<GmEncounterCardEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGmEncounterCard(card: GmEncounterCardEntity)
+
+    @Query("DELETE FROM gm_encounter_cards WHERE id = :id")
+    suspend fun deleteGmEncounterCard(id: String)
+
+    // Room v12: Persistent Initiative Ladder
+    @Query("SELECT * FROM initiative_entries ORDER BY sortOrder ASC, id ASC")
+    fun observeInitiativeEntries(): Flow<List<InitiativeEntryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertInitiativeEntry(entry: InitiativeEntryEntity): Long
+
+    @Query("DELETE FROM initiative_entries WHERE id = :id")
+    suspend fun deleteInitiativeEntry(id: Long)
+
+    @Query("DELETE FROM initiative_entries")
+    suspend fun clearInitiativeEntries()
+
+    @Query("UPDATE initiative_entries SET isActiveTurn = CASE WHEN id = :activeId THEN 1 ELSE 0 END")
+    suspend fun setActiveInitiativeTurn(activeId: Long)
+
+    // Diagnostics live row counts
+    @Query("SELECT COUNT(*) FROM pokemon_index")
+    suspend fun countPokemonIndex(): Int
+
+    @Query("SELECT COUNT(*) FROM pokemon_detail_cache")
+    suspend fun countPokemonDetails(): Int
+
+    @Query("SELECT COUNT(*) FROM teams")
+    suspend fun countTeams(): Int
+
+    @Query("SELECT COUNT(*) FROM gm_encounter_cards")
+    suspend fun countGmEncounterCards(): Int
+
+    @Query("SELECT COUNT(*) FROM initiative_entries")
+    suspend fun countInitiativeEntries(): Int
+
+    @Query("SELECT COUNT(*) FROM ttrpg_regions")
+    suspend fun countTtrpgRegions(): Int
+
+    @Query("SELECT COUNT(*) FROM badge_case_entries WHERE earned = 1")
+    suspend fun countEarnedBadges(): Int
+
+    // Room v13: Nuzlocke Runs & Route Encounters
+    @Query("SELECT * FROM nuzlocke_runs ORDER BY updatedAt DESC")
+    fun observeNuzlockeRuns(): Flow<List<NuzlockeRunEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNuzlockeRun(run: NuzlockeRunEntity)
+
+    @Query("DELETE FROM nuzlocke_runs WHERE id = :runId")
+    suspend fun deleteNuzlockeRun(runId: String)
+
+    @Query("SELECT * FROM nuzlocke_encounters ORDER BY updatedAt DESC")
+    fun observeAllNuzlockeEncounters(): Flow<List<NuzlockeEncounterEntity>>
+
+    @Query("SELECT * FROM nuzlocke_encounters ORDER BY updatedAt DESC")
+    suspend fun getAllNuzlockeEncountersSnapshot(): List<NuzlockeEncounterEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNuzlockeEncounter(entry: NuzlockeEncounterEntity): Long
+
+    @Query("DELETE FROM nuzlocke_encounters WHERE id = :id")
+    suspend fun deleteNuzlockeEncounter(id: Long)
+
+    // Room v13: Shiny Hunt Chains
+    @Query("SELECT * FROM shiny_hunts ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, startedAt DESC")
+    fun observeShinyHunts(): Flow<List<ShinyHuntEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertShinyHunt(hunt: ShinyHuntEntity): Long
+
+    @Query("UPDATE shiny_hunts SET currentCount = :count WHERE id = :id")
+    suspend fun updateShinyHuntCount(id: Long, count: Int)
+
+    @Query("DELETE FROM shiny_hunts WHERE id = :id")
+    suspend fun deleteShinyHunt(id: Long)
+
+    // Room v13: Gym League Bracket Nodes
+    @Query("SELECT * FROM gym_league_nodes ORDER BY regionKey ASC, orderIndex ASC")
+    fun observeGymLeagueNodes(): Flow<List<GymLeagueNodeEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGymLeagueNodes(nodes: List<GymLeagueNodeEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGymLeagueNode(node: GymLeagueNodeEntity)
+
+    @Query("DELETE FROM gym_league_nodes WHERE regionKey = :regionKey")
+    suspend fun deleteGymLeagueForRegion(regionKey: String)
+
+    // Room v13: GM card snapshot for FTS4 indexing + extra diagnostics counts
+    @Query("SELECT * FROM gm_encounter_cards ORDER BY updatedAt DESC")
+    suspend fun getAllGmEncounterCardsSnapshot(): List<GmEncounterCardEntity>
+
+    @Query("SELECT COUNT(*) FROM nuzlocke_runs")
+    suspend fun countNuzlockeRuns(): Int
+
+    @Query("SELECT COUNT(*) FROM nuzlocke_encounters")
+    suspend fun countNuzlockeEncounters(): Int
+
+    @Query("SELECT COUNT(*) FROM shiny_hunts")
+    suspend fun countShinyHunts(): Int
+
+    @Query("SELECT COUNT(*) FROM gym_league_nodes")
+    suspend fun countGymLeagueNodes(): Int
+
+    // Room v14: World Chronicle Timeline
+    @Query("SELECT * FROM world_chronicle ORDER BY worldDay DESC, createdAt DESC LIMIT 300")
+    fun observeWorldChronicle(): Flow<List<WorldChronicleEntity>>
+
+    @Query("SELECT * FROM world_chronicle WHERE worldId = :worldId ORDER BY worldDay DESC, createdAt DESC LIMIT 300")
+    fun observeWorldChronicleForWorld(worldId: String): Flow<List<WorldChronicleEntity>>
+
+    @Query("SELECT * FROM world_chronicle ORDER BY createdAt DESC LIMIT 300")
+    suspend fun getAllWorldChronicleSnapshot(): List<WorldChronicleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChronicleEntry(entry: WorldChronicleEntity): Long
+
+    @Query("DELETE FROM world_chronicle WHERE id = :id")
+    suspend fun deleteChronicleEntry(id: Long)
+
+    @Query("DELETE FROM world_chronicle WHERE worldId = :worldId")
+    suspend fun deleteChronicleForWorld(worldId: String)
+
+    @Query("SELECT COUNT(*) FROM world_chronicle")
+    suspend fun countWorldChronicle(): Int
+
+    // Room v14: Faction States
+    @Query("SELECT * FROM faction_states ORDER BY strength DESC, name ASC")
+    fun observeAllFactions(): Flow<List<FactionStateEntity>>
+
+    @Query("SELECT * FROM faction_states WHERE worldId = :worldId ORDER BY strength DESC, name ASC")
+    suspend fun getFactionsForWorldSnapshot(worldId: String): List<FactionStateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFactions(factions: List<FactionStateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFaction(faction: FactionStateEntity)
+
+    @Query("DELETE FROM faction_states WHERE worldId = :worldId")
+    suspend fun deleteFactionsForWorld(worldId: String)
+
+    @Query("SELECT COUNT(*) FROM faction_states")
+    suspend fun countFactions(): Int
+
+    // Room v14: Dungeon Progress Persistence
+    @Query("SELECT * FROM dungeon_progress ORDER BY updatedAt DESC")
+    fun observeAllDungeonProgress(): Flow<List<DungeonProgressEntity>>
+
+    @Query("SELECT * FROM dungeon_progress WHERE id = :id LIMIT 1")
+    suspend fun getDungeonProgress(id: String): DungeonProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDungeonProgress(progress: DungeonProgressEntity)
+
+    @Query("DELETE FROM dungeon_progress WHERE id = :id")
+    suspend fun deleteDungeonProgress(id: String)
+
+    @Query("SELECT COUNT(*) FROM dungeon_progress")
+    suspend fun countDungeonProgress(): Int
+
+    // Room v14: Region GM Painter Overrides
+    @Query("SELECT * FROM region_painter_overrides ORDER BY updatedAt DESC")
+    fun observeAllRegionPainterOverrides(): Flow<List<RegionPainterOverrideEntity>>
+
+    @Query("SELECT * FROM region_painter_overrides WHERE regionId = :regionId LIMIT 1")
+    suspend fun getRegionPainterOverride(regionId: String): RegionPainterOverrideEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRegionPainterOverride(override: RegionPainterOverrideEntity)
+
+    @Query("DELETE FROM region_painter_overrides WHERE regionId = :regionId")
+    suspend fun deleteRegionPainterOverride(regionId: String)
+
+    @Query("SELECT COUNT(*) FROM region_painter_overrides")
+    suspend fun countRegionPainterOverrides(): Int
 }
 

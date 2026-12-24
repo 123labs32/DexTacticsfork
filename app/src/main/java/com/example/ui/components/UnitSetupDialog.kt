@@ -193,7 +193,7 @@ fun UnitSetupDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(3.dp),
             color = TacticalSurface,
             border = BorderStroke(1.dp, TacticalBorder),
             modifier = Modifier.fillMaxWidth(0.96f).padding(vertical = 18.dp)
@@ -482,7 +482,7 @@ fun UnitSetupDialog(
                     Button(
                         onClick = { onConfirm(buildSpec()) },
                         colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("unit_setup_confirm_button")
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))

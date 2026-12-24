@@ -96,7 +96,7 @@ fun GenerateWorldDialog(
     onDismiss: () -> Unit,
     onGenerate: (TtrpgWorldConfig) -> Unit
 ) {
-    var name by remember { mutableStateOf("Indigo Atlas") }
+    var name by remember { mutableStateOf("Kuroba World") }
     var seedText by remember { mutableStateOf((100000L..999999L).random().toString()) }
     var regionCount by remember { mutableIntStateOf(3) }
     var sizePreset by remember { mutableStateOf(RegionSizePreset.STANDARD) }
@@ -229,7 +229,7 @@ fun GenerateWorldDialog(
                         val parsedSeed = seedText.toLongOrNull() ?: Random.nextLong(10000L, 9999999L)
                         onGenerate(
                             TtrpgWorldConfig(
-                                worldName = name.trim().ifBlank { "Indigo Atlas" },
+                                worldName = name.trim().ifBlank { "Kuroba World" },
                                 seed = parsedSeed,
                                 regionCount = regionCount,
                                 sizePreset = sizePreset,
@@ -246,7 +246,7 @@ fun GenerateWorldDialog(
                 ) {
                     Icon(Icons.Rounded.Explore, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Forge World Atlas", fontWeight = FontWeight.Bold)
+                    Text("Create World", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -704,7 +704,7 @@ fun PinEditorDialog(
 
                 if (initialPin.linkedPokemonIds.isNotEmpty()) {
                     val linkedId = initialPin.linkedPokemonIds.first()
-                    Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(3.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,

@@ -52,7 +52,7 @@ fun QrCodeDialog(
                 Box(
                     modifier = Modifier
                         .size(230.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .background(Color.White)
                         .padding(10.dp),
                     contentAlignment = Alignment.Center

@@ -24,7 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsWalk
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -164,9 +164,9 @@ fun LocationDossierDialog(
                 // Gym Leader / Champion Card
                 if (dossier.leaderName.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = TacticalPanel,
-                        modifier = Modifier.fillMaxWidth().border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                        modifier = Modifier.fillMaxWidth().border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(3.dp))
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -252,7 +252,7 @@ fun LocationDossierDialog(
                 }
 
                 if (pin.note.isNotBlank()) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(3.dp), color = TacticalPanel, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text("Campaign Notes", style = MaterialTheme.typography.labelSmall, color = SlateMuted, fontWeight = FontWeight.Bold)
                             Text(pin.note, style = MaterialTheme.typography.bodySmall, color = SlateLight)
@@ -265,7 +265,7 @@ fun LocationDossierDialog(
                         onClick = onExploreDungeon,
                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("atlas_explore_dungeon_btn"),
                         colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = DarkInk),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(3.dp)
                     ) {
                         Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -279,16 +279,16 @@ fun LocationDossierDialog(
                         onClick = onMovePartyHere,
                         modifier = Modifier.weight(1f).height(48.dp).testTag("atlas_move_party_here_btn"),
                         colors = ButtonDefaults.buttonColors(containerColor = ScannerCyan, contentColor = DarkInk),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(3.dp)
                     ) {
-                        Icon(Icons.Rounded.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.DirectionsWalk, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Move Party", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = onEditPin,
                         modifier = Modifier.height(48.dp).testTag("atlas_edit_pin_btn"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(3.dp)
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -395,11 +395,11 @@ fun LocationDirectoryDialog(
                 ) {
                     items(entries, key = { "${it::class.simpleName}_${it.label}_${it.tileX}_${it.tileY}" }) { item ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = TacticalPanel,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(3.dp))
                                 .clickable {
                                     onJumpToTile(item.tileX, item.tileY)
                                     onDismiss()

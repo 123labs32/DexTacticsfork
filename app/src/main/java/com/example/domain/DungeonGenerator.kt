@@ -16,27 +16,32 @@ enum class DungeonTheme(
     val floorColor: Long,
     val accentColor: Long
 ) {
-    CAVE("Granite Cavern", 0xFF0E1117, 0xFF3B3632, 0xFF7B7065, 0xFFF59E0B),
-    RUINS("Ancient Ruins", 0xFF14110B, 0xFF53493A, 0xFFA8987D, 0xFFD97706),
+    CAVE("Rock Cave", 0xFF0E1117, 0xFF3B3632, 0xFF7B7065, 0xFFF59E0B),
+    RUINS("Old Ruins", 0xFF14110B, 0xFF53493A, 0xFFA8987D, 0xFFD97706),
     VICTORY_ROAD("Victory Road", 0xFF0F131A, 0xFF333B48, 0xFF6B7280, 0xFFEAB308),
-    VOLCANO("Magma Hollow", 0xFF190A08, 0xFF4F1D19, 0xFF7F342A, 0xFFFB923C),
-    ICE_CAVERN("Frost Grotto", 0xFF091522, 0xFF284F6D, 0xFF7CB7D9, 0xFF38BDF8),
-    SHRINE("Sacred Sanctum", 0xFF110C21, 0xFF3B2C59, 0xFF7E6AA8, 0xFFFDE047)
+    VOLCANO("Magma Cave", 0xFF190A08, 0xFF4F1D19, 0xFF7F342A, 0xFFFB923C),
+    ICE_CAVERN("Ice Cave", 0xFF091522, 0xFF284F6D, 0xFF7CB7D9, 0xFF38BDF8),
+    SHRINE("Old Shrine", 0xFF110C21, 0xFF3B2C59, 0xFF7E6AA8, 0xFFFDE047)
 }
 
 enum class DungeonTile(val label: String, val walkable: Boolean) {
     VOID("Stone", false),
     WALL("Wall", false),
-    FLOOR("Chamber", true),
-    CORRIDOR("Passage", true),
+    FLOOR("Room", true),
+    CORRIDOR("Path", true),
     ENTRANCE("Entrance", true),
     STAIRS_DOWN("Stairs Down", true),
     STAIRS_UP("Stairs Up", true),
-    CHEST("Supply Chest", true),
-    TRAP("Floor Hazard", true),
+    CHEST("Item Box", true),
+    TRAP("Floor Trap", true),
     SPRING("Rest Spring", true),
-    SHRINE("Relic Altar", true),
-    BOSS("Guardian Lair", true)
+    SHRINE("Stone Altar", true),
+    BOSS("Boss Room", true),
+    LOCKED_DOOR("Locked Door", true),
+    KEY_PEDESTAL("Floor Key", true),
+    BOULDER("Boulder", false),
+    SWITCH("Switch", true),
+    CRUMBLE_FLOOR("Cracked Tile", true)
 }
 
 data class DungeonRoom(
@@ -196,7 +201,7 @@ object DungeonGenerator {
             rooms.clear()
             rooms += DungeonRoom(0, 2, 3, 5, 4, "Entry")
             rooms += DungeonRoom(1, 10, 8, 5, 4, "Hall")
-            rooms += DungeonRoom(2, 18, 11, 5, 4, "Sanctum")
+            rooms += DungeonRoom(2, 18, 11, 5, 4, "Back Room")
         }
 
         fun setTile(x: Int, y: Int, t: DungeonTile) {
@@ -257,18 +262,41 @@ object DungeonGenerator {
 
         val lootTable = mutableMapOf<Int, String>()
         ordered.drop(1).dropLast(1).forEachIndexed { idx, room ->
-            when {
-                idx % 3 == 0 -> {
+            when (idx % 5) {
+                0 -> {
                     setTile(room.cx, room.cy, DungeonTile.CHEST)
                     val (lIdx, next) = rng.nextInt(lootNames.size)
                     rng = next
                     lootTable[room.cy * width + room.cx] = lootNames[lIdx]
                 }
-                idx % 3 == 1 -> {
-                    setTile(room.cx, room.cy, DungeonTile.TRAP)
+                1 -> setTile(room.cx, room.cy, DungeonTile.KEY_PEDESTAL)
+                2 -> setTile(room.cx, room.cy, DungeonTile.TRAP)
+                3 -> {
+                    setTile(room.cx, room.cy, DungeonTile.SWITCH)
+                    if (room.w >= 4 && room.cx + 1 < room.x + room.w) {
+                        setTile(room.cx + 1, room.cy, DungeonTile.BOULDER)
+                    }
                 }
                 else -> {
                     setTile(room.cx, room.cy, if (theme == DungeonTheme.SHRINE) DungeonTile.SHRINE else DungeonTile.SPRING)
+                }
+            }
+            if (idx == 0 && room.h >= 4 && room.cy + 1 < room.y + room.h) {
+                setTile(room.cx, room.cy + 1, DungeonTile.CRUMBLE_FLOOR)
+            }
+        }
+        val hasKey = tiles.any { it == DungeonTile.KEY_PEDESTAL }
+        if (hasKey) {
+            val doorCandidates = listOf(
+                finalRoom.x - 1 to finalRoom.cy,
+                finalRoom.cx to finalRoom.y - 1,
+                finalRoom.x + finalRoom.w to finalRoom.cy,
+                finalRoom.cx to finalRoom.y + finalRoom.h
+            )
+            for ((dx, dy) in doorCandidates) {
+                if (tileAt(dx, dy) == DungeonTile.CORRIDOR) {
+                    setTile(dx, dy, DungeonTile.LOCKED_DOOR)
+                    break
                 }
             }
         }

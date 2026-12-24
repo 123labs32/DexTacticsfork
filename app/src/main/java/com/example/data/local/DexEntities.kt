@@ -395,3 +395,197 @@ data class SearchIndexFtsEntity(
     val subtitle: String
 )
 
+@Entity(
+    tableName = "gm_encounter_cards",
+    indices = [Index("updatedAt"), Index("categoryName")]
+)
+data class GmEncounterCardEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val categoryName: String = "WILD",
+    val regionName: String = "",
+    val biomeTag: String = "Grass",
+    val weatherTag: String = "Clear",
+    val targetLevel: Int = 25,
+    val crScore: Int = 4,
+    val notes: String = "",
+    val lootText: String = "",
+    val teamJson: String = "[]",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "initiative_entries",
+    indices = [Index("sortOrder")]
+)
+data class InitiativeEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val pokemonId: Int = 25,
+    val level: Int = 50,
+    val baseSpeed: Int = 90,
+    val rawSpeed: Int = 110,
+    val currentHp: Int = 100,
+    val maxHp: Int = 100,
+    val statusCode: String = "OK",
+    val hasChoiceScarf: Boolean = false,
+    val hasTailwind: Boolean = false,
+    val speedStage: Int = 0,
+    val sortOrder: Int = 0,
+    val isActiveTurn: Boolean = false
+)
+
+@Entity(
+    tableName = "nuzlocke_runs",
+    indices = [Index("updatedAt"), Index("status")]
+)
+data class NuzlockeRunEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val regionId: String = "",
+    val regionName: String = "Kanto",
+    val duplicateClause: Boolean = true,
+    val setMode: Boolean = true,
+    val hardcoreLevelCap: Boolean = true,
+    val levelCap: Int = 14,
+    val status: String = "ACTIVE", // ACTIVE, COMPLETED, FAILED
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "nuzlocke_encounters",
+    foreignKeys = [
+        ForeignKey(
+            entity = NuzlockeRunEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["runId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("runId"), Index("routeKey"), Index("status")]
+)
+data class NuzlockeEncounterEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val runId: String,
+    val routeKey: String,
+    val routeLabel: String,
+    val pokemonId: Int = 0,
+    val speciesName: String = "",
+    val nickname: String = "",
+    val status: String = "CAUGHT", // CAUGHT, MISSED, BOXED, DEAD
+    val caughtLevel: Int = 5,
+    val notes: String = "",
+    val causeOfDefeat: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "shiny_hunts",
+    indices = [Index("status"), Index("startedAt")]
+)
+data class ShinyHuntEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pokemonId: Int,
+    val speciesName: String,
+    val method: String = "SHINY_CHARM", // BASE, SHINY_CHARM, MASUDA, OUTBREAK, CHAIN
+    val currentCount: Int = 0,
+    val charmActive: Boolean = false,
+    val status: String = "ACTIVE", // ACTIVE, CAUGHT
+    val notes: String = "",
+    val startedAt: Long = System.currentTimeMillis(),
+    val caughtAt: Long = 0L
+)
+
+@Entity(
+    tableName = "gym_league_nodes",
+    indices = [Index("regionKey"), Index("orderIndex")]
+)
+data class GymLeagueNodeEntity(
+    @PrimaryKey val id: String,
+    val regionKey: String,
+    val orderIndex: Int,
+    val tier: String = "GYM", // GYM, ELITE_FOUR, CHAMPION
+    val title: String,
+    val leaderName: String,
+    val specialtyTypeApi: String = "normal",
+    val levelCap: Int = 14,
+    val teamJson: String = "[]",
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val cleared: Boolean = false,
+    val clearedAt: Long = 0L
+)
+
+@Entity(
+    tableName = "world_chronicle",
+    indices = [Index("worldId"), Index("regionId"), Index("worldDay"), Index("createdAt")]
+)
+data class WorldChronicleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val worldId: String,
+    val regionId: String = "",
+    val worldDay: Int = 1,
+    val kind: String = "DISCOVERY",
+    val title: String,
+    val detail: String = "",
+    val tileX: Int = -1,
+    val tileY: Int = -1,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "faction_states",
+    indices = [Index("worldId"), Index("relation")]
+)
+data class FactionStateEntity(
+    @PrimaryKey val id: String,
+    val worldId: String,
+    val name: String,
+    val colorArgb: Long,
+    val ethos: String = "",
+    val centerLon: Float = 0f,
+    val centerLat: Float = 0f,
+    val strength: Int = 50,
+    val relation: String = "NEUTRAL",
+    val capitalName: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "dungeon_progress",
+    indices = [Index("regionId"), Index("pinId")]
+)
+data class DungeonProgressEntity(
+    @PrimaryKey val id: String,
+    val regionId: String,
+    val pinId: String,
+    val floorIndex: Int = 0,
+    val playerX: Int = 0,
+    val playerY: Int = 0,
+    val keysHeld: Int = 0,
+    val unlockedDoorsCsv: String = "",
+    val openedChestsCsv: String = "",
+    val activatedSwitchesCsv: String = "",
+    val boulderOffsetsJson: String = "",
+    val revealedFogHex: String = "",
+    val bossDefeated: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "region_painter_overrides",
+    indices = [Index("updatedAt")]
+)
+data class RegionPainterOverrideEntity(
+    @PrimaryKey val regionId: String,
+    val elevDeltaRle: String = "",
+    val biomeOverrideRle: String = "",
+    val roadMaskRle: String = "",
+    val riverMaskRle: String = "",
+    val fogOverrideHex: String = "",
+    val secretPinsJson: String = "",
+    val revision: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

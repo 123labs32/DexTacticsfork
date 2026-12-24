@@ -198,7 +198,7 @@ fun ExtrasSection(
                     puzzles.forEach { puzzle ->
                         var showHint by remember(puzzle.id) { mutableStateOf(false) }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             border = BorderStroke(1.dp, TacticalBorder),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             modifier = Modifier.fillMaxWidth()

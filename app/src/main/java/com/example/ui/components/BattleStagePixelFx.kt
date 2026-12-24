@@ -2,13 +2,22 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import com.example.domain.BattleFxSpec
 import com.example.domain.BattleTurfKind
 import com.example.domain.MoveFxPattern
+import com.example.domain.Terrain
+import com.example.domain.Weather
+import com.example.ui.map.DevicePerfDetector
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -129,9 +138,20 @@ fun PixelMoveFxOverlay(
     progress: Float,
     modifier: Modifier = Modifier
 ) {
-    if (fx == null || progress <= 0f || progress >= 1f) return
-    val p = progress.coerceIn(0f, 1f)
+    PixelMoveFxOverlay(fx = fx, progressProvider = { progress }, modifier = modifier)
+}
+
+@Composable
+fun PixelMoveFxOverlay(
+    fx: BattleFxSpec?,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    if (fx == null) return
     Canvas(modifier = modifier) {
+        val raw = progressProvider()
+        if (raw <= 0f || raw >= 1f) return@Canvas
+        val p = raw.coerceIn(0f, 1f)
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
@@ -229,6 +249,138 @@ fun PixelMoveFxOverlay(
                     drawRect(accent, Offset(cx - px * 1.5f, cy - px * 1.5f), Size(px * 3f, px * 3f))
                 }
             }
+        }
+    }
+}
+
+/**
+ * Dynamic DS-style pixel weather + terrain ambient overlay for the Battle Stage.
+ * Defers phase reads strictly to the Canvas draw block so parent HUD never recomposes.
+ */
+@Composable
+fun PixelBattleWeatherAndTerrainOverlay(
+    weather: Weather,
+    terrain: Terrain,
+    modifier: Modifier = Modifier
+) {
+    if (weather == Weather.NONE && terrain == Terrain.NONE) return
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { DevicePerfDetector.loadReducedMotion(context) }
+    val phaseState = remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(weather, terrain, reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
+        var tick = 0f
+        while (true) {
+            delay(48L) // crisp ~20fps pixel-step animation cadence
+            tick = (tick + 0.032f) % 1f
+            phaseState.floatValue = tick
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val t = phaseState.floatValue
+
+        // Subtle atmospheric weather washes + crisp pixel particles
+        when (weather) {
+            Weather.SUN -> {
+                drawRect(Color(0xFFFDE047).copy(alpha = 0.08f))
+                // Stepped diagonal sun shafts
+                val shift = t * 60f
+                for (i in 0 until 3) {
+                    val sx = ((i * w * 0.38f + shift) % (w + 120f)) - 80f
+                    for (step in 0 until 6) {
+                        val y = step * (h / 6f)
+                        drawRect(
+                            color = Color(0xFFFEF08A).copy(alpha = 0.09f),
+                            topLeft = Offset(sx - step * 18f, y),
+                            size = Size(34f, h / 6f + 2f)
+                        )
+                    }
+                }
+            }
+            Weather.RAIN -> {
+                drawRect(Color(0xFF0F172A).copy(alpha = 0.14f))
+                for (i in 0 until 28) {
+                    val fx = floor((((i * 59f + t * 180f) % w) / 3f)) * 3f
+                    val fy = floor((((i * 97f + t * 420f) % h) / 3f)) * 3f
+                    drawRect(Color(0xFFBAE6FD).copy(alpha = 0.52f), Offset(fx, fy), Size(2.5f, 8f))
+                    drawRect(Color(0xFFE0F2FE).copy(alpha = 0.38f), Offset(fx - 2.5f, fy + 8f), Size(2.5f, 7f))
+                }
+            }
+            Weather.SNOW -> {
+                drawRect(Color(0xFFE0F2FE).copy(alpha = 0.10f))
+                for (i in 0 until 24) {
+                    val drift = sin((t * 6.28f) + i) * 10f
+                    val fx = floor((((i * 73f + t * 54f + drift) % w) / 3f)) * 3f
+                    val fy = floor((((i * 89f + t * 150f) % h) / 3f)) * 3f
+                    val sz = if ((i and 1) == 0) 5f else 3f
+                    drawRect(Color.White.copy(alpha = 0.78f), Offset(fx, fy), Size(sz, sz))
+                }
+            }
+            Weather.SAND -> {
+                drawRect(Color(0xFFD97706).copy(alpha = 0.12f))
+                for (i in 0 until 20) {
+                    val fx = floor((((i * 83f + t * 340f) % w) / 3f)) * 3f
+                    val fy = floor((((i * 61f + t * 28f) % h) / 3f)) * 3f
+                    drawRect(Color(0xFFFDE68A).copy(alpha = 0.45f), Offset(fx, fy), Size(14f, 3f))
+                    if (i % 3 == 0) {
+                        drawRect(Color(0xFFB45309).copy(alpha = 0.34f), Offset(fx + 6f, fy + 5f), Size(9f, 3f))
+                    }
+                }
+            }
+            Weather.NONE -> Unit
+        }
+
+        // Terrain lower-arena pixel FX
+        val floorTop = h * 0.52f
+        when (terrain) {
+            Terrain.ELECTRIC -> {
+                for (i in 0 until 8) {
+                    val sx = ((i * w * 0.13f + t * 40f) % w)
+                    val sy = floorTop + ((i * 31f + t * 90f) % (h - floorTop - 10f))
+                    val blink = sin((t * 12.56f) + i * 1.4f) > 0.25f
+                    if (blink) {
+                        drawRect(Color(0xFFFACC15).copy(alpha = 0.75f), Offset(sx, sy), Size(4f, 4f))
+                        drawRect(Color(0xFFFEF08A).copy(alpha = 0.6f), Offset(sx + 4f, sy - 4f), Size(3f, 3f))
+                    }
+                }
+            }
+            Terrain.GRASSY -> {
+                for (i in 0 until 10) {
+                    val sx = ((i * w * 0.11f + sin(t * 6.28f + i) * 14f) % w).coerceAtLeast(0f)
+                    val sy = h - ((i * 23f + t * 110f) % (h - floorTop + 12f))
+                    drawRect(Color(0xFF4ADE80).copy(alpha = 0.65f), Offset(sx, sy), Size(4f, 4f))
+                    drawRect(Color(0xFF16A34A).copy(alpha = 0.55f), Offset(sx + 3f, sy + 3f), Size(3f, 3f))
+                }
+            }
+            Terrain.PSYCHIC -> {
+                val r = (h * 0.18f) + (t * h * 0.22f)
+                val alpha = (1f - t) * 0.36f
+                drawCircle(
+                    color = Color(0xFFE879F9).copy(alpha = alpha),
+                    radius = r,
+                    center = Offset(w * 0.5f, h * 0.72f),
+                    style = Stroke(width = 3f)
+                )
+                drawCircle(
+                    color = Color(0xFFC084FC).copy(alpha = (1f - ((t + 0.5f) % 1f)) * 0.32f),
+                    radius = (h * 0.14f) + (((t + 0.5f) % 1f) * h * 0.24f),
+                    center = Offset(w * 0.5f, h * 0.72f),
+                    style = Stroke(width = 2f)
+                )
+            }
+            Terrain.MISTY -> {
+                for (i in 0 until 6) {
+                    val mx = ((i * 95f + t * 70f) % (w + 80f)) - 60f
+                    val my = floorTop + (i % 3) * 28f
+                    drawRect(Color(0xFFF9A8D4).copy(alpha = 0.22f), Offset(mx, my), Size(56f, 10f))
+                    drawRect(Color(0xFFFCE7F3).copy(alpha = 0.18f), Offset(mx + 12f, my - 5f), Size(36f, 6f))
+                }
+            }
+            Terrain.NONE -> Unit
         }
     }
 }

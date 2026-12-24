@@ -38,6 +38,7 @@ class PlanetGlFrameState {
     @Volatile var showWaves: Boolean = true
     @Volatile var darkTheme: Boolean = false
     @Volatile var pixelScale: Float = 3f
+    @Volatile var showGraticule: Boolean = false
 }
 
 /**
@@ -246,7 +247,8 @@ class PlanetGlTextureView(
                     showMoon = frameState.showMoon,
                     showWaves = frameState.showWaves,
                     darkTheme = frameState.darkTheme,
-                    pixelScale = frameState.pixelScale
+                    pixelScale = frameState.pixelScale,
+                    showGraticule = frameState.showGraticule
                 )
 
                 val eglInst = egl
@@ -276,9 +278,19 @@ class PlanetGlTextureView(
                 val version = IntArray(2)
                 if (!eglInst.eglInitialize(disp, version)) return false
 
-                // Try crisp RGBA8888 GLES 2.0/3.0 compatible config
-                val attribList = intArrayOf(
+                // Prefer opaque RGB888 (saves 25% surface bandwidth on 2-3GB devices); fallback to RGBA8888
+                val rgb888 = intArrayOf(
                     EGL10.EGL_RENDERABLE_TYPE, 4, // EGL_OPENGL_ES2_BIT
+                    EGL10.EGL_RED_SIZE, 8,
+                    EGL10.EGL_GREEN_SIZE, 8,
+                    EGL10.EGL_BLUE_SIZE, 8,
+                    EGL10.EGL_ALPHA_SIZE, 0,
+                    EGL10.EGL_DEPTH_SIZE, 0,
+                    EGL10.EGL_STENCIL_SIZE, 0,
+                    EGL10.EGL_NONE
+                )
+                val rgba8888 = intArrayOf(
+                    EGL10.EGL_RENDERABLE_TYPE, 4,
                     EGL10.EGL_RED_SIZE, 8,
                     EGL10.EGL_GREEN_SIZE, 8,
                     EGL10.EGL_BLUE_SIZE, 8,
@@ -289,7 +301,8 @@ class PlanetGlTextureView(
                 )
                 val configs = arrayOfNulls<EGLConfig>(1)
                 val numConfig = IntArray(1)
-                if (!eglInst.eglChooseConfig(disp, attribList, configs, 1, numConfig) || numConfig[0] <= 0) {
+                val choseRgb = eglInst.eglChooseConfig(disp, rgb888, configs, 1, numConfig) && numConfig[0] > 0
+                if (!choseRgb && (!eglInst.eglChooseConfig(disp, rgba8888, configs, 1, numConfig) || numConfig[0] <= 0)) {
                     return false
                 }
                 val config = configs[0] ?: return false

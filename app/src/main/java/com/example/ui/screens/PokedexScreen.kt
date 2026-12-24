@@ -260,7 +260,7 @@ fun PokedexScreen(
                         else -> TacticalAmber
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = accent.copy(alpha = 0.08f),
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.3f)),
                         modifier = Modifier
@@ -376,7 +376,7 @@ fun PokedexScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ScannerCyan,
                             unfocusedBorderColor = TacticalBorder,
@@ -389,7 +389,7 @@ fun PokedexScreen(
                             .testTag("pokedex_search_input")
                     )
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = if (showAdvancedFilters || filterState.hasAdvancedFilters)
                             ScannerCyan else ObsidianBg,
                         border = BorderStroke(

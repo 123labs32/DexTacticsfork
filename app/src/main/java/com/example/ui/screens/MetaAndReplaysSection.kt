@@ -184,7 +184,7 @@ fun OneVsAllMetaSection(
                     else -> SensorCrimson
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(3.dp),
                     color = TacticalSurface,
                     border = BorderStroke(1.dp, TacticalBorder),
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -253,7 +253,7 @@ fun ReplayLibrarySection(
     var activeReplay by remember { mutableStateOf<BattleReplayModel?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -295,7 +295,7 @@ fun ReplayLibrarySection(
                         }
                         TextButton(onClick = {
                             val json = com.example.domain.ReplayCodec.exportReplay(rep)
-                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(json))
+                            com.example.ui.components.copyPlainTextToClipboard(context, "Battle Replay", json)
                         }) {
                             Text("Copy JSON", fontSize = 10.5.sp, color = ScannerCyan)
                         }

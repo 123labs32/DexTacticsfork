@@ -12,19 +12,33 @@ HSPLcom/example/data/local/DexDatabase;->**(**)**
 HSPLcom/example/data/local/DexDao_Impl;->**(**)**
 HSPLcom/example/data/DexRepository;->**(**)**
 
-# Core domain engines (Encounter tables, Dex Locator, Living Dex, Battle FX)
+# Core domain engines (Encounter tables, Dex Locator, Living Dex, Battle AI, Calcs & VFX)
 HPLcom/example/domain/DexLocatorEngine;->**(**)**
 HPLcom/example/domain/LivingDexAggregator;->**(**)**
 HPLcom/example/domain/EncounterTableEngine;->**(**)**
 HPLcom/example/domain/BattleEngine;->**(**)**
+HPLcom/example/domain/BattleAi;->**(**)**
+HPLcom/example/domain/MainlineMechanics;->**(**)**
 HPLcom/example/domain/BattleFxEngine;->**(**)**
 HPLcom/example/domain/MatchOutcomeTracker;->**(**)**
+HPLcom/example/domain/MultiCalcAndOptimizer;->**(**)**
+HPLcom/example/domain/BreedingAndShinyEngine;->**(**)**
+HPLcom/example/domain/GmCardQrCodec;->**(**)**
+HPLcom/example/domain/DsChiptuneSynth;->**(**)**
 HPLcom/example/domain/GlobeOverlayHitTester;->**(**)**
 
-# Atlas procedural generation, GPU buffer baking & GL frame rendering
+# Atlas procedural generation, tectonic simulation, pixel rasterizers & GL frame rendering
 HPLcom/example/domain/PlanetAtlasEngine;->**(**)**
 HPLcom/example/domain/PlanetaryWorldEngine;->**(**)**
+HPLcom/example/domain/TectonicPlanetEngine;->**(**)**
+HPLcom/example/domain/WorldFrontsAndFactionsEngine;->**(**)**
+HPLcom/example/domain/OverworldMarchController;->**(**)**
+HPLcom/example/domain/MapPainterEngine;->**(**)**
 HPLcom/example/domain/HdPlanetTextureBaker;->**(**)**
+HPLcom/example/domain/DsPixelChunkRasterizer;->**(**)**
+HPLcom/example/domain/MultiLayerPixelRasterizer;->**(**)**
+HPLcom/example/ui/map/ChunkedAtlasRenderer;->**(**)**
+HPLcom/example/ui/map/RegionBitmapRenderer;->**(**)**
 HPLcom/example/ui/map/PlanetGlEngine;->**(**)**
 HPLcom/example/ui/map/PlanetGlTextureView;->**(**)**
 
@@ -33,17 +47,21 @@ HSPLcom/example/ui/components/SpriteRequestFactory;->**(**)**
 
 # Primary screens & Compose rendering entrypoints
 HSPLcom/example/ui/screens/PokedexScreenKt;->**(**)**
-HPLcom/example/ui/screens/PokemonDossierScreenKt;->**(**)**
-HPLcom/example/ui/screens/BattleScreenKt;->**(**)**
-HPLcom/example/ui/screens/BattleSubViewsKt;->**(**)**
-HPLcom/example/ui/screens/AtlasScreenKt;->**(**)**
-HPLcom/example/ui/screens/AtlasLiveOverlayKt;->**(**)**
-HPLcom/example/ui/screens/PlanetGlobeOverviewKt;->**(**)**
-HPLcom/example/ui/screens/TrainerLivingDexSectionKt;->**(**)**
-HPLcom/example/ui/screens/DexLocatorSheetKt;->**(**)**
-HPLcom/example/ui/screens/CampaignHubSectionKt;->**(**)**
-HPLcom/example/ui/components/BattleStagePixelFxKt;->**(**)**
-HPLcom/example/ui/components/BattleSpritesKt;->**(**)**
+HSPLcom/example/ui/screens/PokemonDossierScreenKt;->**(**)**
+HSPLcom/example/ui/screens/BattleScreenKt;->**(**)**
+HSPLcom/example/ui/screens/BattleSubViewsKt;->**(**)**
+HSPLcom/example/ui/screens/AtlasScreenKt;->**(**)**
+HSPLcom/example/ui/screens/AtlasLiveOverlayKt;->**(**)**
+HSPLcom/example/ui/screens/AtlasChronicleSheetKt;->**(**)**
+HSPLcom/example/ui/screens/AtlasMapPainterBarKt;->**(**)**
+HSPLcom/example/ui/screens/TownInteriorDialogKt;->**(**)**
+HSPLcom/example/ui/screens/DungeonExplorerDialogKt;->**(**)**
+HSPLcom/example/ui/screens/PlanetGlobeOverviewKt;->**(**)**
+HSPLcom/example/ui/screens/TrainerLivingDexSectionKt;->**(**)**
+HSPLcom/example/ui/screens/DexLocatorSheetKt;->**(**)**
+HSPLcom/example/ui/screens/CampaignHubSectionKt;->**(**)**
+HSPLcom/example/ui/components/BattleStagePixelFxKt;->**(**)**
+HSPLcom/example/ui/components/BattleSpritesKt;->**(**)**
 
 # Jetpack Compose & AndroidX hot runtime paths
 HSPLandroidx/compose/runtime/ComposerImpl;->**(**)**
