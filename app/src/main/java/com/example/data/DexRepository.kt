@@ -1241,6 +1241,19 @@ class DexRepository(
         )
     }
 
+    suspend fun applyRebuiltWorldEcology(
+        world: TtrpgWorld,
+        removedPinIds: List<String>
+    ) = withContext(Dispatchers.IO) {
+        for (pinId in removedPinIds) {
+            dao.deleteTtrpgPin(pinId)
+        }
+        if (world.pins.isNotEmpty()) {
+            dao.upsertTtrpgPins(world.pins.map { it.toEntity() })
+        }
+        dao.touchTtrpgWorld(world.id, System.currentTimeMillis())
+    }
+
     suspend fun deleteTtrpgWorld(worldId: String) = withContext(Dispatchers.IO) {
         dao.deleteWorldCascade(worldId)
     }

@@ -145,16 +145,28 @@ object RegionalQuestEngine {
                 QuestArchetype.AID -> aidTitles[rng.nextInt(aidTitles.size)]
             }
             val role = when (archetype) {
-                QuestArchetype.BOUNTY -> "Guild Marshal"
-                QuestArchetype.DELIVERY -> "Courier Clerk"
-                QuestArchetype.SURVEY -> "Field Professor"
-                QuestArchetype.AID -> "Town Warden"
+                QuestArchetype.BOUNTY -> "Route Ranger"
+                QuestArchetype.DELIVERY -> "Post Clerk"
+                QuestArchetype.SURVEY -> "Trail Scout"
+                QuestArchetype.AID -> "Town Helper"
+            }
+            val tileBiome = region.biomeAt(tx, ty)
+            val tileElev = region.elevationAt(tx, ty)
+            val terrainNote = when {
+                region.riverAt(tx, ty) > 0 -> "by the river bend"
+                region.roadAt(tx, ty) >= 2 -> "near the crossing bridge"
+                tileElev >= 72 -> "up along the rocky ridge"
+                tileBiome == TtrpgBiome.FRESHWATER_LAKE -> "along the lakeshore"
+                tileBiome == TtrpgBiome.HARBOR_PIER || tileBiome == TtrpgBiome.BEACH_COAST -> "down by the docks"
+                tileBiome == TtrpgBiome.MOUNTAIN_PEAK || tileBiome == TtrpgBiome.SNOW_ALPINE -> "on the high pass"
+                tileBiome == TtrpgBiome.TEMPERATE_FOREST || tileBiome == TtrpgBiome.JUNGLE -> "under the tree cover"
+                else -> "along the open trail"
             }
             val summary = when (archetype) {
-                QuestArchetype.BOUNTY -> "Reports place a fierce ${targetMon?.displayName ?: "wild target"} (Lv.$lv) near $placeLabel on the ${layer.label} layer."
-                QuestArchetype.DELIVERY -> "Deliver a sealed parcel safely to $placeLabel before dusk."
-                QuestArchetype.SURVEY -> "Inspect $placeLabel on the ${layer.label} layer and log field readings for the League archive."
-                QuestArchetype.AID -> "Local trainers near $placeLabel need help calming a restless ${targetMon?.displayName ?: "pack"}."
+                QuestArchetype.BOUNTY -> "Locals spotted a tough ${targetMon?.displayName ?: "wild Pokémon"} (Lv.$lv) $terrainNote near $placeLabel (${layer.label})."
+                QuestArchetype.DELIVERY -> "Carry a sealed parcel to $placeLabel $terrainNote before nightfall."
+                QuestArchetype.SURVEY -> "Check $placeLabel $terrainNote (${layer.label}) and mark any changes on the regional map."
+                QuestArchetype.AID -> "Trainers at $placeLabel need a hand calming a restless ${targetMon?.displayName ?: "group"} $terrainNote."
             }
 
             quests += RegionalQuest(
@@ -173,6 +185,39 @@ object RegionalQuestEngine {
                 targetPokemonName = targetMon?.displayName,
                 recommendedLevel = lv,
                 status = statusMap[baseId] ?: QuestStatus.AVAILABLE
+            )
+        }
+
+        // Pantheon Trio-Master & Mythical Seal Quests
+        val pantheonSummaries = LegendaryPantheonEngine.buildPantheonSummaries(world)
+        for (sum in pantheonSummaries) {
+            val master = sum.placedMaster ?: continue
+            if (master.regionId != region.id) continue
+            val qId = "q_seal_${region.id}_${sum.def.id}"
+            val sibNames = sum.def.members.joinToString(", ") { it.name }
+            val status = when {
+                sum.isMasterUnlocked -> QuestStatus.COMPLETED
+                else -> statusMap[qId] ?: QuestStatus.AVAILABLE
+            }
+            quests.add(
+                0,
+                RegionalQuest(
+                    id = qId,
+                    regionId = region.id,
+                    archetype = QuestArchetype.SURVEY,
+                    title = if (sum.isMasterUnlocked) "Awakened: ${master.displayName}" else "Seal: ${master.displayName}",
+                    npcName = "Lorekeeper",
+                    npcRole = "Pantheon Seal",
+                    summary = "Survey the ${sum.def.displayName} ($sibNames — ${sum.discoveredCount}/${sum.totalSubordinates} found) to unseal ${master.displayName}'s shrine.",
+                    rewardText = "Unlocks ${master.displayName} Shrine",
+                    targetLayer = AtlasMapLayer.SURFACE,
+                    targetX = master.tileX,
+                    targetY = master.tileY,
+                    targetPokemonId = master.speciesId,
+                    targetPokemonName = master.displayName,
+                    recommendedLevel = (region.maxLevel + 12).coerceIn(60, 92),
+                    status = status
+                )
             )
         }
         return quests

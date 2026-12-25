@@ -20,7 +20,10 @@ data class TravelPlan(
     val totalMoveCost: Float,
     val estimatedDays: Float,
     val dangerRating: String, // "Safe", "Moderate", "Perilous"
-    val usesWater: Boolean
+    val usesWater: Boolean,
+    val rationsRequired: Int = 0,
+    val expectedEncounters: Int = 0,
+    val campStops: List<Pair<Int, Int>> = emptyList()
 ) {
     val tileCount: Int get() = (path.size - 1).coerceAtLeast(0)
 }
@@ -35,7 +38,8 @@ object WorldTravelPlanner {
         startY: Int,
         destX: Int,
         destY: Int,
-        allowDeepSea: Boolean = true
+        allowDeepSea: Boolean = true,
+        weather: RegionWeather = RegionWeather.CLEAR
     ): TravelPlan? {
         if (!region.inBounds(startX, startY) || !region.inBounds(destX, destY)) return null
         if (startX == destX && startY == destY) {
@@ -118,10 +122,30 @@ object WorldTravelPlanner {
             b == TtrpgBiome.VICTORY_PASS || b == TtrpgBiome.VOLCANIC_CALDERA ||
                 b == TtrpgBiome.DEEP_OCEAN || b == TtrpgBiome.SNOW_ALPINE || b == TtrpgBiome.MOUNTAIN_PEAK
         }
-        val days = ceil((totalCost / 4.0f) * 2f) / 2f
+        val weatherMul = when (weather) {
+            RegionWeather.STORM, RegionWeather.SNOW -> 1.25f
+            RegionWeather.SAND -> 1.20f
+            RegionWeather.RAIN, RegionWeather.MIST -> 1.10f
+            else -> 1.0f
+        }
+        val adjustedCost = totalCost * weatherMul
+        val days = ceil((adjustedCost / 4.0f) * 2f) / 2f
+        val rations = ceil(days.toDouble()).toInt().coerceAtLeast(if (path.size > 1) 1 else 0)
+        val encSum = path.drop(1).sumOf { encounterChancePct(region, it.x, it.y) }
+        val expectedEnc = ((encSum / 100f) * (if (weather == RegionWeather.STORM) 1.2f else 1.0f)).toInt()
+            .coerceAtLeast(if (wildTiles > 2) 1 else 0)
+        val camps = ArrayList<Pair<Int, Int>>()
+        var accCost = 0f
+        for (step in path) {
+            accCost += step.stepCost * weatherMul
+            if (accCost >= 4.0f && (step.x != destX || step.y != destY)) {
+                camps.add(step.x to step.y)
+                accCost = 0f
+            }
+        }
         val danger = when {
-            hazardCount >= 3 -> "Perilous"
-            wildTiles >= 5 || hazardCount >= 1 || usesWater -> "Moderate"
+            hazardCount >= 3 || (weather == RegionWeather.STORM && hazardCount >= 1) -> "Perilous"
+            wildTiles >= 5 || hazardCount >= 1 || usesWater || weather == RegionWeather.STORM -> "Moderate"
             else -> "Safe"
         }
 
@@ -131,10 +155,13 @@ object WorldTravelPlanner {
             destX = destX,
             destY = destY,
             path = path,
-            totalMoveCost = totalCost,
+            totalMoveCost = adjustedCost,
             estimatedDays = days,
             dangerRating = danger,
-            usesWater = usesWater
+            usesWater = usesWater,
+            rationsRequired = rations,
+            expectedEncounters = expectedEnc,
+            campStops = camps
         )
     }
 

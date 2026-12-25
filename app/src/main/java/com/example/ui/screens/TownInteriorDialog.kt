@@ -99,6 +99,10 @@ fun TownInteriorDialog(
     onShowMessage: (String) -> Unit,
     onToggleGmInfiniteMoney: ((Boolean) -> Unit)? = null,
     onGrantDollars: ((Int) -> Unit)? = null,
+    districtFlavor: String = "",
+    seasonalBargain: com.example.domain.TownDistrictEngine.SeasonalMartBargain? = null,
+    rivalBlueprint: com.example.domain.TownDistrictEngine.RivalEncounterBlueprint? = null,
+    onChallengeRival: ((com.example.domain.TownDistrictEngine.RivalEncounterBlueprint) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val view = LocalView.current
@@ -164,6 +168,98 @@ fun TownInteriorDialog(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (districtFlavor.isNotBlank()) {
+                        item {
+                            Text(
+                                text = districtFlavor,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TacticalPanel, RoundedCornerShape(3.dp))
+                                    .border(1.dp, TacticalBorder, RoundedCornerShape(3.dp))
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                    if (seasonalBargain != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TacticalPanel, RoundedCornerShape(3.dp))
+                                    .border(1.dp, TacticalAmber, RoundedCornerShape(3.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${seasonalBargain.tag}: ${seasonalBargain.itemName}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TacticalAmber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Was ${seasonalBargain.originalPrice}₽ · Now ${seasonalBargain.salePrice}₽",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMuted
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        if (onPurchaseItem(seasonalBargain.itemName, seasonalBargain.salePrice)) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                            onShowMessage("Bought ${seasonalBargain.itemName} for ${seasonalBargain.salePrice}₽!")
+                                        } else {
+                                            onShowMessage("Not enough PokéDollars for ${seasonalBargain.itemName}.")
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = DarkInk),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier.height(48.dp).testTag("town_bargain_buy_btn")
+                                ) {
+                                    Text("Buy ${seasonalBargain.salePrice}₽", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    if (rivalBlueprint != null && onChallengeRival != null) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(TacticalPanel, RoundedCornerShape(3.dp))
+                                    .border(1.dp, SensorCrimson.copy(alpha = 0.72f), RoundedCornerShape(3.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        rivalBlueprint.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = IceWhite,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "\"${rivalBlueprint.quote}\"",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SlateMuted,
+                                        maxLines = 2
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { onChallengeRival(rivalBlueprint) },
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier.height(48.dp).testTag("town_rival_btn")
+                                ) {
+                                    Text("Battle", color = SensorCrimson, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

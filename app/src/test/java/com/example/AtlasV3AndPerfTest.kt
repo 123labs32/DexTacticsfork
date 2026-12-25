@@ -139,7 +139,8 @@ class AtlasV3AndPerfTest {
         val pins = world.pins.filter { it.regionId == region.id }
 
         val quests = RegionalQuestEngine.generateQuests(world, region, pins, samplePokemon)
-        assertEquals(6, quests.size)
+        assertEquals(6, quests.count { !it.id.startsWith("q_seal_") })
+        assertTrue(quests.size >= 6)
 
         val statuses = mapOf(
             quests[0].id to QuestStatus.ACTIVE,

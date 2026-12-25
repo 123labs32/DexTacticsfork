@@ -80,8 +80,8 @@ object WorldAtlasGenerator {
                 atlasX = ax,
                 atlasY = ay,
                 allowedGens = config.allowedGenerations,
-                shrineCount = config.shrineDensity.coerceIn(1, 4),
-                roamingCount = config.roamingPerRegion.coerceIn(0, 4),
+                shrineCount = 0,
+                roamingCount = 0,
                 includeUrban = config.includeUrban,
                 allPokemon = allPokemon,
                 usedLegendaries = usedLegendaries,
@@ -90,6 +90,17 @@ object WorldAtlasGenerator {
             regions += region
             pins += regionPins
         }
+
+        // Complete Legendary & Mythical Pantheon Sets (zero split trios/duos/quartets!)
+        val pantheonPins = LegendaryPantheonEngine.placeWorldPantheonSets(
+            regions = regions,
+            existingPins = pins,
+            allowedGens = config.allowedGenerations.ifEmpty { (1..9).toSet() },
+            shrineDensity = config.shrineDensity,
+            seed = config.seed,
+            allPokemon = allPokemon
+        )
+        pins += pantheonPins
 
         val links = buildAtlasLinks(regions)
         val now = System.currentTimeMillis()
@@ -155,7 +166,11 @@ object WorldAtlasGenerator {
             }
             val sizePreset = when (pr.tier) {
                 PlanetaryRegionTier.CONTINENT -> config.sizePreset
-                PlanetaryRegionTier.ISLAND -> if (config.sizePreset == RegionSizePreset.LARGE || config.sizePreset == RegionSizePreset.HUGE) RegionSizePreset.STANDARD else RegionSizePreset.COMPACT
+                PlanetaryRegionTier.ISLAND -> when (config.sizePreset) {
+                    RegionSizePreset.EPIC -> RegionSizePreset.LARGE
+                    RegionSizePreset.LARGE, RegionSizePreset.HUGE -> RegionSizePreset.STANDARD
+                    else -> RegionSizePreset.COMPACT
+                }
                 PlanetaryRegionTier.ARCHIPELAGO -> RegionSizePreset.COMPACT
             }
             val areaFrac = (pr.areaWeight / maxArea).coerceIn(0.05f, 1f)
@@ -193,8 +208,8 @@ object WorldAtlasGenerator {
                 atlasX = ax,
                 atlasY = ay,
                 allowedGens = config.allowedGenerations,
-                shrineCount = shrines,
-                roamingCount = roamers,
+                shrineCount = 0,
+                roamingCount = 0,
                 includeUrban = config.includeUrban && pr.tier != PlanetaryRegionTier.ARCHIPELAGO,
                 allPokemon = allPokemon,
                 usedLegendaries = usedLegendaries,
@@ -203,6 +218,17 @@ object WorldAtlasGenerator {
             regions += region
             pins += regionPins
         }
+
+        // Complete Legendary & Mythical Pantheon Sets across planetary regions
+        val pantheonPins = LegendaryPantheonEngine.placeWorldPantheonSets(
+            regions = regions,
+            existingPins = pins,
+            allowedGens = config.allowedGenerations.ifEmpty { (1..9).toSet() },
+            shrineDensity = config.shrineDensity,
+            seed = config.seed,
+            allPokemon = allPokemon
+        )
+        pins += pantheonPins
 
         val links = atlas.links.mapNotNull { pl ->
             val from = regionIdByNumeric[pl.fromRegionId] ?: return@mapNotNull null
@@ -308,6 +334,25 @@ object WorldAtlasGenerator {
             }
         }
 
+        // 1b. Rugged continental mountain spines, coastal fjords & volcanic caldera chains
+        RegionTerrainEnhancer.applyRidgedSpinesAndShelves(
+            elev = elevFloat,
+            w = w,
+            h = h,
+            seaLevel = seaLevel,
+            seed = seed,
+            ridgeNoise = ::fbm
+        )
+        RegionTerrainEnhancer.applyFjordsAndVolcanicChains(
+            elev = elevFloat,
+            w = w,
+            h = h,
+            seaLevel = seaLevel,
+            climate = climate,
+            seed = seed,
+            noise = ::fbm
+        )
+
         // 2. Mild coastline smoothing pass (eliminates speckled 1-tile noise while keeping bays sharp)
         for (y in 0 until h) {
             for (x in 0 until w) {
@@ -328,11 +373,10 @@ object WorldAtlasGenerator {
             }
         }
 
-        // 3. Temperature & prevailing westerly wind rainshadow moisture
+        // 3. Temperature & true prevailing-wind rain-shadow moisture field
         for (y in 0 until h) {
             val ny = y * invHm
             val latWarmth = 1f - abs(ny - 0.5f) * 1.4f
-            var windHumidity = 0.80f + climate.moistureShift * 0.3f
             for (x in 0 until w) {
                 val nx = x * invWm
                 val idx = y * w + x
@@ -340,61 +384,31 @@ object WorldAtlasGenerator {
                 val lapse = max(0f, (e - seaLevel) * 0.72f)
                 val tn = (fbm(nx * 2.7f, ny * 2.7f, tempSeed, 2) - 0.5f) * 0.22f
                 temp[idx] = (latWarmth * 0.74f + 0.22f - lapse + climate.tempShift + tn).coerceIn(0f, 1f)
-
-                windHumidity = when {
-                    e <= seaLevel -> min(1.0f, windHumidity + 0.14f)
-                    e > 0.68f -> max(0.18f, windHumidity - 0.17f)
-                    else -> max(0.28f, windHumidity - 0.013f)
-                }
-                val mn = (fbm(nx * 3.2f, ny * 3.2f, moistSeed, 3) - 0.5f) * 0.26f
-                moist[idx] = (windHumidity * 0.65f + 0.20f + climate.moistureShift * 0.50f + mn).coerceIn(0f, 1f)
             }
         }
+        val rainShadowMoist = RegionTerrainEnhancer.computeRainShadowMoisture(
+            elevSmooth = elevSmooth,
+            w = w,
+            h = h,
+            seaLevel = seaLevel,
+            climate = climate,
+            seed = seed,
+            moistNoise = ::fbm
+        )
+        System.arraycopy(rainShadowMoist, 0, moist, 0, moist.size)
 
-        // 4. Downhill hydrological river tracing
+        // 4. Downhill hydrological river tracing with inland lake basin spillover toward sea
         var rng = BattleRngState(seed xor 0x3C6EF372FE94F82AL)
-        val highCandidates = ArrayList<Pair<Int, Int>>()
-        for (y in 2 until h - 2) {
-            for (x in 2 until w - 2) {
-                if (elevSmooth[y * w + x] >= 0.64f) highCandidates += x to y
-            }
-        }
-        val targetRivers = (w / 13).coerceIn(3, 6)
-        repeat(targetRivers) {
-            if (highCandidates.isEmpty()) return@repeat
-            val (pick, n1) = rng.nextInt(highCandidates.size)
-            rng = n1
-            var (cx, cy) = highCandidates[pick]
-            highCandidates.removeAll { hypot((it.first - cx).toDouble(), (it.second - cy).toDouble()) < 7.0 }
-            val visited = HashSet<Int>()
-            var steps = 0
-            while (steps < w + h) {
-                steps++
-                val idx = cy * w + cx
-                if (idx in visited || elevSmooth[idx] <= seaLevel) break
-                visited += idx
-                rivers[idx] = ((rivers[idx].toInt() and 0xFF) + 1).coerceAtMost(3).toByte()
-                var bestX = cx
-                var bestY = cy
-                var bestE = elevSmooth[idx] + 0.012f
-                for ((dx, dy) in cardinalDirs) {
-                    val nx = cx + dx
-                    val ny = cy + dy
-                    if (nx in 1 until w - 1 && ny in 1 until h - 1) {
-                        val nIdx = ny * w + nx
-                        val ne = elevSmooth[nIdx]
-                        if (ne < bestE && nIdx !in visited) {
-                            bestE = ne
-                            bestX = nx
-                            bestY = ny
-                        }
-                    }
-                }
-                if (bestX == cx && bestY == cy) break
-                cx = bestX
-                cy = bestY
-            }
-        }
+        RegionTerrainEnhancer.traceHydrologyWithBasins(
+            elevSmooth = elevSmooth,
+            elevBytes = elevBytes,
+            biomes = biomes,
+            rivers = rivers,
+            w = w,
+            h = h,
+            seaLevel = seaLevel,
+            seed = seed
+        )
 
         // Moisture boost along rivers
         for (y in 0 until h) {
@@ -420,9 +434,13 @@ object WorldAtlasGenerator {
                 val idx = y * w + x
                 val adjSea = isAdjacentToWater(elevSmooth, w, h, x, y, seaLevel)
                 val ruinNoise = fbm(nx * 7.2f, ny * 7.2f, ruinSeed, 2)
-                biomes[idx] = classifyBiome(elevSmooth[idx], seaLevel, temp[idx], moist[idx], adjSea, climate, ruinNoise).id
+                if (biomes[idx] != TtrpgBiome.FRESHWATER_LAKE.id) {
+                    biomes[idx] = classifyBiome(elevSmooth[idx], seaLevel, temp[idx], moist[idx], adjSea, climate, ruinNoise).id
+                }
             }
         }
+        // 5b. Smooth foothill & coastal transition bands for crisp natural relief
+        RegionTerrainEnhancer.blendFoothillsAndCoasts(biomes, elevSmooth, w, h, seaLevel)
 
         // 6. Carve 1–2 scenic inland freshwater lakes
         val lakeCenters = ArrayList<Pair<Int, Int>>()
@@ -436,7 +454,11 @@ object WorldAtlasGenerator {
                 }
             }
         }
-        val targetLakes = if (size == RegionSizePreset.COMPACT) 1 else 2
+        val targetLakes = when (size) {
+            RegionSizePreset.COMPACT -> 1
+            RegionSizePreset.STANDARD, RegionSizePreset.LARGE -> 2
+            RegionSizePreset.HUGE, RegionSizePreset.EPIC -> 3
+        }
         repeat(targetLakes) {
             val pool = interiorCandidates.filter { (x, y) ->
                 lakeCenters.all { hypot((it.first - x).toDouble(), (it.second - y).toDouble()) >= 10.0 }
@@ -538,7 +560,10 @@ object WorldAtlasGenerator {
         pins += starterPin
 
         // Coastal Ferry Ports with real timber Harbor Piers extending over sea!
-        val portCount = if (coastTiles.size >= 14) 2 else if (coastTiles.isNotEmpty()) 1 else 0
+        val portCount = if (size == RegionSizePreset.EPIC && coastTiles.size >= 28) 3
+            else if (coastTiles.size >= 14) 2
+            else if (coastTiles.isNotEmpty()) 1
+            else 0
         repeat(portCount) {
             val c = pickSpread(coastTiles, minPoiDist * 1.1) ?: return@repeat
             val pName = WorldNamingEngine.port(culture, usedNames, rng).let { (s, n) ->
@@ -558,8 +583,12 @@ object WorldAtlasGenerator {
             )
         }
 
-        // Major Multi-Tile Cities (1..2)
-        val cityCount = if (size == RegionSizePreset.COMPACT) 1 else 2
+        // Major Multi-Tile Cities (1..3)
+        val cityCount = when (size) {
+            RegionSizePreset.COMPACT -> 1
+            RegionSizePreset.STANDARD, RegionSizePreset.LARGE -> 2
+            RegionSizePreset.HUGE, RegionSizePreset.EPIC -> 3
+        }
         repeat(cityCount) {
             val cCand = landTiles.filter { (x, y) ->
                 TtrpgBiome.fromId(biomes[y * w + x]) in setOf(
@@ -584,8 +613,13 @@ object WorldAtlasGenerator {
             )
         }
 
-        // Biome-matched Gyms (3..4) with authentic names
-        val gymCount = if (size == RegionSizePreset.COMPACT) 3 else 4
+        // Biome-matched Gyms (3..6) with authentic names
+        val gymCount = when (size) {
+            RegionSizePreset.COMPACT -> 3
+            RegionSizePreset.STANDARD -> 4
+            RegionSizePreset.LARGE -> 5
+            RegionSizePreset.HUGE, RegionSizePreset.EPIC -> 6
+        }
         val usedGymTypes = mutableSetOf<PokeType>()
         repeat(gymCount) {
             val c = pickSpread(landTiles, minPoiDist) ?: return@repeat
@@ -632,8 +666,12 @@ object WorldAtlasGenerator {
             pins += lp
         }
 
-        // Authentic Dungeons (Caves, Mines, Woods, Mt. Peaks)
-        val dungeonCount = if (size == RegionSizePreset.COMPACT) 2 else 3
+        // Authentic Dungeons (Caves, Mines, Woods, Mt. Peaks) (2..4)
+        val dungeonCount = when (size) {
+            RegionSizePreset.COMPACT -> 2
+            RegionSizePreset.STANDARD, RegionSizePreset.LARGE -> 3
+            RegionSizePreset.HUGE, RegionSizePreset.EPIC -> 4
+        }
         val dungeonCand = landTiles.filter { (x, y) ->
             TtrpgBiome.fromId(biomes[y * w + x]) in setOf(
                 TtrpgBiome.ANCIENT_RUINS, TtrpgBiome.MOUNTAIN_PEAK, TtrpgBiome.VOLCANIC_CALDERA,
@@ -753,20 +791,62 @@ object WorldAtlasGenerator {
         if (roadNodes.size >= 2) {
             val baseRouteNum = routeBaseFor(orderIndex)
             var nextNum = baseRouteNum
-            val edges = computeRouteEdges(roadNodes)
+            val baseEdges = computeRouteEdges(roadNodes).toMutableList()
+            // Add a strategic circuit loop shortcut / mountain pass connecting two far towns or ports
+            if (roadNodes.size >= 4) {
+                val settlements = roadNodes.filter {
+                    it.category in setOf(TtrpgPinCategory.CITY, TtrpgPinCategory.TOWN, TtrpgPinCategory.PORT, TtrpgPinCategory.GYM)
+                }
+                if (settlements.size >= 3) {
+                    val existingPairs = baseEdges.mapTo(HashSet()) { (a, b) ->
+                        if (a.id < b.id) "${a.id}|${b.id}" else "${b.id}|${a.id}"
+                    }
+                    var bestLoop: Pair<TtrpgPin, TtrpgPin>? = null
+                    var bestDist = Double.MAX_VALUE
+                    for (i in settlements.indices) {
+                        for (j in i + 1 until settlements.size) {
+                            val pa = settlements[i]
+                            val pb = settlements[j]
+                            val key = if (pa.id < pb.id) "${pa.id}|${pb.id}" else "${pb.id}|${pa.id}"
+                            if (key in existingPairs) continue
+                            val d = hypot((pa.tileX - pb.tileX).toDouble(), (pa.tileY - pb.tileY).toDouble())
+                            if (d in (minOf(w, h) * 0.22)..(minOf(w, h) * 0.65) && d < bestDist) {
+                                bestDist = d
+                                bestLoop = pa to pb
+                            }
+                        }
+                    }
+                    bestLoop?.let { baseEdges.add(it) }
+                }
+            }
+            val edges = baseEdges
             edges.forEach { (a, b) ->
                 val isVictoryLink = leaguePin != null && (a.id == leaguePin.id || b.id == leaguePin.id)
-                val path = carveRoute(
+                val path = RegionTerrainEnhancer.carveWeightedRoute(
                     roads = roads,
                     biomes = biomes,
+                    elevBytes = elevBytes,
                     w = w,
                     h = h,
                     sx = a.tileX,
                     sy = a.tileY,
                     tx = b.tileX,
                     ty = b.tileY,
-                    paintVictoryStone = isVictoryLink
-                )
+                    paintVictoryStone = isVictoryLink,
+                    rivers = rivers
+                ).ifEmpty {
+                    carveRoute(
+                        roads = roads,
+                        biomes = biomes,
+                        w = w,
+                        h = h,
+                        sx = a.tileX,
+                        sy = a.tileY,
+                        tx = b.tileX,
+                        ty = b.tileY,
+                        paintVictoryStone = isVictoryLink
+                    )
+                }
                 if (path.size >= 4) {
                     val mid = path[path.size / 2]
                     val waterSteps = path.count { (px, py) -> TtrpgBiome.fromId(biomes[py * w + px]).isWater }

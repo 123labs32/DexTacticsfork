@@ -3111,6 +3111,29 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun rebuildWorldEcology(worldId: String) {
+        val current = ttrpgWorlds.value.firstOrNull { it.id == worldId } ?: return
+        viewModelScope.launch {
+            val (result, removedIds) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val rebuilt = com.example.domain.LegendaryPantheonEngine.rebuildWorldEcologyAndSets(
+                    world = current,
+                    allPokemon = allPokemonIndex.value
+                )
+                val newIds = rebuilt.world.pins.mapTo(HashSet(rebuilt.world.pins.size)) { it.id }
+                val removed = current.pins.mapNotNull { if (it.id !in newIds) it.id else null }
+                current.regions.forEach { region ->
+                    com.example.domain.HabitatZoneEngine.invalidateRegion(region.id)
+                }
+                rebuilt to removed
+            }
+            repository.applyRebuiltWorldEcology(result.world, removedIds)
+            playSfx(com.example.domain.DsSfxType.UI_TICK)
+            showToastMessage(
+                "Rebuilt ${result.setsPlaced} sets (${result.pinsPlaced} pins, ${result.masterSealsCreated} sealed masters)!"
+            )
+        }
+    }
+
     fun resetGroupNamesForWorld(worldId: String) {
         val current = ttrpgWorlds.value.firstOrNull { it.id == worldId } ?: return
         val worldFactions = factions.value.filter { it.worldId == worldId }

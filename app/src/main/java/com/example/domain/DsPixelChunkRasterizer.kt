@@ -137,6 +137,9 @@ object DsPixelChunkRasterizer {
         val cliffMid = DsPixelPalettes.applyLighting(DsPixelPalettes.cliffRockMid, timeOfDay, darkTheme)
         val cliffDark = DsPixelPalettes.applyLighting(DsPixelPalettes.cliffRockDark, timeOfDay, darkTheme)
         val cliffShadow = DsPixelPalettes.applyLighting(DsPixelPalettes.cliffShadow, timeOfDay, darkTheme)
+        val lavaGlow = DsPixelPalettes.rgb(255, 132, 36)
+        val lavaCore = DsPixelPalettes.rgb(255, 214, 92)
+        val showLavaGlow = timeOfDay == TimeOfDay.DUSK || timeOfDay == TimeOfDay.NIGHT || darkTheme
         val foamShift = if (foamFrame and 1 == 1) 1 else 0
 
         // Pooled pin grid lookup for current chunk tiles (zero alloc per chunk!)
@@ -335,6 +338,20 @@ object DsPixelChunkRasterizer {
                 // Special Harbor timber plank texture
                 if (isPier) {
                     stampGlyph(out, outW, ox, oy, DsPixelSpriteAtlas.PIER_PLANK, ramp, timeOfDay, allowNightWindowGlow, darkTheme, season)
+                }
+
+                // Volcanic caldera ember cracks glow warmly at dusk/night (zero alloc!)
+                if (biome == TtrpgBiome.VOLCANIC_CALDERA && elev >= 64 && (hVal and 3) != 0) {
+                    val pulseShift = foamFrame and 1
+                    val g1 = if (showLavaGlow) lavaCore else lavaGlow
+                    val g2 = lavaGlow
+                    out[(oy + 6 + pulseShift) * outW + ox + 6] = g1
+                    out[(oy + 6 + pulseShift) * outW + ox + 7] = g2
+                    out[(oy + 7 + pulseShift) * outW + ox + 7] = g1
+                    if ((hVal and 1) == 0) {
+                        out[(oy + 9 - pulseShift) * outW + ox + 9] = g2
+                        out[(oy + 9 - pulseShift) * outW + ox + 10] = g1
+                    }
                 }
 
                 // --- 3-PART AUTHENTIC DS VERTICAL CLIFFS on steep elevation drops ---

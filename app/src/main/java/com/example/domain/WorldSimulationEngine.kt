@@ -493,21 +493,48 @@ object WorldSimulationEngine {
                     PokemonSummary(381, "latios", "Latios", listOf(PokeType.DRAGON, PokeType.PSYCHIC), bst = 600)
                 )
             }
-        val count = when {
-            region.width >= 72 -> 3
-            region.width >= 52 -> 2
-            else -> 1
-        }.coerceAtMost(roamerPool.size)
+        val pinnedRoamerIds = world.pins
+            .asSequence()
+            .filter { it.regionId == region.id && it.category == TtrpgPinCategory.ROAMING && it.linkedPokemonIds.isNotEmpty() }
+            .map { it.linkedPokemonIds.first() }
+            .distinct()
+            .toList()
+        val pinnedSpecies = pinnedRoamerIds.map { spId ->
+            pool.firstOrNull { it.id == spId } ?: run {
+                val m = LegendaryPantheonEngine.memberDef(spId)
+                PokemonSummary(
+                    id = spId,
+                    apiName = (m?.name ?: PokemonTaxonomy.curatedName(spId)).lowercase(),
+                    displayName = PokemonTaxonomy.curatedName(spId, m?.name),
+                    types = m?.types ?: listOf(PokeType.NORMAL),
+                    bst = 580
+                )
+            }
+        }
+        val activeRoster = if (pinnedSpecies.isNotEmpty()) pinnedSpecies else roamerPool
+        val count = if (pinnedSpecies.isNotEmpty()) {
+            pinnedSpecies.size.coerceAtMost(4)
+        } else {
+            when {
+                region.width >= 72 -> 3
+                region.width >= 52 -> 2
+                else -> 1
+            }.coerceAtMost(activeRoster.size)
+        }
         val tod = TimeOfDay.fromHour(clockHour)
         var rng = BattleRngState(region.seed xor 0x5A17L)
         val pickedIds = HashSet<Int>()
         val result = ArrayList<RoamingActor>(count)
 
         for (i in 0 until count) {
-            val available = roamerPool.filter { it.id !in pickedIds }.ifEmpty { roamerPool }
-            val (pickIdx, n1) = rng.nextInt(available.size)
-            rng = n1
-            val species = available[pickIdx]
+            val species = if (pinnedSpecies.isNotEmpty()) {
+                pinnedSpecies[i]
+            } else {
+                val available = activeRoster.filter { it.id !in pickedIds }.ifEmpty { activeRoster }
+                val (pickIdx, n1) = rng.nextInt(available.size)
+                rng = n1
+                available[pickIdx]
+            }
             pickedIds.add(species.id)
             val profile = profileForRoamer(species.id, species.types)
             val waypoints = getOrBuildWaypoints(region, species.id, profile.domain, i)

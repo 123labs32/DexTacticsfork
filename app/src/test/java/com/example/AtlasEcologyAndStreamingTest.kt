@@ -93,9 +93,18 @@ class AtlasEcologyAndStreamingTest {
             borderNeighbor = null,
             regionMinLevel = region.minLevel,
             regionMaxLevel = region.maxLevel,
+            tileDifficulty = 0.65f
+        )
+        val tHigh = PokemonEcologyEngine.buildZoneEncounterTable(
+            zone = bigZone,
+            borderNeighbor = null,
+            regionMinLevel = region.minLevel,
+            regionMaxLevel = region.maxLevel,
             tileDifficulty = 0.75f
         )
-        assertEquals(t1.map { it.pokemonId }.toSet(), t2.map { it.pokemonId }.toSet())
+        val coreIds = t1.map { it.pokemonId }.toSet()
+        assertEquals(coreIds, t2.map { it.pokemonId }.toSet())
+        assertTrue("High-difficulty tiles keep all core zone species", tHigh.map { it.pokemonId }.toSet().containsAll(coreIds))
         assertTrue("Zone coordinates verified", ecology.zoneAt(x1, y1)?.id == ecology.zoneAt(x2, y2)?.id)
     }
 

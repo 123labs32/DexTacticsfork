@@ -46,6 +46,9 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
                     DevicePerfDetector.loadPerfMode(this@DexTacticsApplication),
                     caps
                 )
+                val memBudget = com.example.domain.AtlasBitmapBudget.compute(profile)
+                ChunkedAtlasRenderer.applyBudget(memBudget.chunkCacheBytes, memBudget.maxPooledBitmaps)
+                RegionBitmapRenderer.applyBudget(memBudget)
                 PlanetAtlasEngine.getOrBuildLut(profile.globeResolutionPx)
                 DsPixelSpriteAtlas.rasterizeLandmark(com.example.domain.TtrpgPinCategory.TOWN)
                 AtlasRenderStats.prewarmComplete = true
@@ -100,14 +103,14 @@ class DexTacticsApplication : Application(), ImageLoaderFactory {
             .okHttpClient(imageOkHttp)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (isLowRam) 0.14 else 0.25)
+                    .maxSizePercent(if (isLowRam) 0.12 else 0.20)
                     .strongReferencesEnabled(!isLowRam)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "sprite_disk_cache"))
-                    .maxSizeBytes(if (isLowRam) 80L * 1024L * 1024L else 180L * 1024L * 1024L)
+                    .maxSizeBytes(if (isLowRam) 64L * 1024L * 1024L else 140L * 1024L * 1024L)
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)

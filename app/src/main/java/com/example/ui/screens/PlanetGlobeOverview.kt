@@ -333,6 +333,7 @@ fun PlanetGlobeOverview(
         Array(8) { i -> PathEffect.dashPathEffect(floatArrayOf(9f, 7f), -(i * 4f)) }
     }
     val scratchArcPath = remember { Path() }
+    val livingSnapshotCache = remember { com.example.domain.AtlasLivingSnapshotCache() }
 
     // Load bundled IBM Plex Mono / Rubik typefaces for crisp cohesive pill labels!
     val monoTypeface = remember(context) {
@@ -875,8 +876,8 @@ fun PlanetGlobeOverview(
                     }
                 }
 
-                // Live advecting Weather Fronts (swirling pixel cyclone rings & heat/blizzard fronts)
-                val activeFronts = com.example.domain.WorldFrontsAndFactionsEngine.computeActiveFronts(
+                // Live advecting Weather Fronts (cached outside 60-120Hz draw loop to eliminate GC churn)
+                val activeFronts = livingSnapshotCache.getActiveFronts(
                     worldSeed = world.seed,
                     worldDay = clock.dayCount,
                     hourOfDay = clock.hour
@@ -903,8 +904,8 @@ fun PlanetGlobeOverview(
                     }
                 }
 
-                // Live pixel Trade Ships sailing great-circle lanes between world regions
-                val tradeShips = com.example.domain.WorldFrontsAndFactionsEngine.computeTradeShips(placements, camera.timeSec)
+                // Live pixel Trade Ships sailing great-circle lanes (quantized 15Hz snapshot cache)
+                val tradeShips = livingSnapshotCache.getTradeShips(placements, camera.timeSec)
                 tradeShips.forEach { ship ->
                     val sp = PlanetAtlasEngine.projectPoint(
                         ship.latDeg, ship.lonDeg, curYaw, curPitch, radiusPx, centerX, centerY, altitudeScale = 1.01f

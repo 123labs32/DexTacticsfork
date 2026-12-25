@@ -157,6 +157,7 @@ import com.example.domain.WorldAtlasCodec
 import com.example.domain.WorldAtlasGenerator
 import com.example.domain.WorldClockState
 import com.example.domain.WorldSimulationEngine
+import com.example.domain.AtlasCameraMath
 import com.example.domain.WorldTravelPlanner
 import com.example.ui.components.TacticalPanelCard
 import com.example.ui.map.ChunkedAtlasRenderer
@@ -264,6 +265,7 @@ fun AtlasScreen(
     onUseBagMedicineOnTeam: (itemKey: String, teamId: Long, memberId: Long) -> String = { _, _, _ -> "Bag unavailable." },
     onConsumeFieldItem: (String) -> Boolean = { false },
     onRerollWorldNames: (String) -> Unit = {},
+    onRebuildWorldEcology: (String) -> Unit = {},
     onResetGroupNames: (String) -> Unit = {},
     onToggleGmInfiniteMoney: ((Boolean) -> Unit)? = null,
     onGrantDollars: ((Int) -> Unit)? = null
@@ -360,6 +362,17 @@ fun AtlasScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         when {
             activeWorld != null && activeRegion != null -> {
+                LaunchedEffect(activeWorld.id, activeRegion.id, darkTheme, perfProfile.effectiveTierName) {
+                    if (perfProfile.effectiveTierName != "Ultra Perf" && activeWorld.regions.size > 1) {
+                        kotlinx.coroutines.delay(650L)
+                        RegionBitmapRenderer.prefetchNeighborPreviews(
+                            regions = activeWorld.regions,
+                            activeRegionId = activeRegion.id,
+                            darkTheme = darkTheme,
+                            maxNeighbors = if (perfProfile.effectiveTierName == "Eco Lite") 1 else 2
+                        )
+                    }
+                }
                 RegionMapExplorer(
                     world = activeWorld,
                     region = activeRegion,
@@ -370,6 +383,7 @@ fun AtlasScreen(
                     perfMode = perfMode,
                     artStyle = artStyle,
                     perfProfile = perfProfile,
+                    reducedMotion = reducedMotion,
                     apiLevel = apiLevel,
                     allPokemon = allPokemon,
                     onUpdatePerfMode = {
@@ -441,6 +455,7 @@ fun AtlasScreen(
                     onUseBagMedicineOnTeam = onUseBagMedicineOnTeam,
                     onConsumeFieldItem = onConsumeFieldItem,
                     onRerollWorldNames = { onRerollWorldNames(activeWorld.id) },
+                    onRebuildWorldEcology = { onRebuildWorldEcology(activeWorld.id) },
                     onResetGroupNames = { onResetGroupNames(activeWorld.id) },
                     onToggleGmInfiniteMoney = onToggleGmInfiniteMoney,
                     onGrantDollars = onGrantDollars
@@ -1314,6 +1329,7 @@ private fun RegionMapExplorer(
     perfMode: PerfMode,
     artStyle: AtlasArtStyle = AtlasArtStyle.PIXEL_DS,
     perfProfile: ResolvedPerfProfile,
+    reducedMotion: Boolean = false,
     apiLevel: Int,
     allPokemon: List<PokemonSummary>,
     onUpdatePerfMode: (PerfMode) -> Unit,
@@ -1357,6 +1373,7 @@ private fun RegionMapExplorer(
     onUseBagMedicineOnTeam: (itemKey: String, teamId: Long, memberId: Long) -> String = { _, _, _ -> "Bag unavailable." },
     onConsumeFieldItem: (String) -> Boolean = { false },
     onRerollWorldNames: () -> Unit = {},
+    onRebuildWorldEcology: () -> Unit = {},
     onResetGroupNames: () -> Unit = {},
     onToggleGmInfiniteMoney: ((Boolean) -> Unit)? = null,
     onGrantDollars: ((Int) -> Unit)? = null
@@ -1573,8 +1590,40 @@ private fun RegionMapExplorer(
 
     // Live Roamer Alert state (surface top pill when weather/time aligns or party draws near)
     var showHabitatZones by remember { mutableStateOf(false) }
+    var showMigrations by remember(region.id) { mutableStateOf(false) }
+    var showFactionBorders by remember(region.id) { mutableStateOf(false) }
+    var showWonders by remember(region.id) { mutableStateOf(true) }
+    var showWeatherFx by remember { mutableStateOf(true) }
+    val regionWonders = remember(workingRegion.id, workingRegion.seed) {
+        com.example.domain.NaturalWonderEngine.discoverWonders(workingRegion)
+    }
+    val activeWorldEvents = remember(world.seed, workingRegion.id, regionPins, activeSeason, clock.dayCount, clock.hour / 3, effectiveWeather) {
+        com.example.domain.WorldEventsAndBordersEngine.activeEventsForRegion(
+            worldSeed = world.seed,
+            region = workingRegion,
+            pins = regionPins,
+            season = activeSeason,
+            dayCount = clock.dayCount,
+            clockHour = clock.hour,
+            weather = effectiveWeather
+        )
+    }
+    val factionBorders = remember(workingRegion.id, regionPins, factions, clock.dayCount / 2) {
+        com.example.domain.WorldEventsAndBordersEngine.computeFactionBorders(
+            region = workingRegion,
+            pins = regionPins,
+            factions = factions,
+            dayCount = clock.dayCount
+        )
+    }
+    val pantheonAuraPins = remember(regionPins) {
+        regionPins.filter {
+            (it.category == TtrpgPinCategory.SHRINE || it.category == TtrpgPinCategory.ROAMING) &&
+                it.linkedPokemonIds.isNotEmpty()
+        }
+    }
     var dismissedAlertId by remember(region.id, clock.hour / 3, effectiveWeather) { mutableStateOf<String?>(null) }
-    val activeRoamersForAlerts = remember(region.id, clock.hour, effectiveWeather, allPokemon.size, world.allowedGenerations, ecologyMap) {
+    val activeRoamersForAlerts = remember(region.id, regionPins, clock.hour, effectiveWeather, allPokemon.size, world.allowedGenerations, ecologyMap) {
         WorldSimulationEngine.computeRoamers(world, workingRegion, clock.hour, 0f, allPokemon, effectiveWeather, ecologyMap)
     }
     val topRoamerAlert = remember(activeRoamersForAlerts, partyX, partyY, dismissedAlertId, gmView) {
@@ -1611,7 +1660,7 @@ private fun RegionMapExplorer(
     // Dialog states (region-scoped so sailing/jumping clears old region modals)
     var inspectedTile by remember(region.id) { mutableStateOf<Pair<Int, Int>?>(null) }
     var inspectedLayerTile by remember(region.id) { mutableStateOf<Triple<AtlasMapLayer, Int, Int>?>(null) }
-    var pendingFocusTile by remember(region.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var pendingFocusTile by remember(region.id) { mutableStateOf<Triple<Int, Int, Float>?>(null) }
     var lastRoll by remember(region.id) { mutableStateOf<RolledEncounter?>(null) }
     var rollCounter by remember(region.id) { mutableLongStateOf(1L) }
     var dossierPin by remember(region.id) { mutableStateOf<TtrpgPin?>(null) }
@@ -1621,12 +1670,25 @@ private fun RegionMapExplorer(
     var showChronicle by remember(region.id) { mutableStateOf(false) }
     var showPainter by remember(region.id) { mutableStateOf(false) }
     var paintTool by remember(region.id) { mutableStateOf(com.example.domain.MapPaintTool.RAISE_LAND) }
+    var paintShape by remember(region.id) { mutableStateOf(com.example.domain.MapPaintShape.BRUSH) }
+    var paintLineStart by remember(region.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var paintReticleTile by remember(region.id) { mutableStateOf<Pair<Int, Int>?>(null) }
     var paintBiome by remember(region.id) { mutableStateOf(TtrpgBiome.GRASSLAND) }
     var paintRadius by remember(region.id) { mutableIntStateOf(1) }
     var paintRevision by remember(region.id) { mutableIntStateOf(painterOverride?.revision ?: 0) }
     val painterSession = remember(region.id) {
         com.example.domain.MapPainterSession(region.width, region.height)
     }
+    var showFieldCraft by remember(region.id) { mutableStateOf(false) }
+    var regionOverlays by remember(region.id) {
+        mutableStateOf(com.example.data.AtlasOverlayStore.load(context, region.id))
+    }
+    var showCustomRoutes by remember(region.id) { mutableStateOf(true) }
+    var showTerritoryZones by remember(region.id) { mutableStateOf(true) }
+    var showBreadcrumbs by remember(region.id) { mutableStateOf(true) }
+    var showCampsites by remember(region.id) { mutableStateOf(true) }
+    var showFieldNotes by remember(region.id) { mutableStateOf(true) }
+    var enablePinClustering by remember(region.id) { mutableStateOf(true) }
     var inspectedActor by remember(region.id) { mutableStateOf<LivingActorInspection?>(null) }
 
     LaunchedEffect(painterOverride?.regionId, painterOverride?.revision) {
@@ -1705,6 +1767,11 @@ private fun RegionMapExplorer(
         }
         teamTokens = nextTokens
         AtlasTokensStore.saveTokens(context, region.id, nextTokens)
+        val nextOverlays = regionOverlays.withBreadcrumb(selectedTeamId, safeX, safeY)
+        if (nextOverlays !== regionOverlays) {
+            regionOverlays = nextOverlays
+            com.example.data.AtlasOverlayStore.save(context, region.id, nextOverlays)
+        }
     }
 
     fun moveSelectedToken(tx: Int, ty: Int, revealRadius: Int = 3) {
@@ -1720,7 +1787,7 @@ private fun RegionMapExplorer(
         activePlan = null
         planStepIdx = 0
         if (focusCamera) {
-            pendingFocusTile = token.tileX to token.tileY
+            pendingFocusTile = Triple(token.tileX, token.tileY, 2.2f)
         }
     }
 
@@ -1754,7 +1821,7 @@ private fun RegionMapExplorer(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(TacticalSurface)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 0.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBackToAtlas) {
@@ -1889,6 +1956,26 @@ private fun RegionMapExplorer(
                         onClick = { showOverflowMenu = false; showHabitatZones = !showHabitatZones }
                     )
                     DropdownMenuItem(
+                        text = { Text(if (showMigrations) "Hide Migration Paths" else "Show Migration Paths") },
+                        leadingIcon = { Icon(Icons.Rounded.Explore, contentDescription = null, tint = ScannerCyan) },
+                        onClick = { showOverflowMenu = false; showMigrations = !showMigrations }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showFactionBorders) "Hide Faction Borders" else "Show Faction Borders") },
+                        leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = TacticalAmber) },
+                        onClick = { showOverflowMenu = false; showFactionBorders = !showFactionBorders }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showWonders) "Hide Natural Wonders" else "Show Natural Wonders") },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ScannerCyan) },
+                        onClick = { showOverflowMenu = false; showWonders = !showWonders }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (showWeatherFx) "Disable Weather FX" else "Enable Weather FX") },
+                        leadingIcon = { Icon(Icons.Rounded.Speed, contentDescription = null, tint = TacticalEmerald) },
+                        onClick = { showOverflowMenu = false; showWeatherFx = !showWeatherFx }
+                    )
+                    DropdownMenuItem(
                         text = { Text(if (gmView) "Switch to Player View" else "Switch to GM View") },
                         leadingIcon = { Icon(if (gmView) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null) },
                         onClick = { showOverflowMenu = false; onToggleGmView() }
@@ -1924,9 +2011,19 @@ private fun RegionMapExplorer(
                         onClick = { showOverflowMenu = false; onRerollWorldNames() }
                     )
                     DropdownMenuItem(
+                        text = { Text("Rebuild Ecology & Sets") },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = TacticalEmerald) },
+                        onClick = { showOverflowMenu = false; onRebuildWorldEcology() }
+                    )
+                    DropdownMenuItem(
                         text = { Text(if (showPainter) "Close Map Painter" else "Map Painter") },
                         leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = TacticalAmber) },
-                        onClick = { showOverflowMenu = false; showPainter = !showPainter }
+                        onClick = { showOverflowMenu = false; showPainter = !showPainter; paintLineStart = null; paintReticleTile = null }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Field Craft & Routes") },
+                        leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = TacticalEmerald) },
+                        onClick = { showOverflowMenu = false; showFieldCraft = true }
                     )
                     DropdownMenuItem(
                         text = { Text("Town Map") },
@@ -1978,16 +2075,28 @@ private fun RegionMapExplorer(
                 brushRadius = paintRadius,
                 canUndo = painterSession.canUndo,
                 canRedo = painterSession.canRedo,
-                onSelectTool = { paintTool = it },
+                onSelectTool = { paintTool = it; paintLineStart = null },
                 onSelectBiome = { paintBiome = it },
                 onCycleRadius = { paintRadius = (paintRadius + 1) % 3 },
                 onUndo = {
+                    paintLineStart = null
                     val dirty = painterSession.undo(region)
-                    if (dirty.isNotEmpty()) paintRevision++
+                    if (dirty.isNotEmpty()) {
+                        if (!region.fogOfWar.contentEquals(localFog)) {
+                            commitExplorationDirty(region.fogOfWar.copyOf(), partyX, partyY, 0, 0, region.width - 1, region.height - 1)
+                        }
+                        paintRevision++
+                    }
                 },
                 onRedo = {
+                    paintLineStart = null
                     val dirty = painterSession.redo(region)
-                    if (dirty.isNotEmpty()) paintRevision++
+                    if (dirty.isNotEmpty()) {
+                        if (!region.fogOfWar.contentEquals(localFog)) {
+                            commitExplorationDirty(region.fogOfWar.copyOf(), partyX, partyY, 0, 0, region.width - 1, region.height - 1)
+                        }
+                        paintRevision++
+                    }
                 },
                 onSave = {
                     val nextRev = paintRevision + 1
@@ -1998,9 +2107,13 @@ private fun RegionMapExplorer(
                 onReset = {
                     onResetPainterOverride()
                     showPainter = false
+                    paintLineStart = null
+                    paintReticleTile = null
                 },
-                onClose = { showPainter = false },
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                onClose = { showPainter = false; paintLineStart = null; paintReticleTile = null },
+                paintShape = paintShape,
+                onSelectShape = { paintShape = it; paintLineStart = null },
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
 
@@ -2074,13 +2187,19 @@ private fun RegionMapExplorer(
             val tileH = drawH / region.height
 
             val focusTile: (Int, Int, Float) -> Unit = { tx, ty, targetScale ->
-                val dw = baseDrawW * targetScale
-                val dh = baseDrawH * targetScale
-                scale = targetScale
-                pan = Offset(
-                    -((tx + 0.5f) / region.width - 0.5f) * dw,
-                    -((ty + 0.5f) / region.height - 0.5f) * dh
+                val next = AtlasCameraMath.focusTileTransform(
+                    tileX = tx,
+                    tileY = ty,
+                    regionWidth = region.width,
+                    regionHeight = region.height,
+                    targetScale = targetScale,
+                    baseDrawW = baseDrawW,
+                    baseDrawH = baseDrawH,
+                    viewW = viewW,
+                    viewH = viewH
                 )
+                scale = next.scale
+                pan = Offset(next.panX, next.panY)
             }
             val visNormLeft = (-imgLeft / drawW).coerceIn(0f, 1f)
             val visNormTop = (-imgTop / drawH).coerceIn(0f, 1f)
@@ -2110,8 +2229,8 @@ private fun RegionMapExplorer(
             LaunchedEffect(neededChunks) { visibleChunkCoords = neededChunks }
 
             LaunchedEffect(pendingFocusTile) {
-                val target = pendingFocusTile ?: return@LaunchedEffect
-                focusTile(target.first, target.second, 2.2f)
+                val (tx, ty, targetZoom) = pendingFocusTile ?: return@LaunchedEffect
+                focusTile(tx, ty, targetZoom)
                 pendingFocusTile = null
             }
 
@@ -2138,25 +2257,39 @@ private fun RegionMapExplorer(
             val latestTeamTokens by rememberUpdatedState(teamTokens)
             val latestSelectedTeamId by rememberUpdatedState(selectedTeamId)
             val latestTeamNames by rememberUpdatedState(teamNamesById)
+            val latestShowPainter by rememberUpdatedState(showPainter)
+            val latestPaintTool by rememberUpdatedState(paintTool)
+            val latestPaintShape by rememberUpdatedState(paintShape)
+            val latestPaintLineStart by rememberUpdatedState(paintLineStart)
+            val latestPaintBiome by rememberUpdatedState(paintBiome)
+            val latestPaintRadius by rememberUpdatedState(paintRadius)
+            val latestLocalFog by rememberUpdatedState(localFog)
 
             // Layer 1 & 2: Opaque Full-Region Base + Seamless Edge-Snapped Chunks + Dirty-Rect Fog
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(region.id, viewW, viewH) {
+                    .pointerInput(region.id, viewW, viewH, baseDrawW, baseDrawH) {
                         detectTransformGestures { centroid, gesturePan, zoomChange, _ ->
-                            val curScale = latestScale
-                            val curPan = latestPan
-                            val newScale = (curScale * zoomChange).coerceIn(1f, 6.5f)
-                            val appliedZoom = newScale / curScale
-                            val nextPan = (curPan - centroid) * appliedZoom + centroid + gesturePan
-                            val maxPanX = (baseDrawW * (newScale - 1f) * 0.65f) + viewW * 0.25f
-                            val maxPanY = (baseDrawH * (newScale - 1f) * 0.65f) + viewH * 0.25f
-                            scale = newScale
-                            pan = Offset(nextPan.x.coerceIn(-maxPanX, maxPanX), nextPan.y.coerceIn(-maxPanY, maxPanY))
+                            val next = AtlasCameraMath.applyPinchPan(
+                                curScale = latestScale,
+                                curPanX = latestPan.x,
+                                curPanY = latestPan.y,
+                                centroidX = centroid.x,
+                                centroidY = centroid.y,
+                                gesturePanX = gesturePan.x,
+                                gesturePanY = gesturePan.y,
+                                zoomChange = zoomChange,
+                                baseDrawW = baseDrawW,
+                                baseDrawH = baseDrawH,
+                                viewW = viewW,
+                                viewH = viewH
+                            )
+                            scale = next.scale
+                            pan = Offset(next.panX, next.panY)
                         }
                     }
-                    .pointerInput(region.id, visiblePins, toolMode, fogRevealMode, fogBrushRadius, partyX, partyY, outbreaks, rulerPoints, ecologyMap, showPainter, paintTool, paintBiome, paintRadius, localFog, activeLayer, workingRegion, world, allPokemon, teamTokens, selectedTeamId) {
+                    .pointerInput(region.id, visiblePins, toolMode, fogRevealMode, fogBrushRadius, partyX, partyY, outbreaks, rulerPoints, ecologyMap, activeLayer, workingRegion, world, allPokemon, teamTokens, selectedTeamId) {
                         detectTapGestures { tap ->
                             val curLeft = latestImgLeft
                             val curTop = latestImgTop
@@ -2169,11 +2302,40 @@ private fun RegionMapExplorer(
                             val phase = liveActorPhase.floatValue
                             val tx = ((tap.x - curLeft) / curTileW).toInt()
                             val ty = ((tap.y - curTop) / curTileH).toInt()
-                            if (showPainter && curLayer == AtlasMapLayer.SURFACE && region.inBounds(tx, ty)) {
-                                val dirty = painterSession.applyStroke(region, tx, ty, paintRadius, paintTool, paintBiome)
+                            if (latestShowPainter && curLayer == AtlasMapLayer.SURFACE && region.inBounds(tx, ty)) {
+                                val curTool = latestPaintTool
+                                val curShape = latestPaintShape
+                                val curBiome = latestPaintBiome
+                                val curRadius = latestPaintRadius
+                                val isFogTool = curTool == com.example.domain.MapPaintTool.FOG_CLEAR ||
+                                    curTool == com.example.domain.MapPaintTool.FOG_HIDE
+                                if (isFogTool && latestLocalFog.size == region.fogOfWar.size) {
+                                    latestLocalFog.copyInto(region.fogOfWar)
+                                }
+                                paintReticleTile = tx to ty
+                                val dirty = when (curShape) {
+                                    com.example.domain.MapPaintShape.BRUSH ->
+                                        painterSession.applyStroke(region, tx, ty, curRadius, curTool, curBiome)
+                                    com.example.domain.MapPaintShape.FILL ->
+                                        painterSession.applyFloodFill(region, tx, ty, curTool, curBiome)
+                                    com.example.domain.MapPaintShape.LINE -> {
+                                        val start = latestPaintLineStart
+                                        if (start == null) {
+                                            paintLineStart = tx to ty
+                                            onShowMessage("Line start ($tx,$ty) — tap end tile")
+                                            emptySet()
+                                        } else {
+                                            paintLineStart = null
+                                            painterSession.applyLineStroke(region, start.first, start.second, tx, ty, curRadius.coerceAtMost(1), curTool, curBiome)
+                                        }
+                                    }
+                                }
                                 if (dirty.isNotEmpty()) {
+                                    if (isFogTool || !region.fogOfWar.contentEquals(latestLocalFog)) {
+                                        commitExplorationDirty(region.fogOfWar.copyOf(), partyX, partyY, 0, 0, region.width - 1, region.height - 1)
+                                    }
                                     paintRevision++
-                                    onShowMessage("Painted ${paintTool.label} at ($tx,$ty)")
+                                    onShowMessage("Painted ${curTool.label} (${curShape.label}) at ($tx,$ty)")
                                 }
                                 return@detectTapGestures
                             }
@@ -2203,7 +2365,7 @@ private fun RegionMapExplorer(
                                         return@detectTapGestures
                                     }
                                     if (region.inBounds(tx, ty)) {
-                                        val plan = WorldTravelPlanner.planRoute(workingRegion, partyX, partyY, tx, ty)
+                                        val plan = WorldTravelPlanner.planRoute(workingRegion, partyX, partyY, tx, ty, weather = effectiveWeather)
                                         if (plan != null) {
                                             activePlan = plan
                                             planStepIdx = 0
@@ -2415,15 +2577,88 @@ private fun RegionMapExplorer(
                 teamNamesById = teamNamesById
             )
 
+            // Layer 3.5: Custom Routes, Territory Zones, Migrations, Breadcrumbs, Campsites, Quick Notes, Reticle & Line Anchor
+            if (activeLayer == AtlasMapLayer.SURFACE && (!regionOverlays.isEmpty || (showMigrations && ecologyMap.migrationSegments.isNotEmpty()) || (showPainter && (paintReticleTile != null || paintLineStart != null)))) {
+                AtlasOverlayCanvasLayer(
+                    overlays = regionOverlays,
+                    imgLeft = imgLeft,
+                    imgTop = imgTop,
+                    tileW = tileW,
+                    tileH = tileH,
+                    showTerritories = showTerritoryZones,
+                    showRoutes = showCustomRoutes,
+                    showBreadcrumbs = showBreadcrumbs,
+                    showCampsites = showCampsites,
+                    showNotes = showFieldNotes,
+                    paintReticleTile = if (showPainter) paintReticleTile else null,
+                    paintReticleRadius = paintRadius,
+                    paintLineStartTile = if (showPainter) paintLineStart else null,
+                    migrationSegments = ecologyMap.migrationSegments,
+                    showMigrations = showMigrations
+                )
+            }
+
+            // Layer 3.55: Zero-alloc Weather Particles, Faction Borders, Natural Wonders, Events, Moving Herds & Pantheon Auras
+            if (activeLayer == AtlasMapLayer.SURFACE) {
+                AtlasLivingFxLayer(
+                    imgLeft = imgLeft,
+                    imgTop = imgTop,
+                    tileW = tileW,
+                    tileH = tileH,
+                    phaseState = liveActorPhase,
+                    weather = effectiveWeather,
+                    timeOfDay = clock.timeOfDay,
+                    season = activeSeason,
+                    wonders = regionWonders,
+                    events = activeWorldEvents,
+                    factionBorders = factionBorders,
+                    corridors = ecologyMap.migrationCorridors,
+                    pantheonPins = pantheonAuraPins,
+                    showWonders = showWonders,
+                    showFactionBorders = showFactionBorders,
+                    showWeatherFx = showWeatherFx,
+                    ecoLite = perfProfile.effectiveTierName == "Eco Lite",
+                    reducedMotion = reducedMotion
+                )
+            }
+
+            // Layer 3.6: Zoom-adaptive Pin Cluster Badges (wide zoom only, splits smoothly on tap)
+            if (activeLayer == AtlasMapLayer.SURFACE && enablePinClustering && scale < 1.95f && visiblePins.size >= 4) {
+                val clusters = remember(visiblePins, tileW, tileH, imgLeft, imgTop, scale) {
+                    com.example.domain.AtlasPinClusterer.cluster(
+                        pins = visiblePins,
+                        tileW = tileW,
+                        tileH = tileH,
+                        imgLeft = imgLeft,
+                        imgTop = imgTop,
+                        scale = scale,
+                        cellPx = 64f,
+                        splitThresholdScale = 1.95f
+                    ).filterIsInstance<com.example.domain.AtlasPinClusterItem.Cluster>()
+                }
+                clusters.forEach { cluster ->
+                    AtlasPinClusterBadge(
+                        cluster = cluster,
+                        onClick = {
+                            focusTile(
+                                cluster.centerTileX.toInt().coerceIn(0, region.width - 1),
+                                cluster.centerTileY.toInt().coerceIn(0, region.height - 1),
+                                (scale + 1.0f).coerceIn(2.15f, 3.6f)
+                            )
+                        }
+                    )
+                }
+            }
+
             // Floating HUD: Pixel Compass Rose + Dynamic Scale Bar (shifts right when D-pad is active)
             val dpadVisible = manualControlEnabled && activePlan == null && toolMode != AtlasToolMode.RULER
             CompassRoseAndScaleBar(
                 tileScreenPx = tileW,
                 artStyle = artStyle,
                 modifier = if (dpadVisible) {
-                    Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 10.dp)
+                    Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp)
                 } else {
-                    Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 74.dp)
+                    Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 10.dp)
                 }
             )
 
@@ -2443,7 +2678,7 @@ private fun RegionMapExplorer(
                 onTapNormalized = { nx, ny ->
                     focusTile((nx * region.width).toInt().coerceIn(0, region.width - 1), (ny * region.height).toInt().coerceIn(0, region.height - 1), scale.coerceAtLeast(1.8f))
                 },
-                modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
                 teamTokens = teamTokens,
                 selectedTeamId = selectedTeamId
             )
@@ -2546,7 +2781,7 @@ private fun RegionMapExplorer(
                     summary = rulerSummary,
                     onConvertToRoute = {
                         val dest = rulerPoints.lastOrNull() ?: return@RulerMeasurementBar
-                        val plan = WorldTravelPlanner.planRoute(workingRegion, partyX, partyY, dest.x, dest.y)
+                        val plan = WorldTravelPlanner.planRoute(workingRegion, partyX, partyY, dest.x, dest.y, weather = effectiveWeather)
                         if (plan != null) {
                             activePlan = plan
                             planStepIdx = 0
@@ -2584,7 +2819,7 @@ private fun RegionMapExplorer(
                                         color = IceWhite
                                     )
                                     Text(
-                                        "Cost ${String.format("%.1f", plan.totalMoveCost)} · ${plan.dangerRating}${if (plan.usesWater) " · Sea Crossing" else ""}",
+                                        "Cost ${String.format("%.1f", plan.totalMoveCost)} · ${plan.rationsRequired} Rations · ~${plan.expectedEncounters} Enc · ${plan.dangerRating}${if (plan.campStops.isNotEmpty()) " · ${plan.campStops.size} Camp" else ""}${if (plan.usesWater) " · Sea" else ""}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when (plan.dangerRating) {
                                             "Perilous" -> SensorCrimson
@@ -2890,7 +3125,7 @@ private fun RegionMapExplorer(
         // Bottom Mode Dock (PAD / FLY / Inspect / Travel / Ruler / Fog / Pin)
         Surface(color = TacticalSurface, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -3012,7 +3247,7 @@ private fun RegionMapExplorer(
             onJumpToQuest = { q ->
                 showQuestBoard = false
                 activeLayer = q.targetLayer
-                pendingFocusTile = q.targetX to q.targetY
+                pendingFocusTile = Triple(q.targetX, q.targetY, 2.4f)
                 onShowMessage("Focused ${q.title} (${q.targetLayer.shortLabel})")
             },
             onBattleTarget = { id, lv ->
@@ -3077,7 +3312,7 @@ private fun RegionMapExplorer(
                 onJumpPortal = { p ->
                     inspectedLayerTile = null
                     activeLayer = p.toLayer
-                    pendingFocusTile = p.tileX to p.tileY
+                    pendingFocusTile = Triple(p.tileX, p.tileY, 2.3f)
                     onShowMessage("Returned to ${p.toLayer.label}")
                 },
                 onBattleEncounter = { id, lv ->
@@ -3100,7 +3335,7 @@ private fun RegionMapExplorer(
             weather = effectiveWeather,
             onBoardFerry = { dx, dy ->
                 moveSelectedToken(dx, dy, revealRadius = 4)
-                pendingFocusTile = dx to dy
+                pendingFocusTile = Triple(dx, dy, 2.2f)
                 onShowMessage("Ferry docked! ${teamNamesById[selectedTeamId] ?: "Party"} arrived at port.")
             },
             onSendToArena = onSendEncounterToArena,
@@ -3213,17 +3448,17 @@ private fun RegionMapExplorer(
                 when {
                     hit.matchingZones.isNotEmpty() -> {
                         val z = hit.matchingZones.first()
-                        pendingFocusTile = z.centroidX.toInt() to z.centroidY.toInt()
+                        pendingFocusTile = Triple(z.centroidX.toInt(), z.centroidY.toInt(), 2.0f)
                         onShowMessage("Found ${p.displayName} in ${hit.totalHits} habitat/spot(s)")
                     }
                     hit.matchingShrines.isNotEmpty() -> {
                         val s = hit.matchingShrines.first()
-                        pendingFocusTile = s.tileX to s.tileY
+                        pendingFocusTile = Triple(s.tileX, s.tileY, 2.5f)
                         onShowMessage("${p.displayName} shrine located at ${s.title}")
                     }
                     hit.matchingRoamers.isNotEmpty() -> {
                         val r = hit.matchingRoamers.first()
-                        pendingFocusTile = r.tileX to r.tileY
+                        pendingFocusTile = Triple(r.tileX, r.tileY, 2.4f)
                         onShowMessage("${p.displayName} is roaming nearby!")
                     }
                     else -> onShowMessage("No sightings of ${p.displayName} in ${region.name}")
@@ -3231,6 +3466,36 @@ private fun RegionMapExplorer(
             },
             onClearFilter = { finderPokemon = null },
             onDismiss = { showSpeciesFinder = false }
+        )
+    }
+
+    if (showFieldCraft) {
+        AtlasFieldCraftDialog(
+            overlays = regionOverlays,
+            partyX = partyX,
+            partyY = partyY,
+            partyTeamId = selectedTeamId,
+            currentBiome = workingRegion.biomeAt(partyX, partyY),
+            regionPins = regionPins,
+            showRoutes = showCustomRoutes,
+            showTerritories = showTerritoryZones,
+            showBreadcrumbs = showBreadcrumbs,
+            showCampsites = showCampsites,
+            showNotes = showFieldNotes,
+            enableClustering = enablePinClustering,
+            onToggleRoutes = { showCustomRoutes = !showCustomRoutes },
+            onToggleTerritories = { showTerritoryZones = !showTerritoryZones },
+            onToggleBreadcrumbs = { showBreadcrumbs = !showBreadcrumbs },
+            onToggleCampsites = { showCampsites = !showCampsites },
+            onToggleNotes = { showFieldNotes = !showFieldNotes },
+            onToggleClustering = { enablePinClustering = !enablePinClustering },
+            onUpdateOverlays = { next, msg ->
+                regionOverlays = next
+                com.example.data.AtlasOverlayStore.save(context, region.id, next)
+                onShowMessage(msg)
+            },
+            onFocusTile = { tx, ty, zoom -> pendingFocusTile = Triple(tx, ty, zoom) },
+            onDismiss = { showFieldCraft = false }
         )
     }
 
@@ -3283,6 +3548,13 @@ private fun RegionMapExplorer(
 
     editingPin?.let { (pin, isNew) ->
         val canExplore = pin.category in setOf(TtrpgPinCategory.DUNGEON, TtrpgPinCategory.SHRINE, TtrpgPinCategory.LEAGUE, TtrpgPinCategory.DANGER)
+        val pantheonSummary = remember(pin.id, world.pins, world.gmNotes) {
+            val setId = com.example.domain.LegendaryPantheonEngine.extractSetId(pin)
+            if (setId != null) {
+                com.example.domain.LegendaryPantheonEngine.buildPantheonSummaries(world)
+                    .firstOrNull { it.def.id == setId }
+            } else null
+        }
         PinEditorDialog(
             initialPin = pin,
             isNew = isNew,
@@ -3296,6 +3568,15 @@ private fun RegionMapExplorer(
                     activeDungeon = DungeonGenerator.generateDungeon(pin, workingRegion, allPokemon, world.allowedGenerations)
                 }
             } else null,
+            pantheonSummary = pantheonSummary,
+            onJumpToSibling = { targetRegionId, tx, ty ->
+                editingPin = null
+                if (targetRegionId == region.id) {
+                    pendingFocusTile = Triple(tx, ty, 2.3f)
+                } else {
+                    onSailToRegion(targetRegionId)
+                }
+            },
             onDismiss = { editingPin = null }
         )
     }
@@ -3335,6 +3616,8 @@ private fun RegionMapExplorer(
         onConsumeFieldItem = onConsumeFieldItem,
         onResetGroupNames = onResetGroupNames,
         onToggleGmInfiniteMoney = onToggleGmInfiniteMoney,
-        onGrantDollars = onGrantDollars
+        onGrantDollars = onGrantDollars,
+        activeSeason = activeSeason,
+        isFestivalActive = activeWorldEvents.any { it.kind == com.example.domain.WorldEventKind.FESTIVAL }
     )
 }

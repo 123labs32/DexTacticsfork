@@ -19,7 +19,10 @@ data class HabitatZone(
     val commonRoster: List<PokemonSummary>,
     val uncommonRoster: List<PokemonSummary>,
     val rareRoster: List<PokemonSummary>,
-    val neighborIds: Set<Int>
+    val neighborIds: Set<Int>,
+    val microClimate: ZoneMicroClimate? = null,
+    val foodChain: FoodChainSummary? = null,
+    val warnings: List<String> = emptyList()
 ) {
     val allSpeciesIds: Set<Int> by lazy {
         val out = HashSet<Int>(commonRoster.size + uncommonRoster.size + rareRoster.size)
@@ -36,7 +39,10 @@ class RegionEcologyMap(
     val zoneIndexByTile: IntArray,
     val zones: List<HabitatZone>,
     /** Pre-packed tile-coordinate boundary edges [x0, y0, x1, y1, ...] between distinct zones. */
-    val boundarySegments: FloatArray
+    val boundarySegments: FloatArray,
+    val migrationCorridors: List<MigrationCorridor> = emptyList(),
+    /** Pre-packed tile-coordinate migration links [x0, y0, x1, y1, ...] for zero-alloc overlay draw. */
+    val migrationSegments: FloatArray = FloatArray(0)
 ) {
     fun zoneIdAt(x: Int, y: Int): Int {
         if (x !in 0 until width || y !in 0 until height) return -1
@@ -84,6 +90,13 @@ object HabitatZoneEngine {
 
     fun clearCache() {
         synchronized(lock) { cache.clear() }
+    }
+
+    fun invalidateRegion(regionId: String) {
+        val prefix = "${regionId}_"
+        synchronized(lock) {
+            cache.keys.removeAll { it.startsWith(prefix) }
+        }
     }
 
     fun getOrBuild(
@@ -264,21 +277,16 @@ object HabitatZoneEngine {
         val boundaryArr = FloatArray(segList.size)
         for (i in segList.indices) boundaryArr[i] = segList[i]
 
-        // Non-legendary, non-mythical, non-Paradox, non-UB candidate pool for habitat rosters
+        // Single-pass O(W*H) BFS coast & freshwater distance fields (ultra-fast even on EPIC 140x96!)
+        val waterFields = HabitatThinker.computeSpatialFields(region)
         val nonLegPool = PokemonEcologyEngine.usableNonLegendaryPool(allPokemon, allowedGens)
+        val profileCache = HashMap<Int, SpeciesProfile>(nonLegPool.size * 2)
+        nonLegPool.forEach { profileCache[it.id] = PokemonTaxonomy.classify(it) }
         val usedNames = HashSet<String>()
         val globalUsage = HashMap<Int, Int>()
         val isIsolatedRegion = region.silhouette == RegionSilhouette.ATOLL_RING ||
             region.silhouette == RegionSilhouette.TWIN_ISLANDS ||
             region.climate == RegionClimateBias.ARCHIPELAGO
-        val absLatDeg = when (region.climate) {
-            RegionClimateBias.ALPINE -> 52f
-            RegionClimateBias.TROPICAL -> 10f
-            RegionClimateBias.ARID -> 24f
-            RegionClimateBias.VOLCANIC -> 20f
-            RegionClimateBias.ARCHIPELAGO -> 16f
-            RegionClimateBias.TEMPERATE -> 34f
-        }
         val refX = region.partyX.coerceIn(0, w - 1)
         val refY = region.partyY.coerceIn(0, h - 1)
         val maxDiag = kotlin.math.hypot(w.toDouble(), h.toDouble()).toFloat().coerceAtLeast(1f)
@@ -289,10 +297,13 @@ object HabitatZoneEngine {
             val cnt = finalCounts[zId].coerceAtLeast(1)
             val cx = finalSumX[zId].toFloat() / cnt
             val cy = finalSumY[zId].toFloat() / cnt
+            val cxi = cx.toInt().coerceIn(0, w - 1)
+            val cyi = cy.toInt().coerceIn(0, h - 1)
+            val cIdx = cyi * w + cxi
             val zoneSeed = region.seed xor ((zId.toLong() + 1L) * 0x1E3779B97F4A7C15L) xor biome.ordinal.toLong()
             val name = pickZoneName(biome, zoneSeed, usedNames, zId)
             val distNorm = (kotlin.math.hypot((cx - refX).toDouble(), (cy - refY).toDouble()).toFloat() / (maxDiag * 0.72f)).coerceIn(0f, 1f)
-            val elev = region.elevationAt(cx.toInt().coerceIn(0, w - 1), cy.toInt().coerceIn(0, h - 1))
+            val elev = region.elevationAt(cxi, cyi)
             val biomeDiffBoost = when (biome) {
                 TtrpgBiome.VICTORY_PASS -> 0.30f
                 TtrpgBiome.DEEP_OCEAN, TtrpgBiome.VOLCANIC_CALDERA, TtrpgBiome.SNOW_ALPINE, TtrpgBiome.ANCIENT_RUINS -> 0.22f
@@ -300,16 +311,25 @@ object HabitatZoneEngine {
                 else -> 0f
             }
             val difficulty = (distNorm * 0.72f + (elev / 100f) * 0.16f + biomeDiffBoost).coerceIn(0f, 1f)
+            val localLat = HabitatThinker.localLatitudeDeg(region.climate, cy / h.coerceAtLeast(1).toFloat())
+            val micro = ZoneMicroClimate(
+                localAbsLatDeg = localLat,
+                avgElevation = elev,
+                minCoastDist = waterFields.coastDist[cIdx],
+                nearRiverOrLake = waterFields.freshWaterDist[cIdx] <= 2,
+                difficultyFromTown = difficulty
+            )
             val (common, uncommon, rare) = buildZoneRosters(
                 nonLegPool = nonLegPool,
+                profileCache = profileCache,
                 biome = biome,
                 seed = zoneSeed,
                 tileDifficulty = difficulty,
-                absLatDeg = absLatDeg,
-                elevation = elev,
+                microClimate = micro,
                 isIsolatedIsland = isIsolatedRegion,
                 globalUsage = globalUsage
             )
+            val (foodChain, warnings) = HabitatThinker.analyzeFoodChainAndWarnings(common + uncommon + rare, micro)
             zones.add(
                 HabitatZone(
                     id = zId,
@@ -321,44 +341,53 @@ object HabitatZoneEngine {
                     commonRoster = common,
                     uncommonRoster = uncommon,
                     rareRoster = rare,
-                    neighborIds = neighborSets[zId]
+                    neighborIds = neighborSets[zId],
+                    microClimate = micro,
+                    foodChain = foodChain,
+                    warnings = warnings
                 )
             )
         }
 
+        val (migrations, migrationSegs) = HabitatThinker.buildMigrationCorridors(zones)
         return RegionEcologyMap(
             width = w,
             height = h,
             zoneIndexByTile = zoneIds,
             zones = zones,
-            boundarySegments = boundaryArr
+            boundarySegments = boundaryArr,
+            migrationCorridors = migrations,
+            migrationSegments = migrationSegs
         )
     }
 
     private fun buildZoneRosters(
         nonLegPool: List<PokemonSummary>,
+        profileCache: Map<Int, SpeciesProfile>,
         biome: TtrpgBiome,
         seed: Long,
         tileDifficulty: Float,
-        absLatDeg: Float,
-        elevation: Int,
+        microClimate: ZoneMicroClimate,
         isIsolatedIsland: Boolean,
         globalUsage: MutableMap<Int, Int>
     ): Triple<List<PokemonSummary>, List<PokemonSummary>, List<PokemonSummary>> {
         val scored = nonLegPool.mapNotNull { p ->
             val baseAff = PokemonEcologyEngine.biomeAffinity(p.types, p.id, biome)
             if (baseAff <= 0) return@mapNotNull null
-            val prof = PokemonTaxonomy.classify(p)
+            val prof = profileCache[p.id] ?: PokemonTaxonomy.classify(p)
             if (!prof.tier.wildAllowed) return@mapNotNull null
-            val env = PokemonTaxonomy.environmentBonus(prof, p.types, absLatDeg, elevation, isIsolatedIsland, WorldSeason.SPRING)
+            val env = PokemonTaxonomy.environmentBonus(
+                prof, p.types, microClimate.localAbsLatDeg, microClimate.avgElevation, isIsolatedIsland, WorldSeason.SPRING
+            )
+            val micro = HabitatThinker.microClimateBonus(p.types, prof, microClimate, biome)
             // Anti-repetition cooldown across zones so neighboring territories don't clone rosters
             val repeats = globalUsage[p.id] ?: 0
             val diversityDiv = 1f + repeats * 0.9f
-            val finalWeight = ((baseAff + env) / diversityDiv).toInt().coerceAtLeast(1)
+            val finalWeight = ((baseAff + env + micro) / diversityDiv).toInt().coerceAtLeast(1)
             Triple(p, prof, finalWeight)
         }.ifEmpty {
             nonLegPool.mapNotNull { p ->
-                val prof = PokemonTaxonomy.classify(p)
+                val prof = profileCache[p.id] ?: PokemonTaxonomy.classify(p)
                 if (!prof.tier.wildAllowed) null else Triple(p, prof, 1)
             }
         }

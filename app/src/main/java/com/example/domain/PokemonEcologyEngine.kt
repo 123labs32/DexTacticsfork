@@ -210,6 +210,8 @@ object PokemonEcologyEngine {
             if (prof.familyRoot in usedFamilies && rarity != "Outbreak") return
             usedIds.add(p.id)
             usedFamilies.add(prof.familyRoot)
+            val reason = HabitatThinker.explainPlacement(p, prof, zone.biome, zone.microClimate, timeOfDay, weather, season)
+            val tags = HabitatThinker.nicheTagsFor(p.types, prof)
             result.add(
                 EncounterSlot(
                     pokemonId = p.id,
@@ -219,7 +221,10 @@ object PokemonEcologyEngine {
                     weight = weight,
                     minLevel = minL,
                     maxLevel = maxL,
-                    generation = generationOf(p.id)
+                    generation = generationOf(p.id),
+                    ecologyReason = reason,
+                    nicheTags = tags,
+                    trophicRole = prof.role.name.lowercase().replaceFirstChar { it.uppercase() }
                 )
             )
         }

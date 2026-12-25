@@ -12,7 +12,7 @@ Built with **Kotlin**, **Jetpack Compose**, **Material 3** (Warm Paper Day & Twi
 [![Compose BOM](https://img.shields.io/badge/Compose_BOM-2026.06.01-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Room](https://img.shields.io/badge/Room_DB-v14_(30_Tables)-4CAF50)](https://developer.android.com/training/data-storage/room)
 [![SDK](https://img.shields.io/badge/API-23%E2%80%9337-0284C7)](https://developer.android.com/tools/releases/platforms)
-[![Tests](https://img.shields.io/badge/Unit_%26_Robolectric-31_Suites-10B981)](#testing)
+[![Tests](https://img.shields.io/badge/Unit_%26_Robolectric-36_Suites-10B981)](#testing)
 
 </div>
 

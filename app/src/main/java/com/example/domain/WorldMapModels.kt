@@ -55,10 +55,11 @@ enum class HabitatGroup(val displayName: String) {
 }
 
 enum class RegionSizePreset(val label: String, val width: Int, val height: Int) {
-    COMPACT("Compact 36×24", 36, 24),
-    STANDARD("Standard 52×36", 52, 36),
-    LARGE("Large 68×48", 68, 48),
-    HUGE("Huge 84×60", 84, 60)
+    COMPACT("Compact 44×30", 44, 30),
+    STANDARD("Standard 64×46", 64, 46),
+    LARGE("Large 88×62", 88, 62),
+    HUGE("Huge 112×78", 112, 78),
+    EPIC("Epic 140×96", 140, 96)
 }
 
 enum class RegionSilhouette(val label: String) {
@@ -274,9 +275,25 @@ object FogMask {
         points: List<Pair<Int, Int>>,
         radius: Int = 2
     ): ByteArray {
-        var next = if (source.size == width * height) source.copyOf() else ByteArray(width * height)
-        points.forEach { (px, py) ->
-            next = paintCircle(next, width, height, px, py, radius, reveal = true)
+        val next = if (source.size == width * height) source.copyOf() else ByteArray(width * height)
+        val rSq = radius * radius
+        for (i in points.indices) {
+            val (px, py) = points[i]
+            val minY = (py - radius).coerceAtLeast(0)
+            val maxY = (py + radius).coerceAtMost(height - 1)
+            val minX = (px - radius).coerceAtLeast(0)
+            val maxX = (px + radius).coerceAtMost(width - 1)
+            for (y in minY..maxY) {
+                val dy = y - py
+                val dySq = dy * dy
+                val row = y * width
+                for (x in minX..maxX) {
+                    val dx = x - px
+                    if (dx * dx + dySq <= rSq) {
+                        next[row + x] = 1
+                    }
+                }
+            }
         }
         return next
     }
@@ -286,7 +303,9 @@ object FogMask {
         var count = 0
         val limit = totalSize.coerceAtMost(mask.size)
         for (i in 0 until limit) if (mask[i].toInt() != 0) count++
-        return ((count * 100f) / totalSize).toInt().coerceIn(0, 100)
+        if (count == 0) return 0
+        if (count >= totalSize) return 100
+        return ((count * 100f) / totalSize).toInt().coerceIn(1, 99)
     }
 }
 
@@ -312,7 +331,10 @@ data class EncounterSlot(
     val weight: Int,
     val minLevel: Int,
     val maxLevel: Int,
-    val generation: Int
+    val generation: Int,
+    val ecologyReason: String = "",
+    val nicheTags: List<String> = emptyList(),
+    val trophicRole: String = ""
 )
 
 data class RolledEncounter(

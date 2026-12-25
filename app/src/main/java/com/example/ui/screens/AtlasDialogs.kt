@@ -302,25 +302,68 @@ fun TileInspectorDialog(
         ) {
             if (habitatZone != null) {
                 com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Connected Habitat · ${habitatZone.tileCount} tiles",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TacticalEmerald
+                                )
+                                Text(
+                                    if (isBorderTile) "Border tile — neighbor species drift in" else "Shared roster across connected terrain",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateMuted
+                                )
+                            }
+                            if (isBorderTile) InfoPill("Border")
+                        }
+                        val mc = habitatZone.microClimate
+                        val fc = habitatZone.foodChain
+                        if (mc != null || fc != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (mc != null) {
+                                    Text(
+                                        mc.summaryLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ScannerCyan,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (fc != null) {
+                                    val chainAccent = when (fc.statusLabel) {
+                                        "Apex-Dominated" -> SensorCrimson
+                                        "Predator-Heavy" -> TacticalAmber
+                                        "Balanced Web" -> TacticalEmerald
+                                        else -> ScannerCyan
+                                    }
+                                    com.example.ui.components.HardwareBadge(
+                                        label = fc.statusLabel,
+                                        accent = chainAccent
+                                    )
+                                }
+                            }
+                        }
+                        habitatZone.warnings.forEach { warning ->
+                            val isCritical = warning.contains("Apex", ignoreCase = true) ||
+                                warning.contains("Predator", ignoreCase = true)
                             Text(
-                                "Connected Habitat · ${habitatZone.tileCount} tiles",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TacticalEmerald
-                            )
-                            Text(
-                                if (isBorderTile) "Border tile — neighbor species drift in" else "Shared roster across connected terrain",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateMuted
+                                text = "! $warning",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isCritical) SensorCrimson else TacticalAmber,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                        if (isBorderTile) InfoPill("Border")
                     }
                 }
             }
@@ -577,7 +620,9 @@ fun TileInspectorDialog(
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateMuted
                 )
+                val slotById = remember(table) { table.associateBy { it.pokemonId } }
                 gen45Slots.forEach { slot ->
+                    val eco = slotById[slot.pokemonId]
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(3.dp))
@@ -594,7 +639,21 @@ fun TileInspectorDialog(
                                 if (slot.isEndemic) com.example.ui.components.HardwareBadge("ENDEMIC", TacticalEmerald)
                                 if (slot.isMigrating) com.example.ui.components.HardwareBadge("MIGR", ScannerCyan)
                             }
-                            Text("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel} · ${slot.rarityLabel}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            val ecoMeta = buildString {
+                                append("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel} · ${slot.rarityLabel}")
+                                if (eco != null && eco.trophicRole.isNotBlank()) append(" · ${eco.trophicRole}")
+                            }
+                            Text(ecoMeta, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            if (eco != null && (eco.ecologyReason.isNotBlank() || eco.nicheTags.isNotEmpty())) {
+                                val detailText = buildString {
+                                    if (eco.ecologyReason.isNotBlank()) append(eco.ecologyReason)
+                                    if (eco.nicheTags.isNotEmpty()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(eco.nicheTags.joinToString(" / "))
+                                    }
+                                }
+                                Text(detailText, style = MaterialTheme.typography.labelSmall, color = ScannerCyan, maxLines = 2)
+                            }
                             Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(TacticalPanel)) {
                                 Box(
                                     modifier = Modifier
@@ -621,9 +680,23 @@ fun TileInspectorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PokemonArtwork(url = artworkUrlFor(slot.pokemonId, shinyMode), contentDescription = slot.displayName, size = 34.dp)
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(slot.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = IceWhite)
-                            Text("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            val ecoMeta = buildString {
+                                append("G${slot.generation} · Lv ${slot.minLevel}–${slot.maxLevel}")
+                                if (slot.trophicRole.isNotBlank()) append(" · ${slot.trophicRole}")
+                            }
+                            Text(ecoMeta, style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                            if (slot.ecologyReason.isNotBlank() || slot.nicheTags.isNotEmpty()) {
+                                val detailText = buildString {
+                                    if (slot.ecologyReason.isNotBlank()) append(slot.ecologyReason)
+                                    if (slot.nicheTags.isNotEmpty()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(slot.nicheTags.joinToString(" / "))
+                                    }
+                                }
+                                Text(detailText, style = MaterialTheme.typography.labelSmall, color = ScannerCyan, maxLines = 2)
+                            }
                         }
                         Box(
                             modifier = Modifier.clip(RoundedCornerShape(6.dp))
@@ -668,6 +741,8 @@ fun PinEditorDialog(
     onOpenPokemon: (Int) -> Unit,
     onBattlePokemon: (Int, Int) -> Unit,
     onExploreDungeon: (() -> Unit)? = null,
+    pantheonSummary: com.example.domain.PantheonSetSummary? = null,
+    onJumpToSibling: ((regionId: String, tx: Int, ty: Int) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var title by remember(initialPin.id) { mutableStateOf(initialPin.title) }
@@ -717,6 +792,81 @@ fun PinEditorDialog(
                             }
                             TextButton(onClick = { onOpenPokemon(linkedId) }) { Text("Dex") }
                             TextButton(onClick = { onBattlePokemon(linkedId, level) }) { Text("Fight", color = SensorCrimson) }
+                        }
+                    }
+                }
+
+                if (pantheonSummary != null) {
+                    com.example.ui.components.LcdWell(
+                        modifier = Modifier.fillMaxWidth().testTag("atlas_pantheon_set_card")
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    pantheonSummary.def.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TacticalAmber
+                                )
+                                com.example.ui.components.HardwareBadge(
+                                    label = "${pantheonSummary.discoveredCount}/${pantheonSummary.totalSubordinates} FOUND",
+                                    accent = if (pantheonSummary.discoveredCount >= pantheonSummary.totalSubordinates) TacticalEmerald else ScannerCyan,
+                                    numeric = true
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                pantheonSummary.placedMembers.forEach { member ->
+                                    val isCurrent = member.pinId == initialPin.id
+                                    FilterChip(
+                                        selected = isCurrent,
+                                        onClick = {
+                                            onJumpToSibling?.invoke(member.regionId, member.tileX, member.tileY)
+                                        },
+                                        label = {
+                                            Text(
+                                                "${if (member.discovered) "Found" else "Unfound"} · ${member.displayName}",
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+                            pantheonSummary.placedMaster?.let { master ->
+                                val sealStatus = if (pantheonSummary.isMasterUnlocked) {
+                                    "Master Unlocked: ${master.displayName}"
+                                } else {
+                                    "Master Sealed: ${master.displayName} (discover all ${pantheonSummary.totalSubordinates})"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        sealStatus,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (pantheonSummary.isMasterUnlocked) TacticalEmerald else TacticalAmber,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (onJumpToSibling != null && master.pinId != initialPin.id) {
+                                        TextButton(
+                                            onClick = { onJumpToSibling(master.regionId, master.tileX, master.tileY) },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Locate", color = ScannerCyan)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

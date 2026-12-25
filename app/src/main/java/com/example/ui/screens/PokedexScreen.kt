@@ -138,26 +138,31 @@ fun PokedexScreen(
     var headerVisible by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val gridState = rememberLazyGridState()
-    val firstVisible by remember { derivedStateOf { gridState.firstVisibleItemIndex } }
-    LaunchedEffect(firstVisible, pokemonList.size, shinyMode) {
+    val prefetchBucket by remember { derivedStateOf { gridState.firstVisibleItemIndex / 6 } }
+    val prefetchWindow = remember(context) {
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val lowRam = runCatching { am?.isLowRamDevice ?: false }.getOrDefault(false)
+        if (lowRam) 10 else 16
+    }
+    LaunchedEffect(prefetchBucket, pokemonList.size, shinyMode) {
         if (pokemonList.isNotEmpty()) {
-            val start = (firstVisible + 6).coerceAtMost(pokemonList.lastIndex)
-            val end = (start + 18).coerceAtMost(pokemonList.size)
+            val baseIdx = prefetchBucket * 6
+            val start = (baseIdx + 6).coerceAtMost(pokemonList.lastIndex)
+            val end = (start + prefetchWindow).coerceAtMost(pokemonList.size)
             if (end > start) {
                 val ids = pokemonList.subList(start, end).map { it.id }
                 SpriteRequestFactory.prefetchIds(context, ids, shinyMode, SpriteRequestFactory.SizeBucket.CARD)
             }
         }
     }
-    LaunchedEffect(
-        gridState.firstVisibleItemIndex,
-        gridState.firstVisibleItemScrollOffset,
-        gridState.canScrollForward,
-        gridState.canScrollBackward
-    ) {
-        if ((!gridState.canScrollForward && !gridState.canScrollBackward) ||
-            (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 24)
-        ) {
+    val shouldRevealHeader by remember {
+        derivedStateOf {
+            (!gridState.canScrollForward && !gridState.canScrollBackward) ||
+                (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset < 24)
+        }
+    }
+    LaunchedEffect(shouldRevealHeader) {
+        if (shouldRevealHeader) {
             headerVisible = true
         }
     }

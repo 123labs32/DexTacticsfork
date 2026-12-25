@@ -573,6 +573,7 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
         onUseBagMedicineOnTeam = viewModel::useBagMedicineOnTeam,
         onConsumeFieldItem = viewModel::consumeBagFieldItem,
         onRerollWorldNames = viewModel::rerollWorldNames,
+        onRebuildWorldEcology = viewModel::rebuildWorldEcology,
         onResetGroupNames = viewModel::resetGroupNamesForWorld,
         onToggleGmInfiniteMoney = viewModel::setGmInfiniteMoney,
         onGrantDollars = { amt -> viewModel.grantPokeDollars(amt, "Atlas Party") }

@@ -157,4 +157,81 @@ object TownDistrictEngine {
         }
         return out
     }
+
+    data class SeasonalMartBargain(
+        val itemName: String,
+        val originalPrice: Int,
+        val salePrice: Int,
+        val tag: String
+    )
+
+    data class RivalEncounterBlueprint(
+        val rivalName: String,
+        val title: String,
+        val quote: String,
+        val prizeDollars: Int,
+        val roster: List<LeaderPokemonSlot>
+    )
+
+    fun districtPersonality(pin: TtrpgPin, seed: Long): String {
+        val traits = listOf(
+            "Lantern-lit streets bustling with trainers swapping battle stories.",
+            "Sea-salted air carries bell chimes from the harbor watchtower.",
+            "Terraced wooden roofs overlook flower boxes and quiet tea stalls.",
+            "Stone arches hold brass plaques honoring past League champions.",
+            "Smoky smithy lanterns and berry carts crowd the central square.",
+            "Wind-spinning weather vanes clatter above the old clock plaza."
+        )
+        val idx = kotlin.math.abs((seed xor pin.id.hashCode().toLong()).toInt()) % traits.size
+        return traits[idx]
+    }
+
+    fun seasonalBargain(season: WorldSeason, isFestival: Boolean): SeasonalMartBargain {
+        val base = when (season) {
+            WorldSeason.SPRING -> Triple("Great Ball", 600, "SPRING")
+            WorldSeason.SUMMER -> Triple("Super Potion", 700, "SUMMER")
+            WorldSeason.AUTUMN -> Triple("Escape Rope", 550, "HARVEST")
+            WorldSeason.WINTER -> Triple("Revive", 2000, "WINTER")
+        }
+        val discount = if (isFestival) 0.75f else 0.85f
+        val sale = (base.second * discount).roundToInt().coerceAtLeast(100)
+        return SeasonalMartBargain(base.first, base.second, sale, if (isFestival) "FESTIVAL -25%" else "${base.third} -15%")
+    }
+
+    fun buildRivalEncounter(
+        worldSeed: Long,
+        region: TtrpgRegion,
+        badgesEarned: Int,
+        allPokemon: List<PokemonSummary>
+    ): RivalEncounterBlueprint {
+        val rng = Random(worldSeed xor (region.id.hashCode().toLong() * 53L) xor 0xB17A1L)
+        val names = listOf("Kieran", "Sable", "Rowan", "Toby", "Vera", "Hollis")
+        val rivalName = names[rng.nextInt(names.size)]
+        val lv = (region.minLevel + 4 + badgesEarned * 3).coerceIn(10, 92)
+        val size = if (lv >= 45) 4 else if (lv >= 24) 3 else 2
+        val pool = allPokemon.filter { it.bst in 320..560 }.ifEmpty {
+            listOf(
+                PokemonSummary(133, "eevee", "Eevee", listOf(PokeType.NORMAL), bst = 325),
+                PokemonSummary(25, "pikachu", "Pikachu", listOf(PokeType.ELECTRIC), bst = 320),
+                PokemonSummary(149, "dragonite", "Dragonite", listOf(PokeType.DRAGON, PokeType.FLYING), bst = 600),
+                PokemonSummary(94, "gengar", "Gengar", listOf(PokeType.GHOST, PokeType.POISON), bst = 500)
+            )
+        }
+        val picks = pool.shuffled(rng).take(size)
+        val roster = picks.mapIndexed { idx, p ->
+            LeaderPokemonSlot(
+                pokemonId = p.id,
+                displayName = p.displayName,
+                level = (lv - (picks.lastIndex - idx) * 2 + if (idx == picks.lastIndex) 2 else 0).coerceIn(6, 100),
+                role = if (idx == picks.lastIndex) "Ace" else "Lead"
+            )
+        }
+        return RivalEncounterBlueprint(
+            rivalName = rivalName,
+            title = "Rival $rivalName",
+            quote = if (badgesEarned >= 3) "You kept pace all this way—let's settle it right here!" else "Just passed through the next route. Show me what you've got!",
+            prizeDollars = (800 + lv * 40).coerceIn(900, 7500),
+            roster = roster
+        )
+    }
 }

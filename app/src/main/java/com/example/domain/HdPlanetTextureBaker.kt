@@ -59,6 +59,14 @@ object HdPlanetTextureBaker {
     const val MOON_W = 256
     const val MOON_H = 128
 
+    /** Returns memory- and speed-tuned (width, height) texture dimensions for the given perf tier. */
+    fun adaptiveBakeSize(effectiveTierName: String): Pair<Int, Int> = when (effectiveTierName) {
+        "Ultra Perf" -> 512 to 256
+        "Eco Lite" -> 512 to 256
+        "Balanced" -> 768 to 384
+        else -> HD_W to HD_H
+    }
+
     // Decoupled single-slot atomic caches so switching GlobeLayerMode or darkTheme skips Sobel + FBM cloud bakes safely!
     @Volatile private var cachedNormal: Pair<String, IntArray>? = null
     @Volatile private var cachedCloud: Pair<String, ByteArray>? = null

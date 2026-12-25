@@ -42,18 +42,30 @@ import com.example.ui.theme.TacticalBorder
 import com.example.ui.theme.TacticalEmerald
 import com.example.ui.theme.TacticalPanel
 
-private val QUICK_PAINT_BIOMES = listOf(
+private val FULL_PAINT_BIOMES = listOf(
     TtrpgBiome.GRASSLAND,
+    TtrpgBiome.MEADOW_FLOWER,
     TtrpgBiome.TEMPERATE_FOREST,
-    TtrpgBiome.DESERT_DUNES,
-    TtrpgBiome.MOUNTAIN_PEAK,
-    TtrpgBiome.SNOW_ALPINE,
+    TtrpgBiome.JUNGLE,
     TtrpgBiome.SWAMP_MARSH,
+    TtrpgBiome.DESERT_DUNES,
+    TtrpgBiome.BADLANDS_CANYON,
+    TtrpgBiome.HIGHLAND_HILLS,
+    TtrpgBiome.MOUNTAIN_PEAK,
+    TtrpgBiome.VOLCANIC_CALDERA,
+    TtrpgBiome.TUNDRA,
+    TtrpgBiome.SNOW_ALPINE,
+    TtrpgBiome.BEACH_COAST,
+    TtrpgBiome.COASTAL_SEA,
+    TtrpgBiome.FRESHWATER_LAKE,
+    TtrpgBiome.DEEP_OCEAN,
     TtrpgBiome.URBAN_METRO,
-    TtrpgBiome.DEEP_OCEAN
+    TtrpgBiome.ANCIENT_RUINS,
+    TtrpgBiome.HARBOR_PIER,
+    TtrpgBiome.VICTORY_PASS
 )
 
-/** Compact docked GM Map Painter toolbar with Undo/Redo, Save, Reset, and brush palette. */
+/** Compact docked GM Map Painter toolbar with Brush/Line/Fill, Undo/Redo, Save, Reset, and full biome palette. */
 @Composable
 fun AtlasMapPainterBar(
     activeTool: MapPaintTool,
@@ -69,7 +81,9 @@ fun AtlasMapPainterBar(
     onSave: () -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    paintShape: com.example.domain.MapPaintShape = com.example.domain.MapPaintShape.BRUSH,
+    onSelectShape: (com.example.domain.MapPaintShape) -> Unit = {}
 ) {
     Surface(
         modifier = modifier
@@ -84,7 +98,7 @@ fun AtlasMapPainterBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "GM PAINTER · R${brushRadius + 1}",
+                    "GM PAINTER · ${paintShape.label.uppercase()} · R${brushRadius + 1}",
                     style = MaterialTheme.typography.labelSmall,
                     color = TacticalAmber,
                     fontFamily = FontFamily.Monospace,
@@ -116,6 +130,15 @@ fun AtlasMapPainterBar(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                com.example.domain.MapPaintShape.entries.forEach { shape ->
+                    FilterChip(
+                        selected = paintShape == shape,
+                        onClick = { onSelectShape(shape) },
+                        label = { Text(shape.label, fontFamily = FontFamily.Monospace) },
+                        modifier = Modifier.testTag("painter_shape_${shape.name.lowercase()}")
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
                 MapPaintTool.entries.forEach { tool ->
                     FilterChip(
                         selected = activeTool == tool,
@@ -133,7 +156,7 @@ fun AtlasMapPainterBar(
                         .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QUICK_PAINT_BIOMES.forEach { b ->
+                    FULL_PAINT_BIOMES.forEach { b ->
                         FilterChip(
                             selected = paintBiome == b,
                             onClick = { onSelectBiome(b) },

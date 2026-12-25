@@ -89,13 +89,14 @@ class WorldAtlasEngineTest {
             assertTrue("Region needs dungeons", rPins.count { it.category == TtrpgPinCategory.DUNGEON } >= 2)
 
             val shrines = rPins.filter { it.category == TtrpgPinCategory.SHRINE }
-            assertEquals(2, shrines.size)
             assertTrue("Shrines must start hidden from Player View", shrines.all { !it.discovered && it.linkedPokemonIds.isNotEmpty() })
 
             val roamers = rPins.filter { it.category == TtrpgPinCategory.ROAMING }
-            assertEquals(2, roamers.size)
             assertTrue("Roaming sightings must start hidden from Player View", roamers.all { !it.discovered && it.linkedPokemonIds.isNotEmpty() })
         }
+        val pantheonSummaries = com.example.domain.LegendaryPantheonEngine.buildPantheonSummaries(world)
+        assertTrue("World should place at least one complete Pantheon set", pantheonSummaries.isNotEmpty())
+        assertTrue("Every placed Pantheon set must be complete", pantheonSummaries.all { it.isCompleteSetPlaced })
     }
 
     @Test

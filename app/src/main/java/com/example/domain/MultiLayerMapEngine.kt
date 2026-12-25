@@ -222,22 +222,29 @@ object MultiLayerMapEngine {
             }
         }
 
-        // 2. Floating sky islands mirroring high peaks
-        val extraIsles = 3 + rng.nextInt(3)
-        repeat(extraIsles) {
-            val ix = 4 + rng.nextInt((w - 8).coerceAtLeast(1))
-            val iy = 4 + rng.nextInt((h - 8).coerceAtLeast(1))
-            val rad = 1 + rng.nextInt(2)
-            stampDisk(tiles, w, h, ix, iy, rad, LayerTileKind.FLOATING_ISLAND.id)
+        // 2. Floating sky islands mirror actual surface mountain peaks & shrine summits
+        val peaks = findTopElevations(region, 5)
+        if (peaks.isNotEmpty()) {
+            peaks.forEachIndexed { idx, (px, py) ->
+                val rad = if (idx == 0) 2 else 1
+                stampDisk(tiles, w, h, px, py, rad, LayerTileKind.FLOATING_ISLAND.id)
+                if (idx == 0) tiles[py * w + px] = LayerTileKind.SKY_ROOST.id
+            }
+        } else {
+            val extraIsles = 3 + rng.nextInt(3)
+            repeat(extraIsles) {
+                val ix = 4 + rng.nextInt((w - 8).coerceAtLeast(1))
+                val iy = 4 + rng.nextInt((h - 8).coerceAtLeast(1))
+                stampDisk(tiles, w, h, ix, iy, 1 + rng.nextInt(2), LayerTileKind.FLOATING_ISLAND.id)
+            }
         }
 
-        // 3. Connect all Sky Roosts via glowing Wind Current airways
+        // 3. Connect all Sky Roosts via glowing Wind Current airways (+ loop back to first)
         for (i in 0 until portals.size - 1) {
             val a = portals[i]
             val b = portals[i + 1]
             carveCorridor(tiles, w, h, a.tileX, a.tileY, b.tileX, b.tileY, LayerTileKind.WIND_CURRENT.id)
         }
-        // Extra scenic loop connecting last to first if >= 3
         if (portals.size >= 3) {
             carveCorridor(tiles, w, h, portals.last().tileX, portals.last().tileY, portals.first().tileX, portals.first().tileY, LayerTileKind.WIND_CURRENT.id)
         }
@@ -259,33 +266,42 @@ object MultiLayerMapEngine {
         val rng = Random(region.seed xor 0x3C47C4A5L)
         val portals = buildUndergroundPortals(region, pins)
 
-        // 1. Subterranean chambers, crystal veins, fossil strata, underground lakes & magma vents
+        // 1. Subterranean terrain mirrors surface geology (caves under peaks, seas under lakes, magma under volcanoes)
         for (y in 1 until h - 1) {
             for (x in 1 until w - 1) {
                 val n = pseudoNoise(x, y, region.seed xor 0x8811L)
                 val surf = region.biomeAt(x, y)
+                val elev = region.elevationAt(x, y)
+                val river = region.riverAt(x, y)
                 val idx = y * w + x
                 when {
-                    surf == TtrpgBiome.VOLCANIC_CALDERA && n > 0.44f ->
+                    surf == TtrpgBiome.VOLCANIC_CALDERA && n > 0.34f ->
                         tiles[idx] = LayerTileKind.MAGMA_VENT.id
-                    surf == TtrpgBiome.FRESHWATER_LAKE && n > 0.42f ->
+                    (surf == TtrpgBiome.FRESHWATER_LAKE || (river > 0 && n > 0.56f)) ->
                         tiles[idx] = LayerTileKind.SUB_LAKE.id
-                    (surf == TtrpgBiome.DESERT_DUNES || surf == TtrpgBiome.BADLANDS_CANYON) && n > 0.62f ->
+                    (surf == TtrpgBiome.SNOW_ALPINE || surf == TtrpgBiome.MOUNTAIN_PEAK) && n > 0.52f ->
+                        tiles[idx] = if (n > 0.66f) LayerTileKind.CRYSTAL_VEIN.id else LayerTileKind.CAVERN_FLOOR.id
+                    (surf == TtrpgBiome.DESERT_DUNES || surf == TtrpgBiome.BADLANDS_CANYON) && n > 0.54f ->
                         tiles[idx] = LayerTileKind.FOSSIL_BED.id
-                    n > 0.68f -> tiles[idx] = LayerTileKind.CRYSTAL_VEIN.id
-                    n > 0.56f -> tiles[idx] = LayerTileKind.CAVERN_FLOOR.id
+                    elev >= 55 && n > 0.50f ->
+                        tiles[idx] = LayerTileKind.CAVERN_FLOOR.id
+                    n > 0.69f -> tiles[idx] = LayerTileKind.CRYSTAL_VEIN.id
+                    n > 0.58f -> tiles[idx] = LayerTileKind.CAVERN_FLOOR.id
                 }
             }
         }
 
-        // 2. Connect every underground portal with carved metro/mine tunnels (nearest-neighbor chain)
+        // 2. Connect every underground portal with carved metro/mine tunnels (nearest-neighbor chain + loop)
         val sorted = portals.sortedBy { it.tileX }
         for (i in 0 until sorted.size - 1) {
             val a = sorted[i]
             val b = sorted[i + 1]
             carveCorridor(tiles, w, h, a.tileX, a.tileY, b.tileX, b.tileY, LayerTileKind.TUNNEL_RAIL.id)
         }
-        // Scatter 2 crystal grotto pockets linked off main hubs
+        if (sorted.size >= 3) {
+            carveCorridor(tiles, w, h, sorted.first().tileX, sorted.first().tileY, sorted.last().tileX, sorted.last().tileY, LayerTileKind.CAVERN_FLOOR.id)
+        }
+        // Link a crystal grotto pocket off main hubs beneath high ridges
         if (sorted.isNotEmpty()) {
             repeat(2) {
                 val hub = sorted[rng.nextInt(sorted.size)]

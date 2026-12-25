@@ -37,24 +37,94 @@ import kotlinx.coroutines.withContext
  * - Live chunk build latency & reuse telemetry reported to AtlasRenderStats.
  */
 object ChunkedAtlasRenderer {
-    private const val DEFAULT_MAX_BYTES = 10 * 1024 * 1024
+    private const val DEFAULT_MAX_BYTES = 8 * 1024 * 1024
     private const val MIN_BUDGET_BYTES = 2 * 1024 * 1024
-    private const val MAX_BUDGET_BYTES = 32 * 1024 * 1024
+    private const val MAX_BUDGET_BYTES = 20 * 1024 * 1024
+    private const val RECYCLE_COOLDOWN_NS = 250_000_000L
 
     private data class CachedChunk(val bitmap: ImageBitmap, val raw: Bitmap, val byteSize: Int)
+    private data class PooledBitmap(val bitmap: Bitmap, val evictedAtNs: Long)
 
     @Volatile private var currentMaxBytes: Int = DEFAULT_MAX_BYTES
+    @Volatile private var maxPooledBitmaps: Int = 12
     private val budgetLock = Any()
     private val bitmapPoolLock = Any()
+    private val regionKeysLock = Any()
+    private val regionKeyIndex = HashMap<String, MutableSet<String>>()
     private val pixelBufPool = ArrayDeque<IntArray>(4)
+    private val bitmapPool = ArrayDeque<PooledBitmap>(16)
 
     private val chunkCache = object : LruCache<String, CachedChunk>(DEFAULT_MAX_BYTES) {
         override fun sizeOf(key: String, value: CachedChunk): Int = value.byteSize
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: CachedChunk, newValue: CachedChunk?) {
+            removeIndexedKey(key)
+            if (evicted && newValue == null) {
+                offerBitmapToPool(oldValue.raw)
+            }
+        }
     }
-    private val landDistCache = object : LruCache<String, IntArray>(6) {}
+    private val landDistCache = object : LruCache<String, IntArray>(5) {}
+
+    private fun extractRegionId(key: String): String? {
+        val marker = key.indexOf("_r_")
+        return if (marker >= 0) {
+            val start = marker + 3
+            val end = key.indexOf('_', start)
+            if (end > start) key.substring(start, end) else null
+        } else null
+    }
+
+    private fun indexRegionKey(regionId: String, key: String) {
+        synchronized(regionKeysLock) {
+            val set = regionKeyIndex.getOrPut(regionId) { HashSet(16) }
+            set.add(key)
+        }
+    }
+
+    private fun removeIndexedKey(key: String) {
+        synchronized(regionKeysLock) {
+            val iter = regionKeyIndex.values.iterator()
+            while (iter.hasNext()) {
+                val set = iter.next()
+                set.remove(key)
+                if (set.isEmpty()) iter.remove()
+            }
+        }
+    }
+
+    private fun offerBitmapToPool(bmp: Bitmap) {
+        if (bmp.isRecycled || !bmp.isMutable) return
+        synchronized(bitmapPoolLock) {
+            if (bitmapPool.size < maxPooledBitmaps) {
+                bitmapPool.addLast(PooledBitmap(bmp, System.nanoTime()))
+            }
+        }
+    }
 
     private fun acquireBitmap(w: Int, h: Int, cfg: Bitmap.Config): Pair<Bitmap, Boolean> {
-        return Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), cfg) to false
+        val tw = w.coerceAtLeast(1)
+        val th = h.coerceAtLeast(1)
+        val nowNs = System.nanoTime()
+        synchronized(bitmapPoolLock) {
+            val iter = bitmapPool.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                val b = entry.bitmap
+                if (b.isRecycled) {
+                    iter.remove()
+                    continue
+                }
+                val cooledDown = (nowNs - entry.evictedAtNs) >= RECYCLE_COOLDOWN_NS || bitmapPool.size >= 3
+                if (cooledDown && b.isMutable && b.width == tw && b.height == th && b.config == cfg) {
+                    iter.remove()
+                    if (cfg == Bitmap.Config.ARGB_8888) {
+                        b.eraseColor(Color.TRANSPARENT)
+                    }
+                    return b to true
+                }
+            }
+        }
+        return Bitmap.createBitmap(tw, th, cfg) to false
     }
 
     private fun acquirePixelBuf(minSize: Int): IntArray {
@@ -79,12 +149,18 @@ object ChunkedAtlasRenderer {
         }
     }
 
-    fun applyBudget(maxBytes: Int) {
+    fun applyBudget(maxBytes: Int, pooledBitmapCap: Int = maxPooledBitmaps) {
         val target = maxBytes.coerceIn(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
         synchronized(budgetLock) {
+            maxPooledBitmaps = pooledBitmapCap.coerceIn(4, 24)
             if (target != currentMaxBytes) {
                 currentMaxBytes = target
                 chunkCache.resize(target)
+            }
+        }
+        synchronized(bitmapPoolLock) {
+            while (bitmapPool.size > maxPooledBitmaps) {
+                bitmapPool.removeFirst()
             }
         }
     }
@@ -94,8 +170,15 @@ object ChunkedAtlasRenderer {
     fun cacheBudgetBytes(): Long = synchronized(budgetLock) { currentMaxBytes.toLong() }
 
     fun invalidateRegion(regionId: String) {
-        val needle = "_${regionId}_"
-        chunkCache.snapshot().keys.forEach { k -> if (k.contains(needle)) chunkCache.remove(k) }
+        val indexedKeys: List<String>? = synchronized(regionKeysLock) {
+            regionKeyIndex.remove(regionId)?.toList()
+        }
+        if (indexedKeys != null) {
+            indexedKeys.forEach { chunkCache.remove(it) }
+        } else {
+            val needle = "_${regionId}_"
+            chunkCache.snapshot().keys.forEach { k -> if (k.contains(needle)) chunkCache.remove(k) }
+        }
         val distPrefix = "${regionId}_"
         landDistCache.snapshot().keys.forEach { k ->
             if (k == regionId || k.startsWith(distPrefix)) landDistCache.remove(k)
@@ -108,14 +191,19 @@ object ChunkedAtlasRenderer {
         landDistCache.evictAll()
         synchronized(bitmapPoolLock) {
             pixelBufPool.clear()
+            bitmapPool.clear()
         }
     }
 
     fun clearAll() {
         chunkCache.evictAll()
         landDistCache.evictAll()
+        synchronized(regionKeysLock) {
+            regionKeyIndex.clear()
+        }
         synchronized(bitmapPoolLock) {
             pixelBufPool.clear()
+            bitmapPool.clear()
         }
     }
 
@@ -262,6 +350,7 @@ object ChunkedAtlasRenderer {
             val img = raw.asImageBitmap()
             val bytes = bmpW * bmpH * if (rgb565) 2 else 4
             chunkCache.put(key, CachedChunk(img, raw, bytes))
+            indexRegionKey(region.id, key)
             AtlasRenderStats.recordChunkBuild(System.nanoTime() - startNs, reused)
             img
         }

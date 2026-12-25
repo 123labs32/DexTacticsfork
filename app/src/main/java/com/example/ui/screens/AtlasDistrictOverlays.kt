@@ -58,7 +58,9 @@ fun AtlasDistrictOverlays(
     onConsumeFieldItem: (String) -> Boolean = { false },
     onResetGroupNames: () -> Unit = {},
     onToggleGmInfiniteMoney: ((Boolean) -> Unit)? = null,
-    onGrantDollars: ((Int) -> Unit)? = null
+    onGrantDollars: ((Int) -> Unit)? = null,
+    activeSeason: com.example.domain.WorldSeason = com.example.domain.WorldSeason.SPRING,
+    isFestivalActive: Boolean = false
 ) {
     activeDungeon?.let { dungeon ->
         val progKey = "${region.id}:${dungeon.pinId}"
@@ -97,6 +99,18 @@ fun AtlasDistrictOverlays(
         val harborRoutes = remember(world.links, world.regions, region.id) {
             TownDistrictEngine.buildHarborRoutes(world, region.id)
         }
+        val districtFlavor = remember(world.seed, townPin.id) {
+            TownDistrictEngine.districtPersonality(townPin, world.seed)
+        }
+        val bargain = remember(activeSeason, isFestivalActive) {
+            TownDistrictEngine.seasonalBargain(activeSeason, isFestivalActive)
+        }
+        val gymsFound = remember(world.pins, region.id) {
+            world.pins.count { it.regionId == region.id && it.category == com.example.domain.TtrpgPinCategory.GYM && it.discovered }
+        }
+        val rivalBp = remember(world.seed, region.id, allPokemon.size, gymsFound) {
+            TownDistrictEngine.buildRivalEncounter(world.seed, region, gymsFound, allPokemon)
+        }
         TownInteriorDialog(
             pin = townPin,
             regionName = region.name,
@@ -106,6 +120,13 @@ fun AtlasDistrictOverlays(
             harborRoutes = harborRoutes,
             onHealParty = { teamId -> onHealPartyFromTown(teamId, townPin.title) },
             onPurchaseItem = onPurchaseMartItem,
+            districtFlavor = districtFlavor,
+            seasonalBargain = bargain,
+            rivalBlueprint = rivalBp,
+            onChallengeRival = { bp ->
+                onDismissTown()
+                onChallengeTownGym(bp.title, bp.roster, effectiveWeather, null, bp.prizeDollars)
+            },
             onChallengeGym = { bp ->
                 onChallengeTownGym(
                     bp.leaderTitle,

@@ -45,9 +45,10 @@ enum class MapLod(val tilePx: Int, val drawProps: Boolean, val drawBuildings: Bo
 
 /** Mutable pooled Fog-of-War bitmap supporting instant dirty-rect updates without full reallocations. */
 class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: Int = 10) {
+    private val effectiveCellPx: Int = if (widthTiles * heightTiles > 9000) cellPx.coerceAtMost(6) else cellPx
     val bitmap: Bitmap = Bitmap.createBitmap(
-        (widthTiles * cellPx).coerceAtLeast(1),
-        (heightTiles * cellPx).coerceAtLeast(1),
+        (widthTiles * effectiveCellPx).coerceAtLeast(1),
+        (heightTiles * effectiveCellPx).coerceAtLeast(1),
         Bitmap.Config.ARGB_8888
     )
     val imageBitmap: ImageBitmap = bitmap.asImageBitmap()
@@ -72,7 +73,7 @@ class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: In
         val y0 = (minY - 1).coerceIn(0, heightTiles - 1)
         val x1 = (maxX + 1).coerceIn(0, widthTiles - 1)
         val y1 = (maxY + 1).coerceIn(0, heightTiles - 1)
-        val c = cellPx.toFloat()
+        val c = effectiveCellPx.toFloat()
         // Clear dirty rect before repainting fog cells
         val save = canvas.save()
         canvas.clipRect(x0 * c, y0 * c, (x1 + 1) * c, (y1 + 1) * c)
@@ -93,7 +94,7 @@ class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: In
             lastDark -> Color.argb(42, 148, 163, 184)
             else -> Color.argb(122, 255, 255, 255)
         }
-        val c = cellPx.toFloat()
+        val c = effectiveCellPx.toFloat()
         for (y in y0..y1) {
             for (x in x0..x1) {
                 if (region.isExplored(x, y)) continue
@@ -124,23 +125,83 @@ class PooledFogSurface(val widthTiles: Int, val heightTiles: Int, val cellPx: In
 }
 
 object RegionBitmapRenderer {
-    private const val MAX_MIP_CACHE_BYTES = 24 * 1024 * 1024
-    private val mipCache = object : LruCache<String, ImageBitmap>(MAX_MIP_CACHE_BYTES) {
+    private const val DEFAULT_MIP_CACHE_BYTES = 16 * 1024 * 1024
+    private const val RECYCLE_COOLDOWN_NS = 250_000_000L
+
+    private data class PooledBitmap(val bitmap: Bitmap, val evictedAtNs: Long)
+
+    @Volatile private var currentMipMaxBytes: Int = DEFAULT_MIP_CACHE_BYTES
+    @Volatile private var maxPooledBitmaps: Int = 10
+    private val poolLock = Any()
+    private val bitmapPool = ArrayDeque<PooledBitmap>(12)
+    private val regionKeyLock = Any()
+    private val regionKeys = HashMap<String, MutableSet<String>>()
+
+    private val mipCache = object : LruCache<String, ImageBitmap>(DEFAULT_MIP_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             (value.width * value.height * 4).coerceAtLeast(1)
     }
-    private val previewCache = object : LruCache<String, ImageBitmap>(20) {}
-    private val opaqueBaseCache = object : LruCache<String, ImageBitmap>(12) {}
+    private val previewCache = object : LruCache<String, ImageBitmap>(14) {}
+    private val opaqueBaseCache = object : LruCache<String, ImageBitmap>(8) {}
+
+    fun applyBudget(budget: com.example.domain.AtlasMemoryBudget) {
+        currentMipMaxBytes = budget.mipCacheBytes.coerceAtLeast(2 * 1024 * 1024)
+        maxPooledBitmaps = budget.maxPooledBitmaps.coerceIn(4, 20)
+        mipCache.resize(currentMipMaxBytes)
+        previewCache.resize(budget.maxPreviewEntries.coerceIn(4, 20))
+        opaqueBaseCache.resize(budget.maxBaseEntries.coerceIn(2, 12))
+        synchronized(poolLock) {
+            while (bitmapPool.size > maxPooledBitmaps) {
+                bitmapPool.removeFirst()
+            }
+        }
+    }
+
+    private fun indexKey(regionId: String, key: String) {
+        synchronized(regionKeyLock) {
+            regionKeys.getOrPut(regionId) { HashSet(8) }.add(key)
+        }
+    }
 
     private fun obtainBitmap(width: Int, height: Int): Bitmap {
-        return Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val tw = width.coerceAtLeast(1)
+        val th = height.coerceAtLeast(1)
+        val nowNs = System.nanoTime()
+        synchronized(poolLock) {
+            val iter = bitmapPool.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                val b = entry.bitmap
+                if (b.isRecycled) {
+                    iter.remove()
+                    continue
+                }
+                if ((nowNs - entry.evictedAtNs) >= RECYCLE_COOLDOWN_NS &&
+                    b.isMutable && b.width == tw && b.height == th && b.config == Bitmap.Config.ARGB_8888
+                ) {
+                    iter.remove()
+                    b.eraseColor(Color.TRANSPARENT)
+                    return b
+                }
+            }
+        }
+        return Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
     }
 
     fun invalidateRegion(regionId: String) {
-        val needle = "_${regionId}_"
-        opaqueBaseCache.snapshot().keys.forEach { k -> if (k.contains(needle)) opaqueBaseCache.remove(k) }
-        previewCache.snapshot().keys.forEach { k -> if (k.contains(needle)) previewCache.remove(k) }
-        mipCache.snapshot().keys.forEach { k -> if (k.contains(needle)) mipCache.remove(k) }
+        val indexed = synchronized(regionKeyLock) { regionKeys.remove(regionId)?.toList() }
+        if (indexed != null) {
+            indexed.forEach { k ->
+                opaqueBaseCache.remove(k)
+                previewCache.remove(k)
+                mipCache.remove(k)
+            }
+        } else {
+            val needle = "_${regionId}_"
+            opaqueBaseCache.snapshot().keys.forEach { k -> if (k.contains(needle)) opaqueBaseCache.remove(k) }
+            previewCache.snapshot().keys.forEach { k -> if (k.contains(needle)) previewCache.remove(k) }
+            mipCache.snapshot().keys.forEach { k -> if (k.contains(needle)) mipCache.remove(k) }
+        }
     }
 
     fun getCachedIfAvailable(region: TtrpgRegion, pins: List<TtrpgPin>, lod: MapLod, darkTheme: Boolean): ImageBitmap? {
@@ -159,6 +220,7 @@ object RegionBitmapRenderer {
         return withContext(Dispatchers.Default) {
             val rendered = renderBitmap(region, pins, lod, darkTheme)
             mipCache.put(key, rendered)
+            indexKey(region.id, key)
             rendered
         }
     }
@@ -169,7 +231,35 @@ object RegionBitmapRenderer {
         return withContext(Dispatchers.Default) {
             val rendered = renderIslandPreview(region, darkTheme)
             previewCache.put(key, rendered)
+            indexKey(region.id, key)
             rendered
+        }
+    }
+
+    /**
+     * Lazily warms lightweight opaque base previews for adjacent regions off the UI thread
+     * so switching regions shows a crisp full-bleed map from frame zero with zero blank flash.
+     */
+    suspend fun prefetchNeighborPreviews(
+        regions: List<TtrpgRegion>,
+        activeRegionId: String,
+        darkTheme: Boolean,
+        maxNeighbors: Int = 2
+    ) {
+        if (regions.size < 2 || maxNeighbors <= 0) return
+        val idx = regions.indexOfFirst { it.id == activeRegionId }
+        if (idx < 0) return
+        val targets = ArrayList<TtrpgRegion>(maxNeighbors)
+        for (offset in 1..maxNeighbors) {
+            val next = regions[(idx + offset) % regions.size]
+            if (next.id != activeRegionId && targets.none { it.id == next.id }) {
+                targets.add(next)
+            }
+        }
+        withContext(Dispatchers.Default) {
+            for (neighbor in targets) {
+                renderOpaqueBaseCached(neighbor, darkTheme)
+            }
         }
     }
 
@@ -238,14 +328,18 @@ object RegionBitmapRenderer {
             }
             val img = bmp.asImageBitmap()
             opaqueBaseCache.put(key, img)
+            indexKey(region.id, key)
             img
         }
     }
 
     /** Clears high-res caches safely under memory pressure while keeping tiny previews warm. */
     fun trimMemory() {
-        mipCache.trimToSize(MAX_MIP_CACHE_BYTES / 3)
+        mipCache.trimToSize((currentMipMaxBytes / 3).coerceAtLeast(1 * 1024 * 1024))
         opaqueBaseCache.trimToSize(4)
+        synchronized(poolLock) {
+            bitmapPool.clear()
+        }
     }
 
     private fun mipKey(region: TtrpgRegion, pinCount: Int, lod: MapLod, darkTheme: Boolean): String =

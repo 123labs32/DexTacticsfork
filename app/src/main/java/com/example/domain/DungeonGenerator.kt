@@ -301,7 +301,7 @@ object DungeonGenerator {
             }
         }
 
-        return DungeonFloor(
+        val floor = DungeonFloor(
             floorNumber = floorNumber,
             label = "B${floorNumber}F",
             width = width,
@@ -318,6 +318,23 @@ object DungeonGenerator {
             bossLevel = bossLevel,
             lootTable = lootTable
         )
+        // Guarantee puzzle solvability: no boulder may sever the main entrance-to-boss path,
+        // and every key pedestal must be reachable before crossing any locked door.
+        if (!isConnected(floor)) {
+            for (i in floor.tiles.indices) {
+                if (floor.tiles[i] == DungeonTile.BOULDER) {
+                    floor.tiles[i] = DungeonTile.FLOOR
+                }
+            }
+        }
+        if (hasKey && !verifyKeyReachableBeforeDoor(floor)) {
+            for (i in floor.tiles.indices) {
+                if (floor.tiles[i] == DungeonTile.LOCKED_DOOR) {
+                    floor.tiles[i] = DungeonTile.CORRIDOR
+                }
+            }
+        }
+        return floor
     }
 
     /** Reveals circular fog around a player tile inside a dungeon floor. */
@@ -358,5 +375,31 @@ object DungeonGenerator {
             }
         }
         return false
+    }
+
+    /** Returns true if every KEY_PEDESTAL on the floor is reachable from ENTRANCE without unlocking any door. */
+    fun verifyKeyReachableBeforeDoor(floor: DungeonFloor): Boolean {
+        val total = floor.width * floor.height
+        val keyIndices = (0 until total).filter { floor.tiles[it] == DungeonTile.KEY_PEDESTAL }
+        if (keyIndices.isEmpty()) return true
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        var head = 0
+        var tail = 0
+        val startIdx = floor.index(floor.entranceX, floor.entranceY)
+        visited[startIdx] = true
+        queue[tail++] = startIdx
+        val w = floor.width
+        val h = floor.height
+        while (head < tail) {
+            val cur = queue[head++]
+            val cx = cur % w
+            val cy = cur / w
+            if (cx > 0) { val ni = cur - 1; if (!visited[ni] && floor.tiles[ni].walkable) { visited[ni] = true; queue[tail++] = ni } }
+            if (cx < w - 1) { val ni = cur + 1; if (!visited[ni] && floor.tiles[ni].walkable) { visited[ni] = true; queue[tail++] = ni } }
+            if (cy > 0) { val ni = cur - w; if (!visited[ni] && floor.tiles[ni].walkable) { visited[ni] = true; queue[tail++] = ni } }
+            if (cy < h - 1) { val ni = cur + w; if (!visited[ni] && floor.tiles[ni].walkable) { visited[ni] = true; queue[tail++] = ni } }
+        }
+        return keyIndices.all { visited[it] }
     }
 }
