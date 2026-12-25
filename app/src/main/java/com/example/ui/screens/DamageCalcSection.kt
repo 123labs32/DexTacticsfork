@@ -359,7 +359,7 @@ fun DamageCalcSection(
                 }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(calcMovePresets) { preset ->
+                    items(calcMovePresets, key = { it.name }) { preset ->
                         TacticalPillButton(
                             text = "${preset.name} (${preset.bp})",
                             selected = moveLabel == preset.name,
@@ -391,7 +391,7 @@ fun DamageCalcSection(
                 }
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(PokeType.entries) { t ->
+                    items(PokeType.entries, key = { it.name }) { t ->
                         SelectableTypeChip(t, moveType == t, { moveType = t }, compact = true)
                     }
                 }
@@ -430,11 +430,11 @@ fun DamageCalcSection(
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    items(Weather.entries) { w -> TacticalPillButton(w.label, weather == w, { weather = w }, accentColor = TacticalAmber) }
+                    items(Weather.entries, key = { it.name }) { w -> TacticalPillButton(w.label, weather == w, { weather = w }, accentColor = TacticalAmber) }
                 }
                 Spacer(Modifier.height(6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    items(Terrain.entries) { t -> TacticalPillButton(t.label, terrain == t, { terrain = t }, accentColor = TacticalEmerald) }
+                    items(Terrain.entries, key = { it.name }) { t -> TacticalPillButton(t.label, terrain == t, { terrain = t }, accentColor = TacticalEmerald) }
                 }
 
                 if (attacker != null || defender != null) {

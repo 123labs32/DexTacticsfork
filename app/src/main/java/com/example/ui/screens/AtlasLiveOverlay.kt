@@ -478,6 +478,53 @@ internal fun RegionLiveOverlay(
                     codePaint.textSize = (radius * 1.05f).coerceIn(14f, 22f)
                     drawContext.canvas.nativeCanvas.drawText(pin.category.code.take(1), px, py + codePaint.textSize * 0.35f, codePaint)
                 } else {
+                    // Micro-landmark silhouettes for crisp regional storytelling (zero per-frame alloc)
+                    when (pin.category) {
+                        TtrpgPinCategory.PORT -> {
+                            // Lighthouse tower + animated beam arc
+                            drawRect(Color(0xFF0F172A), Offset(px - 6f, py - 18f), Size(12f, 19f))
+                            drawRect(Color.White, Offset(px - 4.5f, py - 16f), Size(9f, 15f))
+                            drawRect(crimsonCol, Offset(px - 4.5f, py - 10f), Size(9f, 4f))
+                            drawRect(Color(0xFFFEF08A), Offset(px - 3f, py - 19f), Size(6f, 4f))
+                            if (shouldTick) {
+                                val beamSide = if (beaconPhase < 0.5f) 1f else -1f
+                                drawLine(
+                                    Color(0xFFFEF08A).copy(alpha = 0.38f),
+                                    Offset(px, py - 17f),
+                                    Offset(px + beamSide * (20f + beaconPhase * 8f), py - 21f),
+                                    strokeWidth = 3f
+                                )
+                            }
+                        }
+                        TtrpgPinCategory.SHRINE -> {
+                            // Vermilion Torii gate silhouette
+                            drawRect(Color(0xFF7F1D1D), Offset(px - 11f, py - 16f), Size(22f, 3.5f))
+                            drawRect(Color(0xFFDC2626), Offset(px - 9f, py - 12f), Size(18f, 2.5f))
+                            drawRect(Color(0xFFDC2626), Offset(px - 6.5f, py - 13f), Size(3f, 15f))
+                            drawRect(Color(0xFFDC2626), Offset(px + 3.5f, py - 13f), Size(3f, 15f))
+                        }
+                        TtrpgPinCategory.DUNGEON -> {
+                            // Twin ruin arch pillars + lintel
+                            drawRect(Color(0xFF1E1B4B), Offset(px - 9f, py - 14f), Size(18f, 4f))
+                            drawRect(Color(0xFF4C1D95), Offset(px - 8f, py - 10f), Size(4.5f, 12f))
+                            drawRect(Color(0xFF4C1D95), Offset(px + 3.5f, py - 10f), Size(4.5f, 12f))
+                            drawRect(Color(0xFF090D16), Offset(px - 3.5f, py - 10f), Size(7f, 11f))
+                        }
+                        TtrpgPinCategory.DANGER -> {
+                            // Volcanic crater rim + gentle ember glow
+                            scratchPath.reset()
+                            scratchPath.moveTo(px - 12f, py + 2f)
+                            scratchPath.lineTo(px - 5f, py - 12f)
+                            scratchPath.lineTo(px + 5f, py - 12f)
+                            scratchPath.lineTo(px + 12f, py + 2f)
+                            scratchPath.close()
+                            drawPath(scratchPath, Color(0xFF450A0A))
+                            drawPath(scratchPath, Color(0xFFDC2626), style = Stroke(1.6f))
+                            val glowAlpha = if (shouldTick) 0.55f + 0.35f * sin(beaconPhase * 6.28f) else 0.7f
+                            drawRect(Color(0xFFFB923C).copy(alpha = glowAlpha), Offset(px - 4f, py - 12.5f), Size(8f, 3f))
+                        }
+                        else -> Unit
+                    }
                     drawCircle(pinColor, 8.5f, Offset(px + tileW * 0.32f, py - tileH * 0.32f))
                     drawCircle(Color.White, 8.5f, Offset(px + tileW * 0.32f, py - tileH * 0.32f), style = Stroke(1.6f))
                 }

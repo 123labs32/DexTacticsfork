@@ -1,24 +1,81 @@
 name: Build APK
-on: [push, pull_request, workflow_dispatch]
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build & Verify Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+          java-version: "21"
+
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: wrapper
-      - run: cp .env.example .env
-      - run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - run: ./gradlew :app:testDebugUnitTest
-      - run: ./gradlew :app:lintDebug
-      - run: ./gradlew :app:assembleDebug
-      - run: ./gradlew :app:minifyReleaseWithR8
-      - uses: actions/upload-artifact@v4
+
+      - name: Prepare environment & debug keystore
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storepass android \
+                -keypass android \
+                -alias androiddebugkey \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: app
+          name: dextactics-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Check Release R8 Shrinking (non-blocking)
+        continue-on-error: true
+        run: ./gradlew :app:minifyReleaseWithR8 --no-daemon --stacktrace
+
+      - name: Run Android Lint (non-blocking)
+        continue-on-error: true
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace

@@ -97,7 +97,8 @@ object TownDistrictEngine {
         val pool: List<Pair<Int, String>> = if (matchingDex.size >= teamSize) {
             matchingDex.shuffled(rng).take(teamSize).map { it.id to it.displayName }
         } else {
-            (FALLBACK_POOL_BY_TYPE[specialty] ?: FALLBACK_POOL_BY_TYPE[PokeType.ELECTRIC]!!)
+            (FALLBACK_POOL_BY_TYPE[specialty] ?: FALLBACK_POOL_BY_TYPE[PokeType.ELECTRIC].orEmpty())
+                .ifEmpty { FALLBACK_POOL_BY_TYPE.values.firstOrNull().orEmpty() }
                 .shuffled(rng)
                 .take(teamSize)
         }

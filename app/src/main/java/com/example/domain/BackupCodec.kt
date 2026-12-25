@@ -13,11 +13,21 @@ data class BackupWalletSnapshot(
     val gmInfiniteMoney: Boolean = false
 )
 
+data class BackupLivingDexEntry(
+    val pokemonId: Int,
+    val status: LivingDexStatus
+)
+
 data class FullBackupPayload(
     val teams: List<TeamWithMembers>,
     val replays: List<BattleReplayModel>,
     val exportedAt: Long,
-    val wallet: BackupWalletSnapshot? = null
+    val wallet: BackupWalletSnapshot? = null,
+    val livingDex: List<BackupLivingDexEntry> = emptyList(),
+    val leagueNodes: List<GymLeagueNodeModel> = emptyList(),
+    val pcBox: List<PcBoxEntry> = emptyList(),
+    val nuzlockeRuns: List<NuzlockeRunModel> = emptyList(),
+    val nuzlockeEncounters: List<NuzlockeEncounterModel> = emptyList()
 )
 
 object BackupCodec {
@@ -26,7 +36,12 @@ object BackupCodec {
         teams: List<TeamWithMembers>,
         replays: List<BattleReplayModel>,
         exportedAt: Long = System.currentTimeMillis(),
-        wallet: BackupWalletSnapshot? = null
+        wallet: BackupWalletSnapshot? = null,
+        livingDex: List<BackupLivingDexEntry> = emptyList(),
+        leagueNodes: List<GymLeagueNodeModel> = emptyList(),
+        pcBox: List<PcBoxEntry> = emptyList(),
+        nuzlockeRuns: List<NuzlockeRunModel> = emptyList(),
+        nuzlockeEncounters: List<NuzlockeEncounterModel> = emptyList()
     ): String {
         val root = JSONObject()
         root.put("schema", "dextactics-backup-v1")
@@ -90,6 +105,105 @@ object BackupCodec {
                     .put("bag", bagObj)
             )
         }
+        if (livingDex.isNotEmpty()) {
+            val dexArr = JSONArray()
+            livingDex.forEach { d ->
+                dexArr.put(JSONObject().put("id", d.pokemonId).put("status", d.status.name))
+            }
+            root.put("livingDex", dexArr)
+        }
+        if (leagueNodes.isNotEmpty()) {
+            val lgArr = JSONArray()
+            leagueNodes.forEach { n ->
+                val slotsArr = JSONArray()
+                n.slots.forEach { s ->
+                    slotsArr.put(
+                        JSONObject()
+                            .put("pokemonId", s.pokemonId)
+                            .put("speciesName", s.speciesName)
+                            .put("level", s.level)
+                            .put("role", s.role)
+                    )
+                }
+                lgArr.put(
+                    JSONObject()
+                        .put("id", n.id)
+                        .put("regionKey", n.regionKey)
+                        .put("orderIndex", n.orderIndex)
+                        .put("tier", n.tier.name)
+                        .put("title", n.title)
+                        .put("leaderName", n.leaderName)
+                        .put("specialtyType", n.specialtyType.name)
+                        .put("levelCap", n.levelCap)
+                        .put("wins", n.wins)
+                        .put("losses", n.losses)
+                        .put("cleared", n.cleared)
+                        .put("clearedAt", n.clearedAt)
+                        .put("slots", slotsArr)
+                )
+            }
+            root.put("leagueNodes", lgArr)
+        }
+        if (pcBox.isNotEmpty()) {
+            val boxArr = JSONArray()
+            pcBox.forEach { e ->
+                boxArr.put(
+                    JSONObject()
+                        .put("pokemonId", e.pokemonId)
+                        .put("speciesName", e.speciesName)
+                        .put("nickname", e.nickname)
+                        .put("level", e.level)
+                        .put("isShiny", e.isShiny)
+                        .put("ballName", e.ballName)
+                        .put("caughtLocation", e.caughtLocation)
+                        .put("boxName", e.boxName)
+                        .put("loyalty", e.loyalty)
+                        .put("notes", e.notes)
+                        .put("caughtAt", e.caughtAt)
+                )
+            }
+            root.put("pcBox", boxArr)
+        }
+        if (nuzlockeRuns.isNotEmpty()) {
+            val runsArr = JSONArray()
+            nuzlockeRuns.forEach { r ->
+                runsArr.put(
+                    JSONObject()
+                        .put("id", r.id)
+                        .put("name", r.name)
+                        .put("regionId", r.regionId)
+                        .put("regionName", r.regionName)
+                        .put("duplicateClause", r.duplicateClause)
+                        .put("setMode", r.setMode)
+                        .put("hardcoreLevelCap", r.hardcoreLevelCap)
+                        .put("levelCap", r.levelCap)
+                        .put("status", r.status.name)
+                        .put("createdAt", r.createdAt)
+                        .put("updatedAt", r.updatedAt)
+                )
+            }
+            root.put("nuzlockeRuns", runsArr)
+        }
+        if (nuzlockeEncounters.isNotEmpty()) {
+            val encArr = JSONArray()
+            nuzlockeEncounters.forEach { e ->
+                encArr.put(
+                    JSONObject()
+                        .put("runId", e.runId)
+                        .put("routeKey", e.routeKey)
+                        .put("routeLabel", e.routeLabel)
+                        .put("pokemonId", e.pokemonId)
+                        .put("speciesName", e.speciesName)
+                        .put("nickname", e.nickname)
+                        .put("status", e.status.name)
+                        .put("caughtLevel", e.caughtLevel)
+                        .put("notes", e.notes)
+                        .put("causeOfDefeat", e.causeOfDefeat)
+                        .put("updatedAt", e.updatedAt)
+                )
+            }
+            root.put("nuzlockeEncounters", encArr)
+        }
         return root.toString(2)
     }
 
@@ -99,8 +213,12 @@ object BackupCodec {
         if (schema.isNotEmpty() && schema != "dextactics-backup-v1") {
             throw IllegalArgumentException("Unsupported backup schema: $schema")
         }
-        require(root.has("teams") || root.has("replays") || root.has("wallet")) {
-            "Backup JSON is missing teams, replays, and wallet sections."
+        require(
+            root.has("teams") || root.has("replays") || root.has("wallet") ||
+                root.has("livingDex") || root.has("leagueNodes") || root.has("pcBox") ||
+                root.has("nuzlockeRuns")
+        ) {
+            "Backup JSON is missing recognized sections."
         }
         val exportedAt = root.optLong("exportedAt", System.currentTimeMillis())
 
@@ -200,7 +318,125 @@ object BackupCodec {
             ReplayCodec.importReplay(replaysArr.getJSONObject(i).toString()).getOrNull()?.let(replays::add)
         }
 
-        FullBackupPayload(teams = teams, replays = replays, exportedAt = exportedAt, wallet = wallet)
+        val livingDex = mutableListOf<BackupLivingDexEntry>()
+        val dexArr = root.optJSONArray("livingDex") ?: JSONArray()
+        for (i in 0 until dexArr.length()) {
+            val d = dexArr.optJSONObject(i) ?: continue
+            val id = d.optInt("id", 0)
+            if (id <= 0) continue
+            val status = LivingDexStatus.fromRaw(d.optString("status", LivingDexStatus.SEEN.name))
+            livingDex += BackupLivingDexEntry(id, status)
+        }
+
+        val leagueNodes = mutableListOf<GymLeagueNodeModel>()
+        val lgArr = root.optJSONArray("leagueNodes") ?: JSONArray()
+        for (i in 0 until lgArr.length()) {
+            val n = lgArr.optJSONObject(i) ?: continue
+            val id = n.optString("id", "").ifBlank { continue }
+            val slotsArr = n.optJSONArray("slots") ?: JSONArray()
+            val slots = mutableListOf<GmEncounterSlot>()
+            for (j in 0 until slotsArr.length()) {
+                val s = slotsArr.optJSONObject(j) ?: continue
+                slots += GmEncounterSlot(
+                    pokemonId = s.optInt("pokemonId", 1).coerceAtLeast(1),
+                    speciesName = s.optString("speciesName", "Pokémon"),
+                    level = s.optInt("level", 10).coerceIn(1, 100),
+                    role = s.optString("role", "Lead")
+                )
+            }
+            val typeName = n.optString("specialtyType", PokeType.NORMAL.name)
+            val specialty = PokeType.entries.firstOrNull { it.name.equals(typeName, ignoreCase = true) } ?: PokeType.NORMAL
+            leagueNodes += GymLeagueNodeModel(
+                id = id,
+                regionKey = n.optString("regionKey", "default"),
+                orderIndex = n.optInt("orderIndex", i).coerceAtLeast(0),
+                tier = LeagueTier.fromRaw(n.optString("tier", LeagueTier.GYM.name)),
+                title = n.optString("title", "Gym"),
+                leaderName = n.optString("leaderName", "Leader"),
+                specialtyType = specialty,
+                levelCap = n.optInt("levelCap", 14).coerceIn(1, 100),
+                slots = slots,
+                wins = n.optInt("wins", 0).coerceAtLeast(0),
+                losses = n.optInt("losses", 0).coerceAtLeast(0),
+                cleared = n.optBoolean("cleared", false),
+                clearedAt = n.optLong("clearedAt", 0L).coerceAtLeast(0L)
+            )
+        }
+
+        val pcBox = mutableListOf<PcBoxEntry>()
+        val boxArr = root.optJSONArray("pcBox") ?: JSONArray()
+        for (i in 0 until boxArr.length()) {
+            val e = boxArr.optJSONObject(i) ?: continue
+            val pid = e.optInt("pokemonId", 0)
+            if (pid <= 0) continue
+            pcBox += PcBoxEntry(
+                id = 0L,
+                pokemonId = pid,
+                speciesName = e.optString("speciesName", "Pokémon"),
+                nickname = e.optString("nickname", ""),
+                level = e.optInt("level", 10).coerceIn(1, 100),
+                isShiny = e.optBoolean("isShiny", false),
+                ballName = e.optString("ballName", "Poke Ball"),
+                caughtLocation = e.optString("caughtLocation", ""),
+                boxName = e.optString("boxName", "Box 1").ifBlank { "Box 1" },
+                loyalty = e.optInt("loyalty", 70).coerceIn(0, 100),
+                notes = e.optString("notes", ""),
+                caughtAt = e.optLong("caughtAt", System.currentTimeMillis())
+            )
+        }
+
+        val nuzlockeRuns = mutableListOf<NuzlockeRunModel>()
+        val runsArr = root.optJSONArray("nuzlockeRuns") ?: JSONArray()
+        for (i in 0 until runsArr.length()) {
+            val r = runsArr.optJSONObject(i) ?: continue
+            val id = r.optString("id", "").ifBlank { continue }
+            nuzlockeRuns += NuzlockeRunModel(
+                id = id,
+                name = r.optString("name", "Run"),
+                regionId = r.optString("regionId", ""),
+                regionName = r.optString("regionName", "Kanto"),
+                duplicateClause = r.optBoolean("duplicateClause", true),
+                setMode = r.optBoolean("setMode", true),
+                hardcoreLevelCap = r.optBoolean("hardcoreLevelCap", true),
+                levelCap = r.optInt("levelCap", 14).coerceIn(1, 100),
+                status = NuzlockeRunStatus.fromRaw(r.optString("status", NuzlockeRunStatus.ACTIVE.name)),
+                createdAt = r.optLong("createdAt", System.currentTimeMillis()),
+                updatedAt = r.optLong("updatedAt", System.currentTimeMillis())
+            )
+        }
+
+        val nuzlockeEncounters = mutableListOf<NuzlockeEncounterModel>()
+        val encArr = root.optJSONArray("nuzlockeEncounters") ?: JSONArray()
+        for (i in 0 until encArr.length()) {
+            val e = encArr.optJSONObject(i) ?: continue
+            val runId = e.optString("runId", "").ifBlank { continue }
+            nuzlockeEncounters += NuzlockeEncounterModel(
+                id = 0L,
+                runId = runId,
+                routeKey = e.optString("routeKey", "route"),
+                routeLabel = e.optString("routeLabel", "Route"),
+                pokemonId = e.optInt("pokemonId", 0).coerceAtLeast(0),
+                speciesName = e.optString("speciesName", ""),
+                nickname = e.optString("nickname", ""),
+                status = NuzlockeEncounterStatus.fromRaw(e.optString("status", NuzlockeEncounterStatus.CAUGHT.name)),
+                caughtLevel = e.optInt("caughtLevel", 5).coerceIn(1, 100),
+                notes = e.optString("notes", ""),
+                causeOfDefeat = e.optString("causeOfDefeat", ""),
+                updatedAt = e.optLong("updatedAt", System.currentTimeMillis())
+            )
+        }
+
+        FullBackupPayload(
+            teams = teams,
+            replays = replays,
+            exportedAt = exportedAt,
+            wallet = wallet,
+            livingDex = livingDex,
+            leagueNodes = leagueNodes,
+            pcBox = pcBox,
+            nuzlockeRuns = nuzlockeRuns,
+            nuzlockeEncounters = nuzlockeEncounters
+        )
     }
 
     private fun statsToJson(s: StatsBlock): JSONObject = JSONObject()

@@ -216,11 +216,20 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     val shinyMode: StateFlow<Boolean> = _shinyMode.asStateFlow()
     private val sessionWalletStore = com.example.data.SessionWalletStore(application)
     val sessionWallet: StateFlow<com.example.domain.SessionWalletSnapshot> = sessionWalletStore.state
+    private val partyVitalsStore = com.example.data.PartyVitalsStore(application)
+    val partyVitals: StateFlow<com.example.data.PartyVitalsSnapshot> = partyVitalsStore.state
+    private val evolutionQueue = ArrayDeque<com.example.domain.PendingEvolutionPrompt>()
+    private val _pendingEvolution = MutableStateFlow<com.example.domain.PendingEvolutionPrompt?>(null)
+    val pendingEvolution: StateFlow<com.example.domain.PendingEvolutionPrompt?> = _pendingEvolution.asStateFlow()
     private val _lastBattleOutcome = MutableStateFlow<com.example.domain.RecordedBattleOutcome?>(null)
     val lastBattleOutcome: StateFlow<com.example.domain.RecordedBattleOutcome?> = _lastBattleOutcome.asStateFlow()
     private val _sessionResultRecorded = MutableStateFlow<String?>(null)
     val sessionResultRecorded: StateFlow<String?> = _sessionResultRecorded.asStateFlow()
     private var fullSyncJob: Job? = null
+
+    fun setAmbientAudioEnabled(enabled: Boolean) {
+        partyVitalsStore.setAmbientAudioEnabled(enabled)
+    }
 
     private val _darkTheme = MutableStateFlow(syncPrefs.getBoolean(KEY_DARK_THEME, false))
     val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
@@ -500,10 +509,20 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             bag = w.bagCounts,
             gmInfiniteMoney = w.gmInfiniteMoney
         )
+        val livingDex = userMetaMap.value.entries.mapNotNull { (id, meta) ->
+            val st = com.example.domain.LivingDexStatus.fromRaw(meta.dexStatus)
+            if (st == com.example.domain.LivingDexStatus.UNSEEN) null
+            else com.example.domain.BackupLivingDexEntry(id, st)
+        }
         return BackupCodec.exportBackup(
             teams = teams.value,
             replays = battleReplays.value,
-            wallet = walletSnap
+            wallet = walletSnap,
+            livingDex = livingDex,
+            leagueNodes = gymLeagueNodes.value,
+            pcBox = pcBoxEntries.value,
+            nuzlockeRuns = nuzlockeRuns.value,
+            nuzlockeEncounters = nuzlockeEncounters.value
         )
     }
 
@@ -543,9 +562,31 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                             profile.copy(pokeDollars = w.pokeDollars.coerceIn(0, com.example.domain.SessionWalletSnapshot.MAX_DOLLARS))
                         }
                     }
-                    val walletNote = if (payload.wallet != null) " + wallet" else ""
+                    payload.livingDex.forEach { d ->
+                        repository.setDexStatus(d.pokemonId, d.status)
+                    }
+                    payload.leagueNodes.forEach { n ->
+                        repository.saveGymLeagueNode(n)
+                    }
+                    payload.pcBox.forEach { e ->
+                        repository.upsertPcBoxEntry(e.copy(id = 0L))
+                    }
+                    payload.nuzlockeRuns.forEach { r ->
+                        repository.saveNuzlockeRun(r)
+                    }
+                    payload.nuzlockeEncounters.forEach { e ->
+                        repository.saveNuzlockeEncounter(e.copy(id = 0L))
+                    }
+                    val extras = buildList {
+                        if (payload.wallet != null) add("wallet")
+                        if (payload.livingDex.isNotEmpty()) add("${payload.livingDex.size} dex")
+                        if (payload.leagueNodes.isNotEmpty()) add("${payload.leagueNodes.size} league")
+                        if (payload.pcBox.isNotEmpty()) add("${payload.pcBox.size} box")
+                        if (payload.nuzlockeRuns.isNotEmpty()) add("${payload.nuzlockeRuns.size} run(s)")
+                    }
+                    val extrasNote = if (extras.isNotEmpty()) " + ${extras.joinToString(", ")}" else ""
                     val dropNote = if (droppedMembers > 0) " ($droppedMembers over-cap skipped)" else ""
-                    _snackbarMessage.value = "Restored ${payload.teams.size} team(s) & ${payload.replays.size} replay(s)$walletNote$dropNote"
+                    _snackbarMessage.value = "Restored ${payload.teams.size} team(s) & ${payload.replays.size} replay(s)$extrasNote$dropNote"
                 }
             }
             .onFailure {
@@ -1480,6 +1521,32 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 val boosted = base.withSoloBoostIfApplicable(boostPct)
                 boosted.copy(currentHp = boosted.maxHp)
             }
+            val isCampaignEncounter = matchOutcomeTracker.activeEncounter != null
+            val activeTeamSnap = teams.value.firstOrNull()
+            val vitalsSnap = partyVitalsStore.state.value
+            fun prepareSideA(list: List<BattleUnit>): List<BattleUnit> {
+                if (!isCampaignEncounter || activeTeamSnap == null) return healRoster(list)
+                return list.mapIndexed { idx, u ->
+                    val member = activeTeamSnap.members.firstOrNull { it.pokemonId == u.pokemonId && it.slotOrder == idx }
+                        ?: activeTeamSnap.members.firstOrNull { it.pokemonId == u.pokemonId }
+                    if (member == null) return@mapIndexed healRoster(listOf(u)).first()
+                    val persistedMoves = u.moves.map { m ->
+                        val savedPp = vitalsSnap.memberMovePp[com.example.data.PartyVitalsStore.ppKey(member.id, m.apiName)]
+                        val restored = m.copy(currentPp = (savedPp ?: m.maxPp).coerceIn(0, m.maxPp))
+                        BattleRulesetHelper.applyPpCapIfNeeded(restored, s.ruleset)
+                    }
+                    val persistentHp = member.currentHp.coerceIn(0, u.maxHp)
+                    u.copy(
+                        currentHp = persistentHp,
+                        status = if (persistentHp == 0) MajorStatus.NONE else u.status,
+                        itemConsumed = false,
+                        isTerastallized = false,
+                        isProtected = false,
+                        flashFireBoosted = false,
+                        moves = persistedMoves
+                    ).resetStagesAndLock()
+                }
+            }
             val nextSideA = if (s.sideA.trainers.isNotEmpty()) {
                 val nextTr = s.sideA.trainers.map { tr ->
                     val dual = s.sideA.trainers.size == 1 && fmt.activeSlots == 2
@@ -1497,10 +1564,19 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                     tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
                 )
             } else {
-                val healedA = healRoster(s.sideA.roster)
+                val preparedA = prepareSideA(s.sideA.roster)
+                val firstHealthy = preparedA.indexOfFirst { !it.isFainted }
+                if (isCampaignEncounter && firstHealthy < 0) {
+                    _snackbarMessage.value = "All party Pokémon have fainted! Use a Revive or visit a Town Poké Center."
+                    return@update s
+                }
+                val startIdx = if (firstHealthy >= 0) firstHealthy else 0
+                val secondHealthy = if (fmt.activeSlots == 2 && preparedA.size >= 2) {
+                    preparedA.indices.firstOrNull { it != startIdx && !preparedA[it].isFainted }
+                } else null
                 s.sideA.copy(
-                    roster = healedA, activeIndex = 0,
-                    activeIndex2 = if (fmt.activeSlots == 2 && healedA.size >= 2) 1 else null,
+                    roster = preparedA, activeIndex = startIdx,
+                    activeIndex2 = secondHealthy,
                     tailwindTurns = 0, reflectTurns = 0, lightScreenTurns = 0, auroraVeilTurns = 0, hazards = SideHazards(), hasUsedTera = false
                 )
             }
@@ -1688,14 +1764,48 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 unlockGymBadge(badge)
             }
             val ctx = outcome.encounterContext
+            // Strict persistent party HP, PP & post-battle XP/leveling/evolution flow
+            val activeTeam = teams.value.firstOrNull()
+            if (activeTeam != null && next.sideA.roster.isNotEmpty() && ctx != null) {
+                persistPartyVitalsAndAwardXp(
+                    activeTeam = activeTeam,
+                    sideARoster = next.sideA.roster,
+                    sideBRoster = next.sideB.roster,
+                    won = outcome.won,
+                    isTrainerBattle = ctx.isGymChallenge || ctx.isDungeonBoss || ctx.leaderTitle.isNotBlank(),
+                    isBossOrGym = ctx.isGymChallenge || ctx.isDungeonBoss
+                )
+            }
             if (outcome.won && ctx != null) {
                 when {
-                    ctx.isDungeonBoss -> logChronicle(
-                        com.example.domain.ChronicleEventKind.DUNGEON_CLEAR,
-                        "Cleared ${ctx.routeLabel}",
-                        "Defeated ${ctx.leaderTitle.ifBlank { "Dungeon Boss" }} in ${ctx.regionName} (+$${earned}).",
-                        regionId = ctx.regionId
-                    )
+                    ctx.isDungeonBoss -> {
+                        val rewardKey = "${ctx.regionId}:${ctx.routeLabel}"
+                        val firstClearBonus = if (partyVitalsStore.claimBossReward(rewardKey)) {
+                            sessionWalletStore.addItem("Ultra Ball", 2)
+                            sessionWalletStore.addItem("Revive", 1)
+                            sessionWalletStore.earnDollars(500)
+                        } else 0
+                        val lootNote = if (firstClearBonus > 0) " Loot: +2 Ultra Ball, +1 Revive, +$$firstClearBonus!" else ""
+                        logChronicle(
+                            com.example.domain.ChronicleEventKind.DUNGEON_CLEAR,
+                            "Cleared ${ctx.routeLabel}",
+                            "Defeated ${ctx.leaderTitle.ifBlank { "Dungeon Boss" }} in ${ctx.regionName} (+$${earned}).$lootNote",
+                            regionId = ctx.regionId
+                        )
+                        if (firstClearBonus > 0) {
+                            _snackbarMessage.value = "Boss Cleared! +2 Ultra Ball, +1 Revive, +$$firstClearBonus"
+                        }
+                    }
+                    ctx.leaderTitle.startsWith("Rival", ignoreCase = true) -> {
+                        val wId = activeWorldId.value ?: ttrpgWorlds.value.firstOrNull()?.id ?: "default"
+                        val nextStage = partyVitalsStore.advanceRivalArc(wId)
+                        logChronicle(
+                            com.example.domain.ChronicleEventKind.DISCOVERY,
+                            "Beat ${ctx.leaderTitle}",
+                            "Won rival arc clash in ${ctx.regionName} (+$${earned}). Next rival act: ${nextStage + 1}.",
+                            regionId = ctx.regionId
+                        )
+                    }
                     ctx.isGymChallenge -> logChronicle(
                         com.example.domain.ChronicleEventKind.GYM_CLEAR,
                         "Defeated ${ctx.leaderTitle.ifBlank { "${ctx.routeLabel} Gym" }}",
@@ -1707,6 +1817,139 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 _snackbarMessage.value = "Victory! Earned $$earned"
             }
         }
+    }
+
+    private fun persistPartyVitalsAndAwardXp(
+        activeTeam: TeamWithMembers,
+        sideARoster: List<BattleUnit>,
+        sideBRoster: List<BattleUnit>,
+        won: Boolean,
+        isTrainerBattle: Boolean,
+        isBossOrGym: Boolean
+    ) {
+        val avgFoeLv = if (sideBRoster.isNotEmpty()) sideBRoster.map { it.level }.average().toInt().coerceAtLeast(1) else 10
+        val xpPool = if (won) {
+            com.example.domain.XpAndEvolutionEngine.computeBattleXpReward(
+                defeatedAvgLevel = avgFoeLv,
+                defeatedCount = sideBRoster.size.coerceAtLeast(1),
+                isTrainerBattle = isTrainerBattle,
+                isBossOrGym = isBossOrGym
+            )
+        } else 0
+
+        val ppUpdates = HashMap<String, Int>()
+        var anyLevelUp = false
+        val newEvoPrompts = mutableListOf<com.example.domain.PendingEvolutionPrompt>()
+        val vitalsSnap = partyVitalsStore.state.value
+
+        viewModelScope.launch {
+            sideARoster.forEachIndexed { idx, unit ->
+                val member = activeTeam.members.firstOrNull { it.pokemonId == unit.pokemonId && it.slotOrder == idx }
+                    ?: activeTeam.members.firstOrNull { it.pokemonId == unit.pokemonId }
+                    ?: return@forEachIndexed
+                // Persist spent PP per move
+                unit.moves.forEach { m ->
+                    ppUpdates[com.example.data.PartyVitalsStore.ppKey(member.id, m.apiName)] = m.currentPp.coerceIn(0, m.maxPp)
+                }
+                val newHp = unit.currentHp.coerceIn(0, member.calculatedStats.hp.coerceAtLeast(1))
+                // Strict survival: fainted stays 0 HP; XP only awarded to living party members on win
+                if (won && newHp > 0 && xpPool > 0) {
+                    val share = if (idx == 0) xpPool else (xpPool * 0.65).toInt().coerceAtLeast(15)
+                    val curXp = vitalsSnap.memberXp[member.id] ?: com.example.domain.XpAndEvolutionEngine.defaultXpFor(member.level)
+                    val res = com.example.domain.XpAndEvolutionEngine.applyXp(
+                        speciesId = member.pokemonId,
+                        currentLevel = member.level,
+                        currentXp = curXp,
+                        xpGain = share,
+                        dismissedEvoLevel = vitalsSnap.dismissedEvoLevels[member.id]
+                    )
+                    partyVitalsStore.setMemberXp(member.id, res.newXp)
+                    if (res.levelsGained > 0) {
+                        anyLevelUp = true
+                        val oldStats = MainlineMechanics.calculateStats(
+                            member.baseStats, member.ivs, member.evs, member.level, member.nature, member.pokemonId
+                        )
+                        val newStats = MainlineMechanics.calculateStats(
+                            member.baseStats, member.ivs, member.evs, res.newLevel, member.nature, member.pokemonId
+                        )
+                        val hpBoost = (newStats.hp - oldStats.hp).coerceAtLeast(0)
+                        repository.updateTeamMember(
+                            member.copy(level = res.newLevel, currentHp = (newHp + hpBoost).coerceIn(1, newStats.hp))
+                        )
+                        res.evolutionCandidate?.let { cand ->
+                            val evolvedBase = com.example.domain.XpAndEvolutionEngine.estimateEvolvedBaseStats(member.baseStats)
+                            val evoStats = MainlineMechanics.calculateStats(
+                                evolvedBase, member.ivs, member.evs, res.newLevel, member.nature, cand.toSpeciesId
+                            )
+                            newEvoPrompts += com.example.domain.PendingEvolutionPrompt(
+                                teamId = member.teamId,
+                                memberId = member.id,
+                                nickname = member.nickname,
+                                level = res.newLevel,
+                                fromSpeciesId = member.pokemonId,
+                                fromSpeciesName = member.speciesName,
+                                toSpeciesId = cand.toSpeciesId,
+                                toSpeciesName = cand.toName,
+                                targetTypes = cand.targetTypes,
+                                oldStats = newStats,
+                                newStats = evoStats
+                            )
+                        }
+                    } else {
+                        repository.updateMemberHp(member.id, newHp)
+                    }
+                } else {
+                    repository.updateMemberHp(member.id, newHp)
+                }
+            }
+            partyVitalsStore.setMovePpBatch(ppUpdates)
+            if (anyLevelUp) playSfx(com.example.domain.DsSfxType.LEVEL_UP_CHIME)
+            if (newEvoPrompts.isNotEmpty()) {
+                evolutionQueue.addAll(newEvoPrompts)
+                if (_pendingEvolution.value == null) {
+                    _pendingEvolution.value = evolutionQueue.removeFirstOrNull()
+                }
+            }
+        }
+    }
+
+    fun confirmEvolution(prompt: com.example.domain.PendingEvolutionPrompt) {
+        viewModelScope.launch {
+            val team = teams.value.firstOrNull { it.id == prompt.teamId }
+            val member = team?.members?.firstOrNull { it.id == prompt.memberId }
+            if (member != null) {
+                val evolvedBase = com.example.domain.XpAndEvolutionEngine.estimateEvolvedBaseStats(member.baseStats)
+                val evolvedMaxHp = prompt.newStats.hp.coerceAtLeast(1)
+                val hpRatio = member.currentHp.toFloat() / member.calculatedStats.hp.coerceAtLeast(1)
+                val nextHp = if (member.currentHp <= 0) 0 else (hpRatio * evolvedMaxHp).toInt().coerceIn(1, evolvedMaxHp)
+                repository.updateTeamMember(
+                    member.copy(
+                        pokemonId = prompt.toSpeciesId,
+                        apiName = prompt.toSpeciesName.lowercase(),
+                        speciesName = prompt.toSpeciesName,
+                        types = prompt.targetTypes.ifEmpty { member.types },
+                        baseStats = evolvedBase,
+                        currentHp = nextHp
+                    )
+                )
+                repository.setDexStatus(prompt.toSpeciesId, com.example.domain.LivingDexStatus.CAUGHT)
+                partyVitalsStore.clearEvolutionDismissal(member.id)
+                playSfx(com.example.domain.DsSfxType.EVOLUTION_FANFARE)
+                logChronicle(
+                    com.example.domain.ChronicleEventKind.DISCOVERY,
+                    "${prompt.fromSpeciesName} evolved!",
+                    "Became ${prompt.toSpeciesName} at Lv.${prompt.level}."
+                )
+                _snackbarMessage.value = "Congratulations! ${prompt.fromSpeciesName} evolved into ${prompt.toSpeciesName}!"
+            }
+            _pendingEvolution.value = evolutionQueue.removeFirstOrNull()
+        }
+    }
+
+    fun cancelEvolution(prompt: com.example.domain.PendingEvolutionPrompt) {
+        partyVitalsStore.dismissEvolutionAtLevel(prompt.memberId, prompt.level)
+        _snackbarMessage.value = "Stopped ${prompt.fromSpeciesName}'s evolution."
+        _pendingEvolution.value = evolutionQueue.removeFirstOrNull()
     }
 
     fun undoLastTurn() {
@@ -1908,6 +2151,8 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 _activeWorldId.value = world.id
                 _activeRegionId.value = null
                 _snackbarMessage.value = "Created \"${world.name}\" (${world.regions.size} regions)"
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _snackbarMessage.value = "World generation failed: ${e.message}"
             } finally {
@@ -1951,6 +2196,58 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             repository.upsertTtrpgPin(worldId, pin)
             repository.rebuildFtsIndex()
+            syncLeagueNodeFromPin(worldId, pin)
+        }
+    }
+
+    private suspend fun syncLeagueNodeFromPin(worldId: String, pin: TtrpgPin) {
+        if (pin.category != com.example.domain.TtrpgPinCategory.GYM && pin.category != com.example.domain.TtrpgPinCategory.LEAGUE) return
+        val world = ttrpgWorlds.value.firstOrNull { it.id == worldId } ?: return
+        val nodes = gymLeagueNodes.value.ifEmpty { repository.gymLeagueNodes.first() }
+        val matched = com.example.domain.AtlasLeagueSyncEngine.findMatchingNodeForPin(pin, world.pins, nodes) ?: return
+        val pinCleared = com.example.domain.AtlasLeagueSyncEngine.isPinCleared(pin.note)
+        if (matched.cleared == pinCleared) return
+        val updatedNode = matched.copy(
+            cleared = pinCleared,
+            wins = if (pinCleared) matched.wins + 1 else matched.wins,
+            clearedAt = if (pinCleared) System.currentTimeMillis() else 0L
+        )
+        repository.saveGymLeagueNode(updatedNode)
+        val refreshedNodes = nodes.map { if (it.id == matched.id) updatedNode else it }
+        val nextCap = com.example.domain.GymLeagueEngine.nextLevelCap(refreshedNodes)
+        repository.getActiveNuzlockeRunSnapshot()?.let { run ->
+            if (run.hardcoreLevelCap && run.levelCap != nextCap) {
+                repository.saveNuzlockeRun(run.copy(levelCap = nextCap))
+            }
+        }
+        val badgeIdx = com.example.domain.AtlasLeagueSyncEngine.matchingBadgeIndex(matched)
+        if (pinCleared && badgeIdx != null) {
+            val badgeSlot = repository.badgeCaseEntries.first().getOrNull(badgeIdx)
+            if (badgeSlot != null && !badgeSlot.earned) {
+                repository.setBadgeEarnedAtomic(badgeSlot.id, true)
+                repository.updateTrainerProfile { p ->
+                    if (badgeSlot.id !in p.earnedBadgeIds) p.copy(earnedBadgeIds = p.earnedBadgeIds + badgeSlot.id) else p
+                }
+            }
+        }
+        playSfx(if (pinCleared) com.example.domain.DsSfxType.BADGE_CHIME_2 else com.example.domain.DsSfxType.UI_TICK)
+        _snackbarMessage.value = if (pinCleared) {
+            "Synced League clear: ${matched.title} (Cap Lv.$nextCap)"
+        } else {
+            "Reopened League stage: ${matched.title}"
+        }
+    }
+
+    private suspend fun syncAtlasPinFromLeagueNode(node: com.example.domain.GymLeagueNodeModel, cleared: Boolean) {
+        for (world in ttrpgWorlds.value) {
+            val matchedPin = com.example.domain.AtlasLeagueSyncEngine.findMatchingPinForNode(node, world.pins)
+            if (matchedPin != null && com.example.domain.AtlasLeagueSyncEngine.isPinCleared(matchedPin.note) != cleared) {
+                val updatedNote = com.example.domain.AtlasLeagueSyncEngine.withClearedMarker(matchedPin.note, cleared)
+                repository.upsertTtrpgPin(
+                    world.id,
+                    matchedPin.copy(note = updatedNote, discovered = matchedPin.discovered || cleared)
+                )
+            }
         }
     }
 
@@ -2025,13 +2322,14 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch {
             repository.healEntireTeam(target)
+            partyVitalsStore.restoreAllPpForMembers(target.members.map { it.id })
             playSfx(com.example.domain.DsSfxType.HEAL_CHIME)
             logChronicle(
                 com.example.domain.ChronicleEventKind.CAMP,
                 "Rested at $townTitle",
-                "${target.name} fully restored at the Pokémon Center."
+                "${target.name} fully restored (HP, status & PP) at the Pokémon Center."
             )
-            _snackbarMessage.value = "${target.name} fully healed at $townTitle!"
+            _snackbarMessage.value = "${target.name} fully healed (HP & PP) at $townTitle!"
         }
     }
 
@@ -2234,6 +2532,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             .firstNotNullOfOrNull { state.unitAt(it)?.takeIf { u -> !u.isFainted }?.level } ?: 50
         val alreadyCaught = com.example.domain.LivingDexStatus.fromRaw(userMetaMap.value[targetUnit.pokemonId]?.dexStatus).isCaughtOrShiny
         if (!sessionWalletStore.consumeItem(item.displayName)) return null
+        playSfx(com.example.domain.DsSfxType.BALL_THROW)
         val outcome = com.example.domain.BagUseEngine.throwBall(
             ball = ball,
             target = targetUnit,
@@ -2245,7 +2544,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             val ev = BattleNarrativeEvent(
                 id = s.nextEventId,
                 turn = s.field.turnNumber,
-                text = "[BALL] ${outcome.message} (${"%.1f".format(outcome.odds.catchChancePct)}% odds)",
+                text = "[BALL] ${outcome.message} (${String.format(java.util.Locale.US, "%.1f", outcome.odds.catchChancePct)}% odds)",
                 tone = if (outcome.throwResult.caught) BattleEventTone.KO else BattleEventTone.ITEM
             )
             val nextEvents = (listOf(ev) + s.events).take(200)
@@ -2278,10 +2577,184 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             _sessionResultRecorded.value = null
             recordBattleEncounterResult("CAUGHT")
         } else {
-            playSfx(com.example.domain.DsSfxType.CAPTURE_TICK)
+            playSfx(com.example.domain.DsSfxType.BALL_BREAK_FREE)
         }
         _snackbarMessage.value = outcome.message
         return outcome
+    }
+
+    /**
+     * Throws a real Poké Ball from the Bag directly at a rolled Atlas wild encounter.
+     * Adds caught Pokémon to the active team (< 6 members) or overflows safely to PC Box,
+     * marks Living Dex status, logs a World Chronicle entry, and triggers chiptune SFX.
+     */
+    fun throwBallAtWildEncounter(
+        roll: com.example.domain.RolledEncounter,
+        ball: com.example.domain.PokeBallType,
+        regionName: String,
+        biomeName: String,
+        isNightOrCave: Boolean,
+        isWater: Boolean,
+        onResult: (com.example.domain.WildCatchOutcome) -> Unit
+    ) {
+        if (!sessionWalletStore.consumeItem(ball.displayName)) {
+            val emptyMsg = "Out of ${ball.displayName}s — buy more at a town Mart."
+            _snackbarMessage.value = emptyMsg
+            onResult(
+                com.example.domain.WildCatchOutcome(
+                    ball = ball,
+                    speciesId = roll.pokemonId,
+                    speciesName = roll.displayName,
+                    level = roll.level,
+                    isShiny = roll.isShiny,
+                    oddsPct = 0.0,
+                    shakes = 0,
+                    criticalCapture = false,
+                    caught = false,
+                    message = emptyMsg
+                )
+            )
+            return
+        }
+        playSfx(com.example.domain.DsSfxType.BALL_THROW)
+        val alreadyCaught = com.example.domain.LivingDexStatus
+            .fromRaw(userMetaMap.value[roll.pokemonId]?.dexStatus).isCaughtOrShiny
+        val activeTeam = teams.value.firstOrNull()
+        val playerLevel = activeTeam?.members?.maxOfOrNull { it.level } ?: 25
+        val input = com.example.domain.CaptureInput(
+            pokemonId = roll.pokemonId,
+            speciesName = roll.displayName,
+            baseCatchRate = com.example.domain.CaptureRateEngine.estimateCatchRate(roll.pokemonId),
+            types = roll.types,
+            hpPercent = 100,
+            ball = ball,
+            turnNumber = 1,
+            isNightOrCave = isNightOrCave,
+            isWaterEncounter = isWater,
+            alreadyCaught = alreadyCaught,
+            targetLevel = roll.level,
+            playerLevel = playerLevel
+        )
+        val odds = com.example.domain.CaptureRateEngine.calculate(input)
+        val throwRes = com.example.domain.CaptureRateEngine.simulateThrow(input)
+        if (!throwRes.caught) {
+            playSfx(com.example.domain.DsSfxType.BALL_BREAK_FREE)
+            val shakeText = if (throwRes.shakes == 1) "1 shake" else "${throwRes.shakes} shakes"
+            val msg = "${roll.displayName} broke free after $shakeText! (${String.format(java.util.Locale.US, "%.1f", odds.catchChancePct)}%)"
+            _snackbarMessage.value = msg
+            onResult(
+                com.example.domain.WildCatchOutcome(
+                    ball = ball,
+                    speciesId = roll.pokemonId,
+                    speciesName = roll.displayName,
+                    level = roll.level,
+                    isShiny = roll.isShiny,
+                    oddsPct = odds.catchChancePct,
+                    shakes = throwRes.shakes,
+                    criticalCapture = throwRes.criticalCapture,
+                    caught = false,
+                    message = msg
+                )
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val dexStatus = if (roll.isShiny) {
+                com.example.domain.LivingDexStatus.SHINY_CAUGHT
+            } else {
+                com.example.domain.LivingDexStatus.CAUGHT
+            }
+            repository.setDexStatus(roll.pokemonId, dexStatus)
+
+            val preferredDest = com.example.domain.AtlasLeagueSyncEngine.chooseCatchDestination(activeTeam)
+            var finalDest = com.example.domain.CatchDestination.PC_BOX
+            var destTeamName: String? = null
+
+            if (preferredDest == com.example.domain.CatchDestination.ACTIVE_TEAM && activeTeam != null) {
+                val summary = allPokemonIndex.value.firstOrNull { it.id == roll.pokemonId }
+                val baseStats = StatsBlock(75, 75, 75, 75, 75, 75)
+                val ivs = StatsBlock(15, 15, 15, 15, 15, 15)
+                val maxHp = MainlineMechanics.calculateStats(
+                    base = baseStats,
+                    ivs = ivs,
+                    evs = StatsBlock.ZERO_EVS,
+                    level = roll.level,
+                    nature = Nature.HARDY,
+                    pokemonId = roll.pokemonId
+                ).hp
+                val rowId = repository.insertRawMember(
+                    TeamMemberModel(
+                        id = 0L,
+                        teamId = activeTeam.id,
+                        pokemonId = roll.pokemonId,
+                        apiName = summary?.apiName ?: roll.displayName.lowercase(),
+                        speciesName = roll.displayName,
+                        nickname = "",
+                        level = roll.level,
+                        nature = Nature.HARDY,
+                        ability = "",
+                        heldItem = "",
+                        types = roll.types.ifEmpty { listOf(PokeType.NORMAL) },
+                        baseStats = baseStats,
+                        ivs = ivs,
+                        evs = StatsBlock.ZERO_EVS,
+                        moveApiNames = emptyList(),
+                        currentHp = maxHp,
+                        slotOrder = activeTeam.members.size,
+                        isShiny = roll.isShiny
+                    )
+                )
+                if (rowId != -1L) {
+                    finalDest = com.example.domain.CatchDestination.ACTIVE_TEAM
+                    destTeamName = activeTeam.name
+                }
+            }
+
+            if (finalDest == com.example.domain.CatchDestination.PC_BOX) {
+                repository.upsertPcBoxEntry(
+                    com.example.domain.PcBoxEntry(
+                        pokemonId = roll.pokemonId,
+                        speciesName = roll.displayName,
+                        level = roll.level,
+                        isShiny = roll.isShiny,
+                        ballName = ball.displayName,
+                        caughtLocation = "$regionName · $biomeName"
+                    )
+                )
+            }
+
+            val destLabel = if (finalDest == com.example.domain.CatchDestination.ACTIVE_TEAM && destTeamName != null) {
+                "Added to $destTeamName"
+            } else {
+                "Sent to Living Dex Box"
+            }
+            val critTag = if (throwRes.criticalCapture) "Critical catch! " else ""
+            val msg = "${critTag}Caught ${roll.displayName} Lv.${roll.level} in ${ball.displayName}! $destLabel."
+            playSfx(com.example.domain.DsSfxType.CAPTURE_CONFIRM)
+            logChronicle(
+                kind = com.example.domain.ChronicleEventKind.NUZLOCKE_CATCH,
+                title = "Caught ${roll.displayName} Lv.${roll.level}",
+                detail = "${ball.displayName} · $biomeName · $destLabel"
+            )
+            _snackbarMessage.value = msg
+            onResult(
+                com.example.domain.WildCatchOutcome(
+                    ball = ball,
+                    speciesId = roll.pokemonId,
+                    speciesName = roll.displayName,
+                    level = roll.level,
+                    isShiny = roll.isShiny,
+                    oddsPct = odds.catchChancePct,
+                    shakes = throwRes.shakes,
+                    criticalCapture = throwRes.criticalCapture,
+                    caught = true,
+                    destination = finalDest,
+                    teamName = destTeamName,
+                    message = msg
+                )
+            )
+        }
     }
 
     fun updateRegionExploration(
@@ -2696,6 +3169,26 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                     profile.copy(earnedBadgeIds = profile.earnedBadgeIds + badge.badgeId)
                 } else profile
             }
+            // Auto-sync matched Tools League node, Nuzlocke level cap, and Atlas pin marker
+            val nodes = gymLeagueNodes.value.ifEmpty { repository.gymLeagueNodes.first() }
+            val matchedNode = nodes.firstOrNull {
+                it.title.equals(badge.title, ignoreCase = true) ||
+                    it.leaderName.equals(badge.leaderName, ignoreCase = true) ||
+                    (!it.cleared && it.specialtyType == badge.type)
+            }
+            if (matchedNode != null) {
+                val clearedNode = matchedNode.copy(cleared = true, wins = matchedNode.wins + 1, clearedAt = now)
+                repository.saveGymLeagueNode(clearedNode)
+                val updatedNodes = nodes.map { if (it.id == matchedNode.id) clearedNode else it }
+                val nextCap = com.example.domain.GymLeagueEngine.nextLevelCap(updatedNodes)
+                repository.getActiveNuzlockeRunSnapshot()?.let { run ->
+                    if (run.hardcoreLevelCap && run.levelCap != nextCap) {
+                        repository.saveNuzlockeRun(run.copy(levelCap = nextCap))
+                    }
+                }
+                syncAtlasPinFromLeagueNode(clearedNode, true)
+            }
+            playSfx(com.example.domain.DsSfxType.BADGE_CHIME_2)
             _snackbarMessage.value = "BADGE EARNED: ${badge.title}"
         }
     }
@@ -3003,6 +3496,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                     setBadgeEarned(badgeSlot.id, true)
                 }
             }
+            syncAtlasPinFromLeagueNode(node, nextCleared)
             playSfx(if (nextCleared) com.example.domain.DsSfxType.BADGE_CHIME_2 else com.example.domain.DsSfxType.UI_TICK)
         }
     }
@@ -3127,7 +3621,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 rebuilt to removed
             }
             repository.applyRebuiltWorldEcology(result.world, removedIds)
-            playSfx(com.example.domain.DsSfxType.UI_TICK)
+            playSfx(
+                if (result.masterSealsCreated > 0) com.example.domain.DsSfxType.SEAL_UNLOCK
+                else com.example.domain.DsSfxType.UI_TICK
+            )
             showToastMessage(
                 "Rebuilt ${result.setsPlaced} sets (${result.pinsPlaced} pins, ${result.masterSealsCreated} sealed masters)!"
             )
@@ -3151,8 +3648,15 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveDungeonProgress(progress: com.example.domain.DungeonProgressModel) {
+        val prev = allDungeonProgress.value.firstOrNull { it.id == progress.id }
         viewModelScope.launch {
             repository.saveDungeonProgress(progress)
+            val unlockedDoor = prev != null &&
+                progress.unlockedDoorsCsv.length > prev.unlockedDoorsCsv.length
+            val beatBoss = progress.bossDefeated && prev?.bossDefeated != true
+            if (beatBoss || unlockedDoor) {
+                playSfx(com.example.domain.DsSfxType.SEAL_UNLOCK)
+            }
         }
     }
 

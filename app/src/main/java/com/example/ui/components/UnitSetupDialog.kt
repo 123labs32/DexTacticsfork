@@ -494,8 +494,7 @@ fun UnitSetupDialog(
         }
     }
 
-    if (showMovePickerSlot != null) {
-        val slotIdx = showMovePickerSlot!!
+    showMovePickerSlot?.let { slotIdx ->
         LegalMovePickerDialog(
             moves = detail.moves,
             selected = selectedMoves.toSet(),
@@ -584,7 +583,7 @@ private fun LegalMovePickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    items(methods) { m ->
+                    items(methods, key = { it }) { m ->
                         TacticalPillButton(m, methodFilter == m, { methodFilter = m }, accentColor = ScannerCyan)
                     }
                 }

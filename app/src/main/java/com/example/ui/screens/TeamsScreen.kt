@@ -225,17 +225,149 @@ fun TeamsListScreen(
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleTeams, key = { it.id }, contentType = { "team_card" }) { team ->
-                        TeamSummaryCard(
-                            team = team,
-                            onClick = { onOpenTeam(team.id) },
-                            onDelete = { onDeleteTeam(team.id) },
-                            onDuplicate = { onDuplicateTeam(team) },
-                            onToggleFavorite = { onToggleFavorite(team) }
-                        )
+                var previewTeamId by remember(visibleTeams) { mutableStateOf(visibleTeams.firstOrNull()?.id) }
+                val previewTeam = visibleTeams.firstOrNull { it.id == previewTeamId } ?: visibleTeams.firstOrNull()
+                val listContent: @Composable (Boolean) -> Unit = { isSplit ->
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(visibleTeams, key = { it.id }, contentType = { "team_card" }) { team ->
+                            TeamSummaryCard(
+                                team = team,
+                                onClick = {
+                                    if (isSplit) previewTeamId = team.id
+                                    onOpenTeam(team.id)
+                                },
+                                onDelete = { onDeleteTeam(team.id) },
+                                onDuplicate = { onDuplicateTeam(team) },
+                                onToggleFavorite = { onToggleFavorite(team) }
+                            )
+                        }
                     }
                 }
+                com.example.ui.components.AdaptiveSplitPane(
+                    modifier = Modifier.fillMaxSize(),
+                    splitThreshold = 760.dp,
+                    primaryWeight = 0.56f,
+                    secondaryWeight = 0.44f,
+                    singlePane = { listContent(false) },
+                    primaryPane = { listContent(true) },
+                    secondaryPane = {
+                        Surface(
+                            color = TacticalSurface,
+                            border = BorderStroke(1.dp, TacticalBorder),
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.fillMaxSize().padding(16.dp)
+                        ) {
+                            if (previewTeam != null) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                previewTeam.name,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "${previewTeam.members.size}/6 members · ${previewTeam.wins}W–${previewTeam.losses}L",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = SlateMuted
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onOpenTeam(previewTeam.id) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = SensorCrimson),
+                                            shape = RoundedCornerShape(3.dp),
+                                            modifier = Modifier.testTag("teams_split_open_btn")
+                                        ) {
+                                            Text("Open Squad")
+                                        }
+                                    }
+                                    if (previewTeam.notes.isNotBlank()) {
+                                        Text(
+                                            previewTeam.notes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateMuted
+                                        )
+                                    }
+                                    HorizontalDivider(color = TacticalBorder)
+                                    LazyColumn(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(previewTeam.members, key = { it.id }) { m ->
+                                            val maxHp = m.calculatedStats.hp.coerceAtLeast(1)
+                                            val curHp = m.currentHp.coerceIn(0, maxHp)
+                                            Surface(
+                                                color = TacticalPanel,
+                                                border = BorderStroke(1.dp, TacticalBorder),
+                                                shape = RoundedCornerShape(3.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    PokemonArtwork(
+                                                        url = m.displayArtwork(m.isShiny),
+                                                        contentDescription = m.displayLabel,
+                                                        size = 44.dp
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            "${m.displayLabel} · Lv.${m.level}",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            "HP $curHp/$maxHp · ${m.ability.ifBlank { "No ability" }}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (curHp == 0) SensorCrimson else SlateMuted
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Quick selector chips for switching previewed squad without navigating away
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        visibleTeams.take(6).forEach { t ->
+                                            val isSelected = t.id == previewTeam.id
+                                            Surface(
+                                                shape = RoundedCornerShape(3.dp),
+                                                color = if (isSelected) ScannerCyanContainer else TacticalPanel,
+                                                border = BorderStroke(1.dp, if (isSelected) ScannerCyan else TacticalBorder),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { previewTeamId = t.id }
+                                            ) {
+                                                Text(
+                                                    t.name.take(12),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                )
             }
         }
     }

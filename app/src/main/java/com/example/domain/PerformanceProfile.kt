@@ -285,6 +285,6 @@ object PerformanceGovernor {
     /** Formats a byte count concisely for the Eco/Diagnostics badge. */
     fun formatMb(bytes: Long): String {
         val mb = bytes / (1024.0 * 1024.0)
-        return String.format("%.1f MB", mb)
+        return String.format(java.util.Locale.US, "%.1f MB", mb)
     }
 }

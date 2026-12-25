@@ -493,8 +493,7 @@ private fun ComparatorPane(
         }
     }
 
-    if (pickingA != null) {
-        val isA = pickingA!!
+    pickingA?.let { isA ->
         QuickDexPickerDialog(
             title = if (isA) "Pick Unit A" else "Pick Unit B",
             allPokemon = allPokemon,

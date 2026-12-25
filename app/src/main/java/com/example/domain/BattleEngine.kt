@@ -544,14 +544,16 @@ object BattleEngine {
                     else -> atk.sleepTurnsLeft <= 1
                 }
                 if (!wakes) {
-                    setUnit(actorSlot, getUnit(actorSlot)!!.copy(sleepTurnsLeft = (atk.sleepTurnsLeft - 1).coerceAtLeast(0)))
+                    val cur = getUnit(actorSlot) ?: atk
+                    setUnit(actorSlot, cur.copy(sleepTurnsLeft = (atk.sleepTurnsLeft - 1).coerceAtLeast(0)))
                     log(
                         if (forceWake == false) "[GM] ${atk.name} remained asleep!" else "${atk.name} is fast asleep!",
                         BattleEventTone.STATUS
                     )
                     continue
                 } else {
-                    atk = getUnit(actorSlot)!!.copy(status = MajorStatus.NONE, sleepTurnsLeft = 0)
+                    val cur = getUnit(actorSlot) ?: atk
+                    atk = cur.copy(status = MajorStatus.NONE, sleepTurnsLeft = 0)
                     setUnit(actorSlot, atk)
                     log(
                         if (forceWake == true) "[GM] ${atk.name} woke up!" else "${atk.name} woke up!",
@@ -570,11 +572,13 @@ object BattleEngine {
                     else -> nextInt(100) < 20
                 }
                 if (thaws) {
-                    atk = getUnit(actorSlot)!!.copy(status = MajorStatus.NONE, freezeTurns = 0)
+                    val cur = getUnit(actorSlot) ?: atk
+                    atk = cur.copy(status = MajorStatus.NONE, freezeTurns = 0)
                     setUnit(actorSlot, atk)
                     log(if (forceThaw == true) "[GM] ${atk.name} thawed out!" else "${atk.name} thawed out!", BattleEventTone.STATUS)
                 } else {
-                    setUnit(actorSlot, getUnit(actorSlot)!!.copy(freezeTurns = atk.freezeTurns + 1))
+                    val cur = getUnit(actorSlot) ?: atk
+                    setUnit(actorSlot, cur.copy(freezeTurns = atk.freezeTurns + 1))
                     log("${atk.name} is frozen solid!", BattleEventTone.STATUS)
                     continue
                 }
@@ -1032,7 +1036,8 @@ object BattleEngine {
                 if (spec.setsTaunt) {
                     if (def.tauntTurns > 0) log("${def.name} is already taunted!", BattleEventTone.NEUTRAL)
                     else {
-                        setUnit(primaryDefSlot, getUnit(primaryDefSlot)!!.copy(tauntTurns = 3))
+                        def = (getUnit(primaryDefSlot) ?: def).copy(tauntTurns = 3)
+                        setUnit(primaryDefSlot, def)
                         log("${def.name} fell for the Taunt (3 turns)!", BattleEventTone.STATUS)
                     }
                     didSomething = true
@@ -1042,7 +1047,8 @@ object BattleEngine {
                     if (def.encoreTurns > 0 || lastIdx == null || lastIdx !in def.moves.indices) {
                         log("But it failed! ${def.name} has no recent move to encore.", BattleEventTone.NEUTRAL)
                     } else {
-                        setUnit(primaryDefSlot, getUnit(primaryDefSlot)!!.copy(encoreTurns = 3, encoredMoveIndex = lastIdx))
+                        def = (getUnit(primaryDefSlot) ?: def).copy(encoreTurns = 3, encoredMoveIndex = lastIdx)
+                        setUnit(primaryDefSlot, def)
                         log("${def.name} must do an encore of ${def.moves[lastIdx].displayName}!", BattleEventTone.STATUS)
                     }
                     didSomething = true
@@ -1052,7 +1058,8 @@ object BattleEngine {
                     if (def.disableTurns > 0 || lastIdx == null || lastIdx !in def.moves.indices) {
                         log("But it failed! ${def.name} has no recent move to disable.", BattleEventTone.NEUTRAL)
                     } else {
-                        setUnit(primaryDefSlot, getUnit(primaryDefSlot)!!.copy(disableTurns = 4, disabledMoveIndex = lastIdx))
+                        def = (getUnit(primaryDefSlot) ?: def).copy(disableTurns = 4, disabledMoveIndex = lastIdx)
+                        setUnit(primaryDefSlot, def)
                         log("${def.name}'s ${def.moves[lastIdx].displayName} was disabled (4 turns)!", BattleEventTone.STATUS)
                     }
                     didSomething = true
@@ -1061,23 +1068,25 @@ object BattleEngine {
                     if (def.status != MajorStatus.NONE || def.yawnPending > 0) {
                         log("But it failed! ${def.name} is already affected.", BattleEventTone.NEUTRAL)
                     } else {
-                        setUnit(primaryDefSlot, getUnit(primaryDefSlot)!!.copy(yawnPending = 2))
+                        def = (getUnit(primaryDefSlot) ?: def).copy(yawnPending = 2)
+                        setUnit(primaryDefSlot, def)
                         log("${def.name} grew drowsy! It will fall asleep next turn.", BattleEventTone.STATUS)
                     }
                     didSomething = true
                 }
                 if (spec.inflictsConfusion) {
-                    def = getUnit(primaryDefSlot)!!
+                    def = getUnit(primaryDefSlot) ?: def
                     if (def.confusionTurns > 0) {
                         log("${def.name} is already confused!", BattleEventTone.NEUTRAL)
                     } else {
-                        setUnit(primaryDefSlot, def.copy(confusionTurns = nextInt(2, 6)))
+                        def = def.copy(confusionTurns = nextInt(2, 6))
+                        setUnit(primaryDefSlot, def)
                         log("${def.name} became confused!", BattleEventTone.STATUS)
                     }
                     didSomething = true
                 }
                 if (spec.ailment != MajorStatus.NONE) {
-                    def = getUnit(primaryDefSlot)!!
+                    def = getUnit(primaryDefSlot) ?: def
                     val isPranksterBlocked = BattleEffectsRegistry.normalizeAbility(atk.ability) == "prankster" &&
                         PokeType.DARK in def.effectiveTypes
                     val failReason = if (isPranksterBlocked) {
@@ -1832,8 +1841,8 @@ object BattleEngine {
             val nextT = side.futureSightTurns - 1
             if (nextT == 0) {
                 val slot0 = BattleSlotId.forSide(side.id, format).firstOrNull { side.unitFor(it.position)?.isFainted == false }
-                if (slot0 != null) {
-                    val target = side.unitFor(slot0.position)!!
+                val target = slot0?.let { side.unitFor(it.position) }
+                if (slot0 != null && target != null) {
                     val eff = MainlineMechanics.effectiveness(PokeType.PSYCHIC, target.effectiveTypes)
                     val dmg = (side.futureSightDamage * eff).toInt()
                     if (dmg > 0) {

@@ -887,7 +887,7 @@ private fun GmEncounterCardsPane(
                     if (card.slots.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(card.slots) { s ->
+                            itemsIndexed(card.slots, key = { idx, s -> "${card.id}_slot_${idx}_${s.pokemonId}" }) { _, s ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.border(1.dp, TacticalBorder, RoundedCornerShape(2.dp)).background(TacticalPanel).padding(horizontal = 6.dp, vertical = 4.dp)

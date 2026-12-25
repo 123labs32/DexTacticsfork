@@ -33,11 +33,11 @@
 -keepclassmembers class * {
     @retrofit2.http.* <methods>;
 }
--keep class com.example.data.remote.** { *; }
+-keepclassmembers,allowshrinking,allowobfuscation class com.example.data.remote.** { <fields>; }
 
 # Coil image loader components
 -dontwarn coil.**
--keep class coil.util.** { *; }
+-keepclassmembers class coil.util.** { <init>(...); }
 
 # AndroidX & Kotlin Coroutines safety
 -dontwarn javax.annotation.**

@@ -264,7 +264,8 @@ fun PokemonDossierScreen(
                     MainlineMechanics.calculateStats(detail.baseStats, ivs, evs, level, nature, detail.id)
                 }
                 val presets = remember(detail.id, detail.baseStats) { CompetitivePresets.presetsFor(detail) }
-                val activeDefTypes = if (teraType != null) listOf(teraType!!) else detail.types
+                val activeTera = teraType
+                val activeDefTypes = if (activeTera != null) listOf(activeTera) else detail.types
                 val defMatchups = remember(activeDefTypes) { MainlineMechanics.defensiveMatchups(activeDefTypes) }
 
                 val filteredMoves = remember(detail.moves, moveQuery, learnsetFilter) {
@@ -320,14 +321,14 @@ fun PokemonDossierScreen(
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 detail.types.forEach { TypeBadge(it, compact = false) }
                                             }
-                                            if (teraType != null) {
+                                            activeTera?.let { t ->
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
                                                     color = TacticalViolet.copy(alpha = 0.14f),
                                                     border = BorderStroke(1.dp, TacticalViolet.copy(alpha = 0.4f))
                                                 ) {
                                                     Text(
-                                                        "Tera ${teraType!!.displayName}",
+                                                        "Tera ${t.displayName}",
                                                         fontFamily = JetBrainsMonoFontFamily,
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
@@ -575,7 +576,7 @@ fun PokemonDossierScreen(
                             Text("TERA TYPE", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
                             Spacer(Modifier.height(6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(PokeType.entries) { t ->
+                                items(PokeType.entries, key = { it.name }) { t ->
                                     SelectableTypeChip(t, teraType == t, { teraType = if (teraType == t) null else t }, compact = true)
                                 }
                             }
@@ -614,7 +615,7 @@ fun PokemonDossierScreen(
                     item {
                         TacticalPanelCard(modifier = Modifier.fillMaxWidth()) {
                             SectionEyebrow(
-                                title = if (teraType != null) "Matchups (Tera ${teraType!!.displayName})" else "Defensive Matchups",
+                                title = if (activeTera != null) "Matchups (Tera ${activeTera.displayName})" else "Defensive Matchups",
                                 accent = SensorCrimson
                             )
                             Spacer(Modifier.height(8.dp))
@@ -676,15 +677,22 @@ fun PokemonDossierScreen(
                                 accent = ScannerCyan
                             )
                             Spacer(Modifier.height(8.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(LearnsetFilter.entries) { lf ->
-                                    val count = when (lf) {
-                                        LearnsetFilter.ALL -> detail.moves.size
-                                        LearnsetFilter.LEVEL -> detail.moves.count { it.method == "Level Up" }
-                                        LearnsetFilter.TM -> detail.moves.count { it.method == "TM" }
-                                        LearnsetFilter.EGG -> detail.moves.count { it.method == "Egg" }
-                                        LearnsetFilter.TUTOR -> detail.moves.count { it.method == "Tutor" }
+                            val learnsetCounts = remember(detail.moves) {
+                                val counts = IntArray(LearnsetFilter.entries.size)
+                                counts[LearnsetFilter.ALL.ordinal] = detail.moves.size
+                                for (mv in detail.moves) {
+                                    when (mv.method) {
+                                        "Level Up" -> counts[LearnsetFilter.LEVEL.ordinal]++
+                                        "TM" -> counts[LearnsetFilter.TM.ordinal]++
+                                        "Egg" -> counts[LearnsetFilter.EGG.ordinal]++
+                                        "Tutor" -> counts[LearnsetFilter.TUTOR.ordinal]++
                                     }
+                                }
+                                counts
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(LearnsetFilter.entries, key = { it.name }) { lf ->
+                                    val count = learnsetCounts[lf.ordinal]
                                     TacticalPillButton(
                                         text = "${lf.label} ($count)",
                                         selected = learnsetFilter == lf,

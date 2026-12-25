@@ -23,9 +23,14 @@ enum class BattleSlotId(val side: BattleSideId, val position: Int, val label: St
     B2(BattleSideId.SIDE_B, 1, "B2");
 
     companion object {
+        private val SIDE_A_SINGLES = listOf(A1)
+        private val SIDE_A_DOUBLES = listOf(A1, A2)
+        private val SIDE_B_SINGLES = listOf(B1)
+        private val SIDE_B_DOUBLES = listOf(B1, B2)
+
         fun forSide(side: BattleSideId, format: BattleFormat): List<BattleSlotId> = when (side) {
-            BattleSideId.SIDE_A -> if (format.activeSlots == 1) listOf(A1) else listOf(A1, A2)
-            BattleSideId.SIDE_B -> if (format.activeSlots == 1) listOf(B1) else listOf(B1, B2)
+            BattleSideId.SIDE_A -> if (format.activeSlots == 1) SIDE_A_SINGLES else SIDE_A_DOUBLES
+            BattleSideId.SIDE_B -> if (format.activeSlots == 1) SIDE_B_SINGLES else SIDE_B_DOUBLES
         }
     }
 }

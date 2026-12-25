@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -185,9 +186,9 @@ fun MultiCalcAndOptimizerSection(
                             )
                         }
                         if (!evaluateAllGauntlet) {
+                            val threats = remember { MetaGauntlet.threats.take(12) }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(MetaGauntlet.threats.take(12).size) { i ->
-                                    val t = MetaGauntlet.threats[i]
+                                itemsIndexed(threats, key = { idx, t -> "threat_${idx}_${t.name}" }) { i, t ->
                                     FilterChip(
                                         selected = selectedThreatIdx == i,
                                         onClick = { selectedThreatIdx = i },

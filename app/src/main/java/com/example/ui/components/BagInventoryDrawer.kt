@@ -258,9 +258,9 @@ fun BagInventoryDrawer(
                 }
 
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (feedback != null) {
+                    feedback?.let { msg ->
                         Text(
-                            text = feedback!!,
+                            text = msg,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = TacticalEmerald,

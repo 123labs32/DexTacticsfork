@@ -91,7 +91,8 @@ fun DungeonExplorerDialog(
     teams: List<com.example.domain.TeamWithMembers> = emptyList(),
     onUseBagMedicineOnTeam: ((itemKey: String, teamId: Long, memberId: Long) -> String)? = null,
     onUseEscapeRope: (() -> Unit)? = null,
-    onConsumeFieldItem: (String) -> Boolean = { false }
+    onConsumeFieldItem: (String) -> Boolean = { false },
+    sfxEnabled: Boolean = true
 ) {
     var floorIdx by remember(dungeon.pinId) { mutableIntStateOf(initialProgress?.floorIndex ?: 0) }
     val floor = dungeon.floors[floorIdx.coerceIn(0, dungeon.floors.lastIndex)]
@@ -286,18 +287,22 @@ fun DungeonExplorerDialog(
                                                 openedChests[chestKey] = true
                                                 val loot = floor.lootTable[floor.index(tx, ty)] ?: "Rare Item"
                                                 statusText = "Opened Supply Chest: Found $loot!"
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.MART_COIN, sfxEnabled)
                                                 onShowMessage("Looted $loot!")
                                             } else {
                                                 statusText = "Empty chest (already looted)."
                                             }
                                         }
                                         DungeonTile.TRAP -> {
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.DUNGEON_TRAP, sfxEnabled)
                                             statusText = "Floor Hazard triggered! Roll DC 13 Acrobatics or take minor hazard damage."
                                         }
                                         DungeonTile.SPRING -> {
-                                            statusText = "Crystal Rest Spring: Party recovers HP & status conditions."
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.HEAL_CHIME, sfxEnabled)
+                                            statusText = "Crystal Rest Spring: Party recovers HP, PP & status conditions."
                                         }
                                         DungeonTile.SHRINE -> {
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.BADGE_CHIME_2, sfxEnabled)
                                             statusText = "Ancient Relic Altar hums with legendary energy."
                                         }
                                         DungeonTile.STAIRS_DOWN -> {
@@ -305,6 +310,7 @@ fun DungeonExplorerDialog(
                                                 floorIdx++
                                                 playerX = dungeon.floors[floorIdx].entranceX
                                                 playerY = dungeon.floors[floorIdx].entranceY
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.UI_CONFIRM, sfxEnabled)
                                                 statusText = "Descended to ${dungeon.floors[floorIdx].label}."
                                             }
                                         }
@@ -313,6 +319,7 @@ fun DungeonExplorerDialog(
                                                 floorIdx--
                                                 playerX = dungeon.floors[floorIdx].exitX
                                                 playerY = dungeon.floors[floorIdx].exitY
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.UI_BACK, sfxEnabled)
                                                 statusText = "Ascended to ${dungeon.floors[floorIdx].label}."
                                             }
                                         }
@@ -323,9 +330,11 @@ fun DungeonExplorerDialog(
                                             } else if (keysHeld > 0) {
                                                 keysHeld--
                                                 unlockedDoors[dKey] = true
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.SEAL_UNLOCK, sfxEnabled)
                                                 statusText = "Used 1 Floor Key to unlock the door!"
                                                 onShowMessage("Door unlocked!")
                                             } else {
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.UI_BACK, sfxEnabled)
                                                 statusText = "Locked Door! Find a gold Floor Key pedestal first."
                                             }
                                         }
@@ -334,6 +343,7 @@ fun DungeonExplorerDialog(
                                             if (collectedKeys[kKey] != true) {
                                                 collectedKeys[kKey] = true
                                                 keysHeld++
+                                                com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.MART_COIN, sfxEnabled)
                                                 statusText = "Picked up a Floor Key! ($keysHeld held)"
                                                 onShowMessage("Found Floor Key!")
                                             } else {
@@ -343,6 +353,7 @@ fun DungeonExplorerDialog(
                                         DungeonTile.SWITCH -> {
                                             val sKey = "${floorIdx}_${tx}_${ty}"
                                             activatedSwitches[sKey] = !(activatedSwitches[sKey] ?: false)
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.SEAL_UNLOCK, sfxEnabled)
                                             statusText = if (activatedSwitches[sKey] == true) {
                                                 "Floor Switch depressed! A distant mechanism clicks."
                                             } else {
@@ -350,10 +361,12 @@ fun DungeonExplorerDialog(
                                             }
                                         }
                                         DungeonTile.CRUMBLE_FLOOR -> {
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.DUNGEON_TRAP, sfxEnabled)
                                             statusText = "Cracked tile shifts beneath your boots! Tread lightly."
                                         }
                                         DungeonTile.BOSS -> {
-                                            statusText = "Guardian Chamber: ${floor.bossName} (Lv.${floor.bossLevel}) awaits!"
+                                            com.example.ui.components.DsChiptunePlayer.playAsync(com.example.domain.DsSfxType.ENCOUNTER_ALERT, sfxEnabled)
+                                            statusText = "Guardian Chamber: ${floor.bossName} (Lv.${floor.bossLevel}) · First-clear: +2 Ultra Ball, +1 Revive, +$500!"
                                         }
                                         else -> {
                                             statusText = "${tile.label} at ($tx, $ty) · Room cleared."

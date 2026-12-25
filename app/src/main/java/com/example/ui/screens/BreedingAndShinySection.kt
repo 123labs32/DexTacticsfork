@@ -174,8 +174,9 @@ fun BreedingAndShinySection(
                             Text("Everstone (Lock Nature)", style = MaterialTheme.typography.bodySmall, color = IceWhite)
                             Switch(checked = hasEverstone, onCheckedChange = { hasEverstone = it })
                         }
+                        val powerItemStats = remember { listOf(null, "HP", "Atk", "Def", "SpA", "SpD", "Spe") }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(null, "HP", "Atk", "Def", "SpA", "SpD", "Spe")) { st ->
+                            items(powerItemStats, key = { it ?: "NONE" }) { st ->
                                 FilterChip(
                                     selected = powerItemStat == st,
                                     onClick = { powerItemStat = st },
@@ -216,7 +217,7 @@ fun BreedingAndShinySection(
                             }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(ShinyHuntMethod.entries) { m ->
+                            items(ShinyHuntMethod.entries, key = { it.name }) { m ->
                                 FilterChip(
                                     selected = huntMethod == m,
                                     onClick = { huntMethod = m },

@@ -348,7 +348,7 @@ fun RulerMeasurementBar(
                     Icon(Icons.Rounded.Straighten, contentDescription = null, tint = TacticalAmber, modifier = Modifier.size(18.dp))
                     Text(
                         if (summary.waypoints.size < 2) "Ruler: Tap 2+ points"
-                        else "${summary.totalTiles} tiles · ${String.format("%.1f", summary.distanceKm)} km · ${summary.estimatedDays}d",
+                        else "${summary.totalTiles} tiles · ${String.format(java.util.Locale.US, "%.1f", summary.distanceKm)} km · ${summary.estimatedDays}d",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = IceWhite
@@ -358,7 +358,7 @@ fun RulerMeasurementBar(
             }
             if (summary.waypoints.size >= 2) {
                 Text(
-                    "Cost ${String.format("%.1f", summary.totalMoveCost)} · ${summary.roadTiles} road · ${summary.roughTiles} rough · ${summary.waterTiles} water",
+                    "Cost ${String.format(java.util.Locale.US, "%.1f", summary.totalMoveCost)} · ${summary.roadTiles} road · ${summary.roughTiles} rough · ${summary.waterTiles} water",
                     style = MaterialTheme.typography.labelSmall,
                     color = SlateLight,
                     fontFamily = FontFamily.Monospace
@@ -453,7 +453,7 @@ fun LivingActorDialog(
                                     color = if (r.isPeakActivity) TacticalAmber else if (r.isBoosted) TacticalEmerald else ScannerCyan
                                 )
                                 Text(
-                                    "Speed ${String.format("%.2f", r.speedMultiplier)}× · ${r.domain.label}",
+                                    "Speed ${String.format(java.util.Locale.US, "%.2f", r.speedMultiplier)}× · ${r.domain.label}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SlateLight,
                                     fontFamily = FontFamily.Monospace

@@ -185,6 +185,8 @@ fun DexTacticsApp(
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
     val subScreen by viewModel.subScreen.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val pendingEvolution by viewModel.pendingEvolution.collectAsStateWithLifecycle()
+    val shinyMode by viewModel.shinyMode.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMessage) {
@@ -276,6 +278,15 @@ fun DexTacticsApp(
                 }
             }
         }
+    }
+
+    pendingEvolution?.let { evoPrompt ->
+        com.example.ui.components.EvolutionPromptDialog(
+            prompt = evoPrompt,
+            shinyMode = shinyMode,
+            onConfirm = viewModel::confirmEvolution,
+            onCancel = viewModel::cancelEvolution
+        )
     }
 }
 
@@ -507,6 +518,9 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
     val teams by viewModel.teams.collectAsStateWithLifecycle()
     val nuzlockeRuns by viewModel.nuzlockeRuns.collectAsStateWithLifecycle()
     val nuzlockeEncounters by viewModel.nuzlockeEncounters.collectAsStateWithLifecycle()
+    val partyVitals by viewModel.partyVitals.collectAsStateWithLifecycle()
+    val trainerProfile by viewModel.trainerProfile.collectAsStateWithLifecycle()
+    val rivalArcStage = partyVitals.rivalArcStages[activeWorldId.orEmpty()] ?: 0
 
     AtlasScreen(
         worlds = ttrpgWorlds,
@@ -576,7 +590,12 @@ private fun AtlasTabHost(viewModel: DexTacticsViewModel) {
         onRebuildWorldEcology = viewModel::rebuildWorldEcology,
         onResetGroupNames = viewModel::resetGroupNamesForWorld,
         onToggleGmInfiniteMoney = viewModel::setGmInfiniteMoney,
-        onGrantDollars = { amt -> viewModel.grantPokeDollars(amt, "Atlas Party") }
+        onGrantDollars = { amt -> viewModel.grantPokeDollars(amt, "Atlas Party") },
+        onThrowWildBall = viewModel::throwBallAtWildEncounter,
+        ambientAudioEnabled = partyVitals.ambientAudioEnabled,
+        onToggleAmbientAudio = { viewModel.setAmbientAudioEnabled(!partyVitals.ambientAudioEnabled) },
+        rivalArcStage = rivalArcStage,
+        sfxEnabled = trainerProfile.badgeChimeEnabled
     )
 }
 

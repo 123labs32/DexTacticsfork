@@ -384,8 +384,7 @@ fun TeamMemberEditorScreen(
         }
     }
 
-    if (editingMoveSlot != null) {
-        val slot = editingMoveSlot!!
+    editingMoveSlot?.let { slot ->
         var query by remember { mutableStateOf("") }
         val filtered = remember(availableMoves, query) {
             availableMoves.filter { query.isBlank() || it.displayName.contains(query, ignoreCase = true) }.take(60)

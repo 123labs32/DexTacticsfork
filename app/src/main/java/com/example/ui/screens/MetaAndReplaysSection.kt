@@ -338,8 +338,7 @@ fun ReplayLibrarySection(
         )
     }
 
-    if (activeReplay != null) {
-        val rep = activeReplay!!
+    activeReplay?.let { rep ->
         var currentTurn by remember(rep.id) { mutableIntStateOf(1) }
         var isPlaying by remember(rep.id) { mutableStateOf(false) }
         val maxTurn = remember(rep) { rep.events.maxOfOrNull { it.turn } ?: 1 }

@@ -631,8 +631,7 @@ private fun ArenaSetupLobby(
         }
     }
 
-    if (pickingTarget != null) {
-        val (sId, tIdx) = pickingTarget!!
+    pickingTarget?.let { (sId, tIdx) ->
         QuickDexPickerDialog(
             title = "Add to ${if (sId == BattleSideId.SIDE_A) "Blue" else "Red"} (T${tIdx + 1})",
             allPokemon = allPokemon,
@@ -642,8 +641,7 @@ private fun ArenaSetupLobby(
         )
     }
 
-    if (loadingTeamTarget != null) {
-        val (sId, tIdx) = loadingTeamTarget!!
+    loadingTeamTarget?.let { (sId, tIdx) ->
         AlertDialog(
             onDismissRequest = { loadingTeamTarget = null },
             containerColor = TacticalSurface,

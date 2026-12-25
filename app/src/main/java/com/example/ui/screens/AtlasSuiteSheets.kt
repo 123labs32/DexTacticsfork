@@ -599,9 +599,9 @@ fun PerfDiagnosticsSheet(
                 )
             }
 
-            if (lastTrimFeedback != null) {
+            lastTrimFeedback?.let { feedback ->
                 Text(
-                    text = lastTrimFeedback!!,
+                    text = feedback,
                     fontFamily = IbmPlexMonoFontFamily,
                     fontSize = 10.sp,
                     color = TacticalEmerald,

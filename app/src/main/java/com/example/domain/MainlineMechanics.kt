@@ -157,11 +157,28 @@ object MainlineMechanics {
         return mult
     }
 
-    fun offensiveMatchups(attackType: PokeType): Map<Double, List<PokeType>> =
-        PokeType.entries.groupBy { effectiveness(attackType, listOf(it)) }
+    private val offensiveMatchupsCache: Array<Map<Double, List<PokeType>>> = Array(TYPE_COUNT) { idx ->
+        PokeType.entries.groupBy { typeMatrix[idx * TYPE_COUNT + it.ordinal] }
+    }
 
-    fun defensiveMatchups(defendingTypes: List<PokeType>): Map<Double, List<PokeType>> =
-        PokeType.entries.groupBy { effectiveness(it, defendingTypes) }
+    private val defensiveMatchupsCache = java.util.concurrent.ConcurrentHashMap<Int, Map<Double, List<PokeType>>>()
+
+    fun offensiveMatchups(attackType: PokeType): Map<Double, List<PokeType>> =
+        offensiveMatchupsCache[attackType.ordinal]
+
+    fun defensiveMatchups(defendingTypes: List<PokeType>): Map<Double, List<PokeType>> {
+        val sz = defendingTypes.size
+        if (sz == 1 || sz == 2) {
+            val k0 = defendingTypes[0].ordinal
+            val k1 = if (sz == 2) defendingTypes[1].ordinal else k0
+            val key = if (k0 <= k1) (k0 shl 8) or k1 else (k1 shl 8) or k0
+            defensiveMatchupsCache[key]?.let { return it }
+            val computed = PokeType.entries.groupBy { effectiveness(it, defendingTypes) }
+            if (defensiveMatchupsCache.size < 256) defensiveMatchupsCache[key] = computed
+            return computed
+        }
+        return PokeType.entries.groupBy { effectiveness(it, defendingTypes) }
+    }
 
     fun formatMultiplier(mult: Double): String = when (mult) {
         0.0 -> "0×"

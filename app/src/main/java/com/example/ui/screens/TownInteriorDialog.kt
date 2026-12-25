@@ -297,10 +297,10 @@ fun TownInteriorDialog(
                         }
                     }
 
-                    if (healFeedback != null) {
+                    healFeedback?.let { fb ->
                         item {
                             Text(
-                                text = healFeedback!!,
+                                text = fb,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (teams.isEmpty()) TacticalAmber else TacticalEmerald,
                                 fontWeight = FontWeight.Bold,

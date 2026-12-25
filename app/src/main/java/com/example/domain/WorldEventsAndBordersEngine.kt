@@ -183,6 +183,26 @@ object WorldEventsAndBordersEngine {
         return out
     }
 
+    /** Zero-allocation herd position updater writing [x0, y0, x1, y1, ...] into [outXY]. Returns herd count. */
+    fun computeMovingHerdsInto(
+        corridors: List<MigrationCorridor>,
+        animPhase: Float,
+        outXY: FloatArray
+    ): Int {
+        if (corridors.isEmpty() || outXY.size < 2) return 0
+        val limit = minOf(corridors.size, 8, outXY.size / 2)
+        for (i in 0 until limit) {
+            val c = corridors[i]
+            val raw = (animPhase * 0.25f + i * 0.19f) % 1f
+            val tRaw = if (raw < 0f) raw + 1f else raw
+            val pingPong = if (tRaw < 0.5f) tRaw * 2f else (1f - tRaw) * 2f
+            val o = i * 2
+            outXY[o] = c.fromX + (c.toX - c.fromX) * pingPong
+            outXY[o + 1] = c.fromY + (c.toY - c.fromY) * pingPong
+        }
+        return limit
+    }
+
     /**
      * Computes coarse Voronoi faction control frontlines packed into a flat FloatArray
      * so Compose draws shifting political borders with ZERO per-frame allocations.

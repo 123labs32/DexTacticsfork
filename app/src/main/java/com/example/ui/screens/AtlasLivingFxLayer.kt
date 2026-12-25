@@ -61,6 +61,26 @@ fun AtlasLivingFxLayer(
 ) {
     val dashBorder = remember { PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f) }
     val diamondScratch = remember { Path() }
+    val herdScratch = remember { FloatArray(16) }
+    val borderOutlineCol = remember { Color(0xFF0A0F1A).copy(alpha = 0.50f) }
+    val auraRoamCol = remember { Color(0xFF34D399) }
+    val auraShrineCol = remember { Color(0xFFFBBF24) }
+    val auraRoamFill = remember { auraRoamCol.copy(alpha = 0.18f) }
+    val auraShrineFill = remember { auraShrineCol.copy(alpha = 0.18f) }
+    val auraRoamStroke = remember { auraRoamCol.copy(alpha = 0.65f) }
+    val auraShrineStroke = remember { auraShrineCol.copy(alpha = 0.65f) }
+    val herdOutlineCol = remember { Color(0xFF0A0F1A) }
+    val herdFillCol = remember { Color(0xFFA7F3D0) }
+    val wonderOutlineCol = remember { Color(0xFF0A0F1A) }
+    val wonderCoreCol = remember { Color.White.copy(alpha = 0.9f) }
+    val rainCol = remember { Color(0xFFBAE6FD).copy(alpha = 0.38f) }
+    val stormCol = remember { Color(0xFFBAE6FD).copy(alpha = 0.55f) }
+    val stormFlashCol = remember { Color.White.copy(alpha = 0.14f) }
+    val snowCol = remember { Color(0xFFF8FAFC).copy(alpha = 0.72f) }
+    val sandCol = remember { Color(0xFFFDE68A).copy(alpha = 0.42f) }
+    val mistCol = remember { Color(0xFFE2E8F0).copy(alpha = 0.12f) }
+    val fireflyOuterCol = remember { Color(0xFFFEF08A) }
+    val fireflyInnerCol = remember { Color(0xFFFEF9C3) }
     // Fixed zero-allocation particle seed buffer [normX, normY, speed, size] * 64
     val particleSeeds = remember {
         val count = 64
@@ -95,7 +115,7 @@ fun AtlasLivingFxLayer(
                 val start = Offset(imgLeft + segs[si] * tileW, imgTop + segs[si + 1] * tileH)
                 val end = Offset(imgLeft + segs[si + 2] * tileW, imgTop + segs[si + 3] * tileH)
                 val col = Color(cols[ci])
-                drawLine(Color(0xFF0A0F1A).copy(alpha = 0.50f), start, end, borderW + 1.8f, pathEffect = dashBorder)
+                drawLine(borderOutlineCol, start, end, borderW + 1.8f, pathEffect = dashBorder)
                 drawLine(col.copy(alpha = 0.88f), start, end, borderW, pathEffect = dashBorder)
                 si += 4
                 ci++
@@ -110,24 +130,24 @@ fun AtlasLivingFxLayer(
                 val cx = imgLeft + (pin.tileX + 0.5f) * tileW
                 val cy = imgTop + (pin.tileY + 0.5f) * tileH
                 if (cx < -32f || cy < -32f || cx > size.width + 32f || cy > size.height + 32f) continue
-                val auraCol = if (pin.category == TtrpgPinCategory.ROAMING) Color(0xFF34D399) else Color(0xFFFBBF24)
+                val isRoam = pin.category == TtrpgPinCategory.ROAMING
                 val r = (10f * markerScale * pulse).coerceIn(7f, 22f)
-                drawCircle(auraCol.copy(alpha = 0.18f), radius = r * 1.35f, center = Offset(cx, cy))
-                drawCircle(auraCol.copy(alpha = 0.65f), radius = r, center = Offset(cx, cy), style = Stroke(width = 1.6f))
+                drawCircle(if (isRoam) auraRoamFill else auraShrineFill, radius = r * 1.35f, center = Offset(cx, cy))
+                drawCircle(if (isRoam) auraRoamStroke else auraShrineStroke, radius = r, center = Offset(cx, cy), style = Stroke(width = 1.6f))
             }
         }
 
-        // 3. Moving Seasonal Herds along Migration Corridors
+        // 3. Moving Seasonal Herds along Migration Corridors (zero-alloc FloatArray)
         if (corridors.isNotEmpty() && !ecoLite) {
-            val herds = WorldEventsAndBordersEngine.computeMovingHerds(corridors, season, t * 0.12f)
+            val herdCount = WorldEventsAndBordersEngine.computeMovingHerdsInto(corridors, t * 0.12f, herdScratch)
             val hr = (3.4f * markerScale).coerceIn(2.6f, 5.4f)
-            for (i in herds.indices) {
-                val h = herds[i]
-                val hx = imgLeft + (h.tileX + 0.5f) * tileW
-                val hy = imgTop + (h.tileY + 0.5f) * tileH
+            for (i in 0 until herdCount) {
+                val o = i * 2
+                val hx = imgLeft + (herdScratch[o] + 0.5f) * tileW
+                val hy = imgTop + (herdScratch[o + 1] + 0.5f) * tileH
                 if (hx < -16f || hy < -16f || hx > size.width + 16f || hy > size.height + 16f) continue
-                drawCircle(Color(0xFF0A0F1A), radius = hr + 1.4f, center = Offset(hx, hy))
-                drawCircle(Color(0xFFA7F3D0), radius = hr, center = Offset(hx, hy))
+                drawCircle(herdOutlineCol, radius = hr + 1.4f, center = Offset(hx, hy))
+                drawCircle(herdFillCol, radius = hr, center = Offset(hx, hy))
             }
         }
 
@@ -166,9 +186,9 @@ fun AtlasLivingFxLayer(
                 diamondScratch.lineTo(cx, cy + d)
                 diamondScratch.lineTo(cx - d, cy)
                 diamondScratch.close()
-                drawPath(diamondScratch, color = Color(0xFF0A0F1A), style = Stroke(width = 3.2f))
+                drawPath(diamondScratch, color = wonderOutlineCol, style = Stroke(width = 3.2f))
                 drawPath(diamondScratch, color = col)
-                drawCircle(Color.White.copy(alpha = 0.9f), radius = d * 0.28f, center = Offset(cx, cy))
+                drawCircle(wonderCoreCol, radius = d * 0.28f, center = Offset(cx, cy))
             }
         }
 
@@ -188,7 +208,7 @@ fun AtlasLivingFxLayer(
             if (activeCount > 0) {
                 when {
                     weather == RegionWeather.RAIN || weather == RegionWeather.STORM -> {
-                        val streakCol = Color(0xFFBAE6FD).copy(alpha = if (weather == RegionWeather.STORM) 0.55f else 0.38f)
+                        val streakCol = if (weather == RegionWeather.STORM) stormCol else rainCol
                         val len = if (weather == RegionWeather.STORM) 18f else 12f
                         val dx = if (weather == RegionWeather.STORM) -7f else -3f
                         for (i in 0 until activeCount) {
@@ -199,11 +219,10 @@ fun AtlasLivingFxLayer(
                             drawLine(streakCol, Offset(px, py), Offset(px + dx, py + len), strokeWidth = 1.6f, cap = StrokeCap.Round)
                         }
                         if (weather == RegionWeather.STORM && (abs(sin(t * 0.7f)) > 0.992f)) {
-                            drawRect(Color.White.copy(alpha = 0.14f), Offset.Zero, size)
+                            drawRect(stormFlashCol, Offset.Zero, size)
                         }
                     }
                     weather == RegionWeather.SNOW -> {
-                        val snowCol = Color(0xFFF8FAFC).copy(alpha = 0.72f)
                         for (i in 0 until activeCount) {
                             val o = i * 4
                             val sp = particleSeeds[o + 2]
@@ -215,7 +234,6 @@ fun AtlasLivingFxLayer(
                         }
                     }
                     weather == RegionWeather.SAND -> {
-                        val sandCol = Color(0xFFFDE68A).copy(alpha = 0.42f)
                         for (i in 0 until activeCount) {
                             val o = i * 4
                             val sp = particleSeeds[o + 2]
@@ -225,7 +243,6 @@ fun AtlasLivingFxLayer(
                         }
                     }
                     weather == RegionWeather.MIST -> {
-                        val mistCol = Color(0xFFE2E8F0).copy(alpha = 0.12f)
                         for (i in 0 until activeCount) {
                             val o = i * 4
                             val sp = particleSeeds[o + 2]
@@ -240,8 +257,8 @@ fun AtlasLivingFxLayer(
                             val glow = (0.35f + 0.65f * abs(sin(t * 1.9f + i * 1.3f))).coerceIn(0f, 1f)
                             val px = (((particleSeeds[o] * size.width) + sin(t * 0.6f + i) * 22f) % size.width + size.width) % size.width
                             val py = (((particleSeeds[o + 1] * size.height) + sin(t * 0.8f + i * 2.1f) * 16f) % size.height + size.height) % size.height
-                            drawCircle(Color(0xFFFEF08A).copy(alpha = glow * 0.32f), radius = 6.5f, center = Offset(px, py))
-                            drawCircle(Color(0xFFFEF9C3).copy(alpha = glow * 0.88f), radius = 2.0f, center = Offset(px, py))
+                            drawCircle(fireflyOuterCol.copy(alpha = glow * 0.32f), radius = 6.5f, center = Offset(px, py))
+                            drawCircle(fireflyInnerCol.copy(alpha = glow * 0.88f), radius = 2.0f, center = Offset(px, py))
                         }
                     }
                 }

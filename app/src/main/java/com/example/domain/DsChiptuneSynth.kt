@@ -21,7 +21,10 @@ enum class DsSfxType {
     HEAL_CHIME,
     MART_COIN,
     ENCOUNTER_ALERT,
-    CAPTURE_CONFIRM
+    CAPTURE_CONFIRM,
+    BALL_THROW,
+    BALL_BREAK_FREE,
+    SEAL_UNLOCK
 }
 
 /**
@@ -116,6 +119,23 @@ object DsChiptuneWaveform {
             Note(659.25, 70, 2, 0.28),
             Note(783.99, 70, 0, 0.30),
             Note(1046.5, 180, 0, 0.32)
+        )
+        DsSfxType.BALL_THROW -> listOf(
+            Note(440.0, 28, 2, 0.24),
+            Note(660.0, 32, 0, 0.26),
+            Note(990.0, 46, 0, 0.22)
+        )
+        DsSfxType.BALL_BREAK_FREE -> listOf(
+            Note(392.0, 40, 3, 0.30),
+            Note(293.66, 65, 1, 0.26),
+            Note(220.0, 110, 2, 0.24)
+        )
+        DsSfxType.SEAL_UNLOCK -> listOf(
+            Note(440.0, 65, 2, 0.26),
+            Note(554.37, 65, 2, 0.28),
+            Note(659.25, 65, 0, 0.30),
+            Note(880.0, 110, 0, 0.32),
+            Note(1318.5, 190, 0, 0.34)
         )
     }
 

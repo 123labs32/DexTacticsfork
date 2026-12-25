@@ -271,6 +271,10 @@ fun TileInspectorDialog(
     onLaunchPack: (List<Int>, Int, String) -> Unit = { ids, lv, _ -> ids.firstOrNull()?.let { onSendToArena(it, lv) } },
     onLogDiscovery: (String) -> Unit = {},
     onOpenCaptureCalc: () -> Unit = {},
+    wallet: com.example.domain.SessionWalletSnapshot? = null,
+    lastCatch: com.example.domain.WildCatchOutcome? = null,
+    isNightOrCave: Boolean = false,
+    onThrowWildBall: ((RolledEncounter, com.example.domain.PokeBallType) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val biome = region.biomeAt(tileX, tileY)
@@ -410,8 +414,7 @@ fun TileInspectorDialog(
                 }
             }
 
-            if (forageResult != null) {
-                val drop = forageResult!!
+            forageResult?.let { drop ->
                 com.example.ui.components.LcdWell(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -518,6 +521,116 @@ fun TileInspectorDialog(
                                     Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Battle")
+                                }
+                            }
+
+                            if (onThrowWildBall != null && wallet != null) {
+                                val ballChoices = remember(wallet.bagCounts) {
+                                    val core = listOf(
+                                        com.example.domain.PokeBallType.POKE,
+                                        com.example.domain.PokeBallType.GREAT,
+                                        com.example.domain.PokeBallType.ULTRA
+                                    )
+                                    val extras = com.example.domain.PokeBallType.entries.filter { b ->
+                                        b !in core && wallet.countOf(com.example.domain.SessionWalletSnapshot.itemKey(b.displayName)) > 0
+                                    }
+                                    core + extras
+                                }
+                                var selectedBall by remember(roll.pokemonId, roll.level) {
+                                    mutableStateOf(
+                                        ballChoices.firstOrNull {
+                                            wallet.countOf(com.example.domain.SessionWalletSnapshot.itemKey(it.displayName)) > 0
+                                        } ?: com.example.domain.PokeBallType.POKE
+                                    )
+                                }
+                                val ownedCount = wallet.countOf(com.example.domain.SessionWalletSnapshot.itemKey(selectedBall.displayName))
+                                val previewOdds = remember(roll.pokemonId, roll.level, selectedBall, isNightOrCave, biome) {
+                                    com.example.domain.CaptureRateEngine.calculate(
+                                        com.example.domain.CaptureInput(
+                                            pokemonId = roll.pokemonId,
+                                            speciesName = roll.displayName,
+                                            baseCatchRate = com.example.domain.CaptureRateEngine.estimateCatchRate(roll.pokemonId),
+                                            types = roll.types,
+                                            hpPercent = 100,
+                                            ball = selectedBall,
+                                            turnNumber = 1,
+                                            isNightOrCave = isNightOrCave ||
+                                                biome == TtrpgBiome.BADLANDS_CANYON ||
+                                                biome == TtrpgBiome.ANCIENT_RUINS ||
+                                                biome == TtrpgBiome.VICTORY_PASS,
+                                            isWaterEncounter = biome.isWater
+                                        )
+                                    )
+                                }
+                                HorizontalDivider(color = TacticalBorder)
+                                Text(
+                                    text = "Throw from Bag · ${String.format(java.util.Locale.US, "%.1f", previewOdds.catchChancePct)}% odds",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ScannerCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    ballChoices.forEach { ball ->
+                                        val count = wallet.countOf(com.example.domain.SessionWalletSnapshot.itemKey(ball.displayName))
+                                        FilterChip(
+                                            selected = selectedBall == ball,
+                                            onClick = { selectedBall = ball },
+                                            modifier = Modifier.testTag("atlas_ball_chip_${ball.shortCode.lowercase()}"),
+                                            label = {
+                                                Text(
+                                                    "${ball.shortCode} ×$count",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                val alreadyCaughtThisRoll = lastCatch?.caught == true &&
+                                    lastCatch.speciesId == roll.pokemonId &&
+                                    lastCatch.level == roll.level
+                                Button(
+                                    onClick = { onThrowWildBall(roll, selectedBall) },
+                                    enabled = ownedCount > 0 && !alreadyCaughtThisRoll,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("atlas_throw_ball_btn"),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = TacticalAmber,
+                                        contentColor = DarkInk
+                                    )
+                                ) {
+                                    Text(
+                                        when {
+                                            alreadyCaughtThisRoll -> "Caught!"
+                                            ownedCount <= 0 -> "Out of ${selectedBall.displayName}s (Buy at Mart)"
+                                            else -> "Throw ${selectedBall.displayName} (×$ownedCount)"
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (lastCatch != null) {
+                                    val bannerColor = if (lastCatch.caught) TacticalEmerald else SensorCrimson
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = bannerColor.copy(alpha = 0.16f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.dp, bannerColor.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                            .testTag("atlas_catch_result_banner")
+                                    ) {
+                                        Text(
+                                            text = lastCatch.message,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = bannerColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -922,6 +1035,37 @@ fun PinEditorDialog(
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (category == TtrpgPinCategory.GYM || category == TtrpgPinCategory.LEAGUE) {
+                    val isCleared = com.example.domain.AtlasLeagueSyncEngine.isPinCleared(note)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (isCleared) "Stage Cleared (Synced)" else "Stage Active",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isCleared) TacticalEmerald else IceWhite
+                            )
+                            Text(
+                                "Auto-syncs with Tools League & Nuzlocke level cap",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+                        Switch(
+                            checked = isCleared,
+                            onCheckedChange = { checked ->
+                                note = com.example.domain.AtlasLeagueSyncEngine.withClearedMarker(note, checked)
+                                if (checked) discovered = true
+                            },
+                            modifier = Modifier.testTag("atlas_pin_cleared_switch")
+                        )
+                    }
+                }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

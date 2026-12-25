@@ -60,7 +60,9 @@ fun AtlasDistrictOverlays(
     onToggleGmInfiniteMoney: ((Boolean) -> Unit)? = null,
     onGrantDollars: ((Int) -> Unit)? = null,
     activeSeason: com.example.domain.WorldSeason = com.example.domain.WorldSeason.SPRING,
-    isFestivalActive: Boolean = false
+    isFestivalActive: Boolean = false,
+    rivalArcStage: Int = 0,
+    sfxEnabled: Boolean = true
 ) {
     activeDungeon?.let { dungeon ->
         val progKey = "${region.id}:${dungeon.pinId}"
@@ -88,7 +90,8 @@ fun AtlasDistrictOverlays(
                     onShowMessage("No Escape Rope left in Bag.")
                 }
             },
-            onConsumeFieldItem = onConsumeFieldItem
+            onConsumeFieldItem = onConsumeFieldItem,
+            sfxEnabled = sfxEnabled
         )
     }
 
@@ -108,8 +111,8 @@ fun AtlasDistrictOverlays(
         val gymsFound = remember(world.pins, region.id) {
             world.pins.count { it.regionId == region.id && it.category == com.example.domain.TtrpgPinCategory.GYM && it.discovered }
         }
-        val rivalBp = remember(world.seed, region.id, allPokemon.size, gymsFound) {
-            TownDistrictEngine.buildRivalEncounter(world.seed, region, gymsFound, allPokemon)
+        val rivalBp = remember(world.seed, region.id, allPokemon.size, gymsFound, rivalArcStage) {
+            TownDistrictEngine.buildRivalEncounter(world.seed, region, gymsFound, allPokemon, arcStage = rivalArcStage)
         }
         TownInteriorDialog(
             pin = townPin,

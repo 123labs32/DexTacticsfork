@@ -426,13 +426,13 @@ fun PerformanceProfileDialog(
                         color = SlateLight
                     )
                     Text(
-                        "GLOBE: ${com.example.domain.AtlasRenderStats.globeResolutionPx.takeIf { it > 0 } ?: resolved.globeResolutionPx}px / ${String.format("%.2f", com.example.domain.AtlasRenderStats.globeFrameMs)} ms · PREWARM: ${if (com.example.domain.AtlasRenderStats.prewarmComplete) "OK" else "..."}",
+                        "GLOBE: ${com.example.domain.AtlasRenderStats.globeResolutionPx.takeIf { it > 0 } ?: resolved.globeResolutionPx}px / ${String.format(java.util.Locale.US, "%.2f", com.example.domain.AtlasRenderStats.globeFrameMs)} ms · PREWARM: ${if (com.example.domain.AtlasRenderStats.prewarmComplete) "OK" else "..."}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
                         color = SlateLight
                     )
                     Text(
-                        "LAST CHUNK: ${String.format("%.2f", com.example.domain.AtlasRenderStats.lastChunkBuildMs)} ms · IDLE: ${if (com.example.domain.AtlasRenderStats.isIdleLoopSleeping) "SLEEP 0%" else "${resolved.animationIntervalMs}ms"}",
+                        "LAST CHUNK: ${String.format(java.util.Locale.US, "%.2f", com.example.domain.AtlasRenderStats.lastChunkBuildMs)} ms · IDLE: ${if (com.example.domain.AtlasRenderStats.isIdleLoopSleeping) "SLEEP 0%" else "${resolved.animationIntervalMs}ms"}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = com.example.ui.theme.IbmPlexMonoFontFamily,
                         color = SlateMuted
