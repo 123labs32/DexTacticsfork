@@ -9,6 +9,7 @@ import com.example.domain.AtlasRenderStats
 import com.example.domain.HdPlanetTextureBundle
 import java.util.concurrent.locks.ReentrantLock
 import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGL11
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLContext
 import javax.microedition.khronos.egl.EGLDisplay
@@ -57,9 +58,10 @@ class PlanetGlTextureView(
     private val onGlUnavailable: () -> Unit
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
+    private val bundleLock = Any()
     private var renderThread: GlRenderThread? = null
     @Volatile private var pendingBundle: HdPlanetTextureBundle? = null
-    private var lastUploadedHash: String = ""
+    @Volatile private var lastUploadedHash: String = ""
 
     init {
         isOpaque = true
@@ -67,8 +69,10 @@ class PlanetGlTextureView(
     }
 
     fun setTextureBundle(bundle: HdPlanetTextureBundle) {
-        if (bundle.settingsHash == lastUploadedHash && pendingBundle == null) return
-        pendingBundle = bundle
+        synchronized(bundleLock) {
+            if (bundle.settingsHash == lastUploadedHash && pendingBundle == null) return
+            pendingBundle = bundle
+        }
         requestRender()
     }
 
@@ -87,6 +91,9 @@ class PlanetGlTextureView(
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         stopThread()
+        synchronized(bundleLock) {
+            lastUploadedHash = ""
+        }
         val thread = GlRenderThread(surface, width, height)
         renderThread = thread
         thread.start()
@@ -210,11 +217,14 @@ class PlanetGlTextureView(
 
                 val frameStartNs = System.nanoTime()
 
-                val bundle = pendingBundle
-                if (bundle != null && bundle.settingsHash != lastUploadedHash) {
+                val bundle = synchronized(bundleLock) {
+                    val b = pendingBundle
+                    if (b != null) pendingBundle = null
+                    b
+                }
+                if (bundle != null && bundle.settingsHash != synchronized(bundleLock) { lastUploadedHash }) {
                     prog.uploadBundle(bundle)
-                    lastUploadedHash = bundle.settingsHash
-                    pendingBundle = null
+                    synchronized(bundleLock) { lastUploadedHash = bundle.settingsHash }
                     val rName = prog.glRendererName
                     val vram = prog.uploadedVramBytes
                     post { onGlInfo(rName, vram) }
@@ -257,6 +267,11 @@ class PlanetGlTextureView(
                     if (!ok) {
                         val err = eglInst.eglGetError()
                         Log.w("PlanetGlTextureView", "eglSwapBuffers failed: 0x${err.toString(16)}")
+                        if (err == EGL11.EGL_CONTEXT_LOST || err == EGL10.EGL_BAD_SURFACE || err == EGL10.EGL_BAD_NATIVE_WINDOW) {
+                            running = false
+                            post { onGlUnavailable() }
+                            break
+                        }
                     }
                 }
                 AtlasRenderStats.recordGlobeFrame(System.nanoTime() - frameStartNs, minOf(w, h))
@@ -309,19 +324,33 @@ class PlanetGlTextureView(
 
                 val ctxAttribs = intArrayOf(0x3098, 2, EGL10.EGL_NONE) // EGL_CONTEXT_CLIENT_VERSION = 2
                 val ctx = eglInst.eglCreateContext(disp, config, EGL10.EGL_NO_CONTEXT, ctxAttribs)
-                if (ctx == null || ctx === EGL10.EGL_NO_CONTEXT) return false
+                if (ctx == null || ctx === EGL10.EGL_NO_CONTEXT) {
+                    releaseEgl()
+                    return false
+                }
                 eglContext = ctx
 
                 val surf = eglInst.eglCreateWindowSurface(disp, config, surfaceTexture, null)
-                if (surf == null || surf === EGL10.EGL_NO_SURFACE) return false
+                if (surf == null || surf === EGL10.EGL_NO_SURFACE) {
+                    releaseEgl()
+                    return false
+                }
                 eglSurface = surf
 
-                if (!eglInst.eglMakeCurrent(disp, surf, surf, ctx)) return false
+                if (!eglInst.eglMakeCurrent(disp, surf, surf, ctx)) {
+                    releaseEgl()
+                    return false
+                }
                 // Sanity-check GL driver availability
                 val check = GLES20.glGetString(GLES20.GL_RENDERER)
-                !check.isNullOrBlank()
+                if (check.isNullOrBlank()) {
+                    releaseEgl()
+                    return false
+                }
+                true
             }.getOrElse {
                 Log.w("PlanetGlTextureView", "EGL init unavailable, falling back: ${it.message}")
+                releaseEgl()
                 false
             }
         }

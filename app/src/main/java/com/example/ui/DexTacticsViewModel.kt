@@ -35,6 +35,8 @@ import com.example.domain.BattleUnit
 import com.example.domain.TwoVsOneBalanceConfig
 import com.example.domain.withSoloBoostIfApplicable
 import com.example.domain.withUpdatedTrainer
+import com.example.domain.localSlotOffset
+import com.example.domain.trainerOwnerIndex
 import com.example.domain.EvolutionNode
 import com.example.domain.GenFilter
 import com.example.domain.HeldItem
@@ -73,6 +75,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -207,11 +210,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
-    // Global Shiny Sprite Toggle
-    private val _shinyMode = MutableStateFlow(false)
-    val shinyMode: StateFlow<Boolean> = _shinyMode.asStateFlow()
-
     private val syncPrefs = application.getSharedPreferences("dextactics_sync_prefs", Context.MODE_PRIVATE)
+    // Global Shiny Sprite Toggle
+    private val _shinyMode = MutableStateFlow(syncPrefs.getBoolean(KEY_SHINY_MODE, false))
+    val shinyMode: StateFlow<Boolean> = _shinyMode.asStateFlow()
     private val sessionWalletStore = com.example.data.SessionWalletStore(application)
     val sessionWallet: StateFlow<com.example.domain.SessionWalletSnapshot> = sessionWalletStore.state
     private val _lastBattleOutcome = MutableStateFlow<com.example.domain.RecordedBattleOutcome?>(null)
@@ -402,7 +404,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleShinyMode() {
-        _shinyMode.update { !it }
+        val next = !_shinyMode.value
+        _shinyMode.value = next
+        syncPrefs.edit().putBoolean(KEY_SHINY_MODE, next).apply()
     }
 
     fun toggleDarkTheme() {
@@ -489,18 +493,31 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             }
     }
 
-    fun exportBackupJson(): String =
-        BackupCodec.exportBackup(teams = teams.value, replays = battleReplays.value)
+    fun exportBackupJson(): String {
+        val w = sessionWallet.value
+        val walletSnap = com.example.domain.BackupWalletSnapshot(
+            pokeDollars = w.pokeDollars,
+            bag = w.bagCounts,
+            gmInfiniteMoney = w.gmInfiniteMoney
+        )
+        return BackupCodec.exportBackup(
+            teams = teams.value,
+            replays = battleReplays.value,
+            wallet = walletSnap
+        )
+    }
 
     fun importBackupJson(json: String) {
         BackupCodec.importBackup(json)
             .onSuccess { payload ->
                 viewModelScope.launch {
+                    var droppedMembers = 0
                     payload.teams.forEach { t ->
                         val newTeamId = repository.createTeam(t.name, t.notes)
                         repository.updateTeamMeta(newTeamId, t.folder, t.tags, t.isFavorite)
-                        t.members.forEach { m ->
-                            repository.insertRawMember(m.copy(id = 0L, teamId = newTeamId))
+                        t.members.sortedBy { it.slotOrder }.forEachIndexed { idx, m ->
+                            val rowId = repository.insertRawMember(m.copy(id = 0L, teamId = newTeamId, slotOrder = idx))
+                            if (rowId == -1L) droppedMembers++
                         }
                     }
                     payload.replays.forEach { r ->
@@ -511,10 +528,24 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                             sideBLabel = r.sideBLabel,
                             winnerLabel = r.winnerLabel,
                             turnCount = r.turnCount,
-                            events = r.events
+                            events = r.events,
+                            reverseEvents = false
                         )
                     }
-                    _snackbarMessage.value = "Restored ${payload.teams.size} team(s) & ${payload.replays.size} replay(s)"
+                    payload.wallet?.let { w ->
+                        sessionWalletStore.setDollars(w.pokeDollars)
+                        sessionWalletStore.setGmInfiniteMoney(w.gmInfiniteMoney)
+                        w.bag.forEach { (k, v) ->
+                            val cur = sessionWallet.value.countOf(k)
+                            if (v > cur) sessionWalletStore.addItem(k, v - cur)
+                        }
+                        repository.updateTrainerProfile { profile ->
+                            profile.copy(pokeDollars = w.pokeDollars.coerceIn(0, com.example.domain.SessionWalletSnapshot.MAX_DOLLARS))
+                        }
+                    }
+                    val walletNote = if (payload.wallet != null) " + wallet" else ""
+                    val dropNote = if (droppedMembers > 0) " ($droppedMembers over-cap skipped)" else ""
+                    _snackbarMessage.value = "Restored ${payload.teams.size} team(s) & ${payload.replays.size} replay(s)$walletNote$dropNote"
                 }
             }
             .onFailure {
@@ -675,6 +706,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     companion object {
         private const val KEY_FULL_SYNC_DONE = "full_pokedex_sync_done_v1"
         private const val KEY_DARK_THEME = "pref_dark_theme_v1"
+        private const val KEY_SHINY_MODE = "pref_shiny_mode_v1"
         private const val KEY_LARGE_TEXT = "pref_large_text_v1"
         private const val KEY_COLOR_BLIND = "pref_color_blind_v1"
     }
@@ -932,7 +964,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         viewModelScope.launch {
-            val all = allPokemonIndex.value
+            val all = allPokemonIndex.value.ifEmpty { repository.pokemonIndex.first() }
             val teamId = repository.createTeam(teamName.ifBlank { "Imported Squad" }, "Imported from Showdown paste")
             var importedCount = 0
             for (set in parsed.take(6)) {
@@ -1021,7 +1053,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                     displayName = mvName.toDisplayTitle(),
                     type = detail.types.firstOrNull() ?: PokeType.NORMAL,
                     category = MoveCategory.STATUS,
-                    power = if (curated != null && curated.supportNote.isNotBlank()) null else null,
+                    power = null,
                     accuracy = if (curated != null) 100 else null,
                     maxPp = 15,
                     currentPp = 15
@@ -1030,7 +1062,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         }
         val stats = MainlineMechanics.calculateStats(detail.baseStats, ivs, evs, level, nature, detail.id)
         val hp = (currentHpOverride ?: stats.hp).coerceIn(1, stats.hp.coerceAtLeast(1))
-        val canEvolveGuess = detail.baseStats.total < 460 || detail.id in setOf(113, 137, 233, 356, 440, 809)
+        val canEvolveGuess = detail.baseStats.total < 460 || detail.id in setOf(113, 137, 233, 356, 440, 808)
         return BattleUnit(
             pokemonId = detail.id,
             name = nickname.ifBlank { detail.displayName },
@@ -1688,11 +1720,30 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     fun inflictStatusOnSlot(slotId: BattleSlotId, status: MajorStatus) {
         _arenaState.update { s ->
             val side = s.sideOf(slotId)
-            val idx = side.activeIndexFor(slotId.position) ?: return@update s
-            val u = side.roster.getOrNull(idx) ?: return@update s
-            val updated = side.roster.toMutableList()
-            updated[idx] = u.copy(status = status, sleepTurnsLeft = if (status == MajorStatus.SLEEP) 2 else 0)
-            val newSide = side.copy(roster = updated)
+            val newSide = if (side.trainers.isNotEmpty()) {
+                val tIdx = side.trainerOwnerIndex(slotId.position)
+                val trainer = side.trainers[tIdx]
+                val localPos = side.localSlotOffset(slotId.position)
+                val idx = trainer.activeIndexFor(localPos) ?: return@update s
+                val u = trainer.roster.getOrNull(idx) ?: return@update s
+                val updated = trainer.roster.toMutableList()
+                updated[idx] = u.copy(
+                    status = status,
+                    sleepTurnsLeft = if (status == MajorStatus.SLEEP) 2 else 0,
+                    freezeTurns = 0
+                )
+                side.withUpdatedTrainer(tIdx, trainer.copy(roster = updated))
+            } else {
+                val idx = side.activeIndexFor(slotId.position) ?: return@update s
+                val u = side.roster.getOrNull(idx) ?: return@update s
+                val updated = side.roster.toMutableList()
+                updated[idx] = u.copy(
+                    status = status,
+                    sleepTurnsLeft = if (status == MajorStatus.SLEEP) 2 else 0,
+                    freezeTurns = 0
+                )
+                side.copy(roster = updated)
+            }
             if (slotId.side == BattleSideId.SIDE_A) s.copy(sideA = newSide) else s.copy(sideB = newSide)
         }
     }
@@ -1713,7 +1764,8 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 sideBLabel = s.sideB.trainerLabel,
                 winnerLabel = winnerLabel,
                 turnCount = s.field.turnNumber,
-                events = s.events
+                events = s.events,
+                reverseEvents = true
             )
             _snackbarMessage.value = "Replay saved locally"
         }
@@ -1939,8 +1991,13 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         val ok = sessionWalletStore.purchaseItem(itemName, price)
         if (ok) {
             playSfx(com.example.domain.DsSfxType.MART_COIN)
-            val qty = sessionWallet.value.countOf(com.example.domain.SessionWalletSnapshot.itemKey(itemName))
-            _snackbarMessage.value = "Bought $itemName ($qty in bag) for $$price"
+            val snap = sessionWallet.value
+            val qty = snap.countOf(com.example.domain.SessionWalletSnapshot.itemKey(itemName))
+            _snackbarMessage.value = if (snap.gmInfiniteMoney) {
+                "Bought $itemName ($qty in bag) · GM ∞"
+            } else {
+                "Bought $itemName ($qty in bag) for $$price"
+            }
         } else {
             _snackbarMessage.value = "Not enough Poké Dollars for $itemName"
         }
@@ -1974,10 +2031,11 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         val outcome = _lastBattleOutcome.value ?: return
         val ctx = outcome.encounterContext ?: return
         if (_sessionResultRecorded.value != null) return
+        _sessionResultRecorded.value = "Saving..."
         val speciesId = ctx.speciesId
         val speciesName = ctx.speciesName.ifBlank { "Wild Pokémon" }
-        val activeRun = nuzlockeRuns.value.firstOrNull { it.status == com.example.domain.NuzlockeRunStatus.ACTIVE }
         viewModelScope.launch {
+            val activeRun = repository.getActiveNuzlockeRunSnapshot()
             when (result) {
                 "CAUGHT" -> {
                     if (speciesId > 0) {
@@ -2012,7 +2070,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 "DEFEATED" -> {
                     if (speciesId > 0) {
-                        val cur = com.example.domain.LivingDexStatus.fromRaw(userMetaMap.value[speciesId]?.dexStatus)
+                        val cur = com.example.domain.LivingDexStatus.fromRaw(
+                            repository.getUserMetaSnapshot(speciesId)?.dexStatus
+                        )
                         if (!cur.isSeenOrHigher) {
                             repository.setDexStatus(speciesId, com.example.domain.LivingDexStatus.SEEN)
                         }
@@ -2084,7 +2144,11 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         if (sessionWallet.value.countOf(item.key) <= 0) return "Out of ${item.displayName}!"
         val state = _arenaState.value
         val side = state.sideOf(slotId)
-        val unit = side.roster.getOrNull(rosterIndex) ?: return "Invalid ally."
+        val unit = if (side.trainers.isNotEmpty()) {
+            side.trainers[side.trainerOwnerIndex(slotId.position)].roster.getOrNull(rosterIndex)
+        } else {
+            side.roster.getOrNull(rosterIndex)
+        } ?: return "Invalid ally."
         val res = com.example.domain.BagUseEngine.applyMedicine(item, unit.currentHp, unit.maxHp, unit.name)
         if (!res.applied) {
             _snackbarMessage.value = res.reason
@@ -2093,16 +2157,25 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         if (!sessionWalletStore.consumeItem(item.displayName)) return "Out of ${item.displayName}!"
         _arenaState.update { s ->
             val curSide = s.sideOf(slotId)
-            val updatedRoster = curSide.roster.toMutableList()
-            val curUnit = updatedRoster.getOrNull(rosterIndex) ?: return@update s
-            updatedRoster[rosterIndex] = curUnit.copy(currentHp = res.newHp)
+            val nextSide = if (curSide.trainers.isNotEmpty()) {
+                val tIdx = curSide.trainerOwnerIndex(slotId.position)
+                val trainer = curSide.trainers[tIdx]
+                val updatedRoster = trainer.roster.toMutableList()
+                val curUnit = updatedRoster.getOrNull(rosterIndex) ?: return@update s
+                updatedRoster[rosterIndex] = curUnit.copy(currentHp = res.newHp)
+                curSide.withUpdatedTrainer(tIdx, trainer.copy(roster = updatedRoster))
+            } else {
+                val updatedRoster = curSide.roster.toMutableList()
+                val curUnit = updatedRoster.getOrNull(rosterIndex) ?: return@update s
+                updatedRoster[rosterIndex] = curUnit.copy(currentHp = res.newHp)
+                curSide.copy(roster = updatedRoster)
+            }
             val logEvt = BattleNarrativeEvent(
                 id = s.nextEventId,
                 turn = s.field.turnNumber,
                 text = "[BAG] Used ${item.displayName}: ${res.reason}",
                 tone = BattleEventTone.ITEM
             )
-            val nextSide = curSide.copy(roster = updatedRoster)
             val nextEvents = (listOf(logEvt) + s.events).take(200)
             if (slotId.side == BattleSideId.SIDE_A) s.copy(sideA = nextSide, events = nextEvents, nextEventId = s.nextEventId + 1)
             else s.copy(sideB = nextSide, events = nextEvents, nextEventId = s.nextEventId + 1)
@@ -2119,8 +2192,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         val member = team.members.firstOrNull { it.id == memberId } ?: return "Member not found."
         val maxHp = MainlineMechanics.calculateStats(
             member.baseStats, member.ivs, member.evs, member.level, member.nature, member.pokemonId
-        ).hp
-        val res = com.example.domain.BagUseEngine.applyMedicine(item, member.currentHp, maxHp, member.displayLabel)
+        ).hp.coerceAtLeast(1)
+        val res = com.example.domain.BagUseEngine.applyMedicine(
+            item, member.currentHp.coerceIn(0, maxHp), maxHp, member.displayLabel
+        )
         if (!res.applied) {
             _snackbarMessage.value = res.reason
             return res.reason
@@ -2140,10 +2215,15 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
             return null
         }
         val state = _arenaState.value
+        if (!state.isBattleActive || state.winner != null) {
+            _snackbarMessage.value = "Cannot throw a Poké Ball right now."
+            return null
+        }
         val targetSlot = BattleSlotId.forSide(BattleSideId.SIDE_B, state.format)
             .firstOrNull { state.unitAt(it)?.isFainted == false } ?: return null
         val targetUnit = state.unitAt(targetSlot) ?: return null
-        val playerLevel = state.unitAt(BattleSlotId.A1)?.level ?: 50
+        val playerLevel = BattleSlotId.forSide(BattleSideId.SIDE_A, state.format)
+            .firstNotNullOfOrNull { state.unitAt(it)?.takeIf { u -> !u.isFainted }?.level } ?: 50
         val alreadyCaught = com.example.domain.LivingDexStatus.fromRaw(userMetaMap.value[targetUnit.pokemonId]?.dexStatus).isCaughtOrShiny
         if (!sessionWalletStore.consumeItem(item.displayName)) return null
         val outcome = com.example.domain.BagUseEngine.throwBall(
@@ -2301,33 +2381,90 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateTrainerName(name: String) {
         viewModelScope.launch {
-            repository.saveTrainerProfile(trainerProfile.value.copy(name = name))
+            repository.updateTrainerProfile { it.copy(name = name) }
         }
     }
 
     fun adjustPokeDollars(delta: Int) {
-        viewModelScope.launch {
-            val cur = trainerProfile.value
-            repository.saveTrainerProfile(cur.copy(pokeDollars = (cur.pokeDollars + delta).coerceAtLeast(0)))
+        if (delta > 0) {
+            sessionWalletStore.earnDollars(delta)
+        } else if (delta < 0 && !sessionWalletStore.state.value.gmInfiniteMoney) {
+            val next = (sessionWalletStore.state.value.pokeDollars + delta).coerceAtLeast(0)
+            sessionWalletStore.setDollars(next)
         }
+        viewModelScope.launch {
+            repository.updateTrainerProfile { cur ->
+                val next = if (delta < 0 && sessionWalletStore.state.value.gmInfiniteMoney) {
+                    cur.pokeDollars
+                } else {
+                    (cur.pokeDollars.toLong() + delta).coerceIn(0L, com.example.domain.SessionWalletSnapshot.MAX_DOLLARS.toLong()).toInt()
+                }
+                cur.copy(pokeDollars = next)
+            }
+        }
+    }
+
+    fun setGmInfiniteMoney(enabled: Boolean) {
+        sessionWalletStore.setGmInfiniteMoney(enabled)
+        playSfx(if (enabled) com.example.domain.DsSfxType.BADGE_CHIME_2 else com.example.domain.DsSfxType.UI_TICK)
+        _snackbarMessage.value = if (enabled) "GM Infinite Money ENABLED (∞)" else "GM Infinite Money disabled"
+    }
+
+    fun grantPokeDollars(amount: Int, recipientLabel: String = "Party") {
+        val safe = amount.coerceAtLeast(0)
+        if (safe <= 0) return
+        val added = sessionWalletStore.earnDollars(safe)
+        viewModelScope.launch {
+            repository.updateTrainerProfile { cur ->
+                val next = (cur.pokeDollars.toLong() + safe).coerceIn(0L, com.example.domain.SessionWalletSnapshot.MAX_DOLLARS.toLong()).toInt()
+                cur.copy(pokeDollars = next)
+            }
+        }
+        playSfx(com.example.domain.DsSfxType.MART_COIN)
+        logChronicle(
+            com.example.domain.ChronicleEventKind.ROAD_EVENT,
+            "GM granted $$safe",
+            "Awarded to $recipientLabel"
+        )
+        _snackbarMessage.value = if (added > 0 || sessionWalletStore.state.value.gmInfiniteMoney) {
+            "GM granted $$safe to $recipientLabel!"
+        } else {
+            "Wallet already at max ($${com.example.domain.SessionWalletSnapshot.MAX_DOLLARS})!"
+        }
+    }
+
+    fun setPokeDollars(amount: Int) {
+        val clamped = sessionWalletStore.setDollars(amount)
+        viewModelScope.launch {
+            repository.updateTrainerProfile { it.copy(pokeDollars = clamped) }
+        }
+        playSfx(com.example.domain.DsSfxType.UI_CONFIRM)
+        _snackbarMessage.value = "Wallet set to $$clamped"
     }
 
     fun toggleBadge(badgeId: String) {
         viewModelScope.launch {
-            val cur = trainerProfile.value
-            val next = if (badgeId in cur.earnedBadgeIds) cur.earnedBadgeIds - badgeId else cur.earnedBadgeIds + badgeId
-            repository.saveTrainerProfile(cur.copy(earnedBadgeIds = next))
+            val cur = repository.getTrainerProfileSnapshot()
+            val nextEarned = badgeId !in cur.earnedBadgeIds
+            val existing = repository.setBadgeEarnedAtomic(badgeId, nextEarned)
+            if (existing == null) {
+                repository.updateTrainerProfile { p ->
+                    val next = if (nextEarned) p.earnedBadgeIds + badgeId else p.earnedBadgeIds - badgeId
+                    p.copy(earnedBadgeIds = next)
+                }
+            }
         }
     }
 
     fun adjustBagItem(itemId: String, delta: Int) {
         viewModelScope.launch {
-            val cur = trainerProfile.value
-            val nextQty = ((cur.bagItems[itemId] ?: 0) + delta).coerceAtLeast(0)
-            val nextBag = cur.bagItems.toMutableMap().apply {
-                if (nextQty > 0) put(itemId, nextQty) else remove(itemId)
+            repository.updateTrainerProfile { cur ->
+                val nextQty = ((cur.bagItems[itemId] ?: 0) + delta).coerceAtLeast(0)
+                val nextBag = cur.bagItems.toMutableMap().apply {
+                    if (nextQty > 0) put(itemId, nextQty) else remove(itemId)
+                }
+                cur.copy(bagItems = nextBag)
             }
-            repository.saveTrainerProfile(cur.copy(bagItems = nextBag))
         }
     }
 
@@ -2370,6 +2507,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             if (built.isNotEmpty()) {
+                matchOutcomeTracker.clearEncounterContext()
+                matchOutcomeTracker.clearGymBadge()
+                _lastBattleOutcome.value = null
+                _sessionResultRecorded.value = null
                 _arenaState.update { s ->
                     val nextSideB = BattleSideState(
                         id = BattleSideId.SIDE_B,
@@ -2377,7 +2518,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                         roster = built,
                         activeIndex = 0
                     )
-                    s.copy(sideB = nextSideB, isBattleActive = false)
+                    s.copy(sideB = nextSideB, isBattleActive = false, winner = null)
                 }
                 _currentTab.value = MainTab.BATTLE
                 _subScreen.value = SubScreen.None
@@ -2484,8 +2625,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun saveTrainerProfile(profile: com.example.domain.TrainerProfile) {
+        val clampedDollars = sessionWalletStore.setDollars(profile.pokeDollars)
         viewModelScope.launch {
-            repository.saveTrainerProfile(profile)
+            repository.saveTrainerProfile(profile.copy(pokeDollars = clampedDollars))
             _snackbarMessage.value = "Trainer Card saved"
         }
     }
@@ -2505,38 +2647,25 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setBadgeEarned(badgeId: String, earned: Boolean) {
         viewModelScope.launch {
-            val current = badgeCaseEntries.value
-            if (current.none { it.id == badgeId }) return@launch
-            val updatedList = current.map { if (it.id == badgeId) it.copy(earned = earned, earnedAt = if (earned) System.currentTimeMillis() else 0L) else it }
-            repository.upsertBadgeBatch(updatedList)
-            val profile = trainerProfile.value
-            val nextEarned = if (earned) profile.earnedBadgeIds + badgeId else profile.earnedBadgeIds - badgeId
-            repository.saveTrainerProfile(profile.copy(earnedBadgeIds = nextEarned))
+            repository.setBadgeEarnedAtomic(badgeId, earned)
         }
     }
 
     fun updateBadgePolish(badgeId: String, level: Int) {
         viewModelScope.launch {
-            val clamped = level.coerceIn(0, 3)
-            val current = badgeCaseEntries.value
-            val existing = current.firstOrNull { it.id == badgeId } ?: return@launch
-            repository.upsertBadgeEntry(existing.copy(polishLevel = clamped))
-            val profile = trainerProfile.value
-            val nextPolish = profile.badgePolishLevels.toMutableMap().apply { put(badgeId, clamped) }
-            repository.saveTrainerProfile(profile.copy(badgePolishLevels = nextPolish))
+            repository.updateBadgePolishAtomic(badgeId, level)
         }
     }
 
     fun recordBattleOutcome(won: Boolean, kos: Int = 0) {
         viewModelScope.launch {
-            val p = trainerProfile.value
-            repository.saveTrainerProfile(
+            repository.updateTrainerProfile { p ->
                 p.copy(
                     battleWins = p.battleWins + if (won) 1 else 0,
                     battleLosses = p.battleLosses + if (!won) 1 else 0,
                     totalKos = p.totalKos + kos.coerceAtLeast(0)
                 )
-            )
+            }
         }
     }
 
@@ -2554,9 +2683,10 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 polishLevel = 0
             )
             repository.upsertBadgeEntry(slot)
-            val profile = trainerProfile.value
-            if (badge.badgeId !in profile.earnedBadgeIds) {
-                repository.saveTrainerProfile(profile.copy(earnedBadgeIds = profile.earnedBadgeIds + badge.badgeId))
+            repository.updateTrainerProfile { profile ->
+                if (badge.badgeId !in profile.earnedBadgeIds) {
+                    profile.copy(earnedBadgeIds = profile.earnedBadgeIds + badge.badgeId)
+                } else profile
             }
             _snackbarMessage.value = "BADGE EARNED: ${badge.title}"
         }
@@ -2565,8 +2695,9 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
     fun markMigrationSeen(arcId: String) {
         if (!migrationSightingTracker.markSeen(arcId)) return
         viewModelScope.launch {
-            val p = trainerProfile.value
-            repository.saveTrainerProfile(p.copy(migrationsSeen = p.migrationsSeen + 1))
+            repository.updateTrainerProfile { p ->
+                p.copy(migrationsSeen = p.migrationsSeen + 1)
+            }
         }
     }
 
@@ -2851,15 +2982,15 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             // Keep Nuzlocke active run level cap synced to next uncleared League stage
-            val updatedNodes = gymLeagueNodes.value.map { if (it.id == node.id) it.copy(cleared = nextCleared) else it }
+            val updatedNodes = repository.gymLeagueNodes.first().map { if (it.id == node.id) it.copy(cleared = nextCleared) else it }
             val nextCap = com.example.domain.GymLeagueEngine.nextLevelCap(updatedNodes)
-            nuzlockeRuns.value.firstOrNull()?.let { run ->
+            repository.getActiveNuzlockeRunSnapshot()?.let { run ->
                 if (run.hardcoreLevelCap && run.levelCap != nextCap) {
                     repository.saveNuzlockeRun(run.copy(levelCap = nextCap))
                 }
             }
             if (nextCleared && node.orderIndex < 8) {
-                val badgeSlot = badgeCaseEntries.value.getOrNull(node.orderIndex)
+                val badgeSlot = repository.badgeCaseEntries.first().getOrNull(node.orderIndex)
                 if (badgeSlot != null && !badgeSlot.earned) {
                     setBadgeEarned(badgeSlot.id, true)
                 }
@@ -2912,7 +3043,7 @@ class DexTacticsViewModel(application: Application) : AndroidViewModel(applicati
         kind: com.example.domain.ChronicleEventKind,
         title: String,
         detail: String = "",
-        worldId: String = activeWorldId.value ?: "default",
+        worldId: String = activeWorldId.value ?: ttrpgWorlds.value.firstOrNull()?.id ?: "default",
         regionId: String = activeRegionId.value.orEmpty(),
         worldDay: Int = 1,
         tileX: Int = -1,

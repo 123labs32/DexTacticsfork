@@ -83,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.example.domain.trainerOwnerIndex
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -838,6 +839,7 @@ private fun LiveBattleArena(
     onUseBagMedicine: (itemKey: String, slotId: BattleSlotId, rosterIndex: Int) -> String = { _, _, _ -> "" },
     modifier: Modifier = Modifier
 ) {
+    androidx.activity.compose.BackHandler(onBack = onExitToSetup)
     val isDoubles = state.format.isMultiOrDoubles
     val haptics = LocalHapticFeedback.current
     var muted by remember { mutableStateOf(false) }
@@ -885,16 +887,16 @@ private fun LiveBattleArena(
             if (state.animCue.bannerText != null) showBanner = true
             if (!muted) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
-            // Infer move type from attacker's last picked action or event banner
+            val recentEvents = state.events.take(3)
+            val latestTone = recentEvents.firstOrNull()?.tone
             val moveType = state.animCue.attackerSlot?.let { slot ->
                 val act = state.pendingActions[slot]
                 if (act is BattleAction.UseMove) state.unitAt(slot)?.moves?.getOrNull(act.moveIndex)?.type else null
             } ?: state.animCue.attackerSlot?.let { state.unitAt(it)?.types?.firstOrNull() }
                 ?: com.example.domain.PokeType.NORMAL
-            val latestTone = state.events.lastOrNull()?.tone
-            val isCrit = state.events.takeLast(3).any { it.text.contains("crit", ignoreCase = true) }
+            val isCrit = recentEvents.any { it.text.contains("crit", ignoreCase = true) }
             val eff = when {
-                state.events.takeLast(3).any { it.text.contains("super", ignoreCase = true) } -> 2.0
+                recentEvents.any { it.text.contains("super", ignoreCase = true) } -> 2.0
                 latestTone == com.example.domain.BattleEventTone.SUPER -> 1.5
                 else -> 1.0
             }
@@ -908,30 +910,36 @@ private fun LiveBattleArena(
             )
             activeFx = fxSpec
 
-            if (!instant) {
-                lungeOffset.animateTo(14f, tween((75f / speedDiv).toInt().coerceAtLeast(16)))
-                // Authentic 2–4 frame hit-stop freeze on contact
-                if (state.animCue.hitSlots.isNotEmpty() && fxSpec.hitStopMs > 0L) {
-                    blinkPulse = true
-                    delay(fxSpec.hitStopMs)
-                }
-                fxProgress.snapTo(0.01f)
-                fxProgress.animateTo(1f, tween(fxSpec.fxDurationMs.toInt().coerceAtLeast(80)))
-                blinkPulse = false
-                lungeOffset.animateTo(0f, spring(stiffness = 460f * speedDiv))
-                if (state.animCue.hitSlots.isNotEmpty()) {
-                    val amp = fxSpec.shakeAmplitudeDp * 2.2f
-                    val pattern = listOf(-amp, amp, -amp * 0.6f, amp * 0.6f, 0f)
-                    for (d in pattern) {
-                        stageShakeX = if (eff >= 2.0 || isCrit) d * 0.45f else 0f
-                        shakeOffset.animateTo(d, tween((34f / speedDiv).toInt().coerceAtLeast(12)))
+            try {
+                if (!instant) {
+                    lungeOffset.animateTo(14f, tween((75f / speedDiv).toInt().coerceAtLeast(16)))
+                    // Authentic 2–4 frame hit-stop freeze on contact
+                    if (state.animCue.hitSlots.isNotEmpty() && fxSpec.hitStopMs > 0L) {
+                        blinkPulse = true
+                        delay(fxSpec.hitStopMs)
                     }
-                    stageShakeX = 0f
+                    fxProgress.snapTo(0.01f)
+                    fxProgress.animateTo(1f, tween(fxSpec.fxDurationMs.toInt().coerceAtLeast(80)))
+                    blinkPulse = false
+                    lungeOffset.animateTo(0f, spring(stiffness = 460f * speedDiv))
+                    if (state.animCue.hitSlots.isNotEmpty()) {
+                        val amp = fxSpec.shakeAmplitudeDp * 2.2f
+                        val pattern = listOf(-amp, amp, -amp * 0.6f, amp * 0.6f, 0f)
+                        for (d in pattern) {
+                            stageShakeX = if (eff >= 2.0 || isCrit) d * 0.45f else 0f
+                            shakeOffset.animateTo(d, tween((34f / speedDiv).toInt().coerceAtLeast(12)))
+                        }
+                    }
+                } else {
+                    fxProgress.snapTo(0f)
                 }
-            } else {
-                fxProgress.snapTo(0f)
+            } finally {
+                activeFx = null
+                blinkPulse = false
+                stageShakeX = 0f
+                shakeOffset.snapTo(0f)
+                lungeOffset.snapTo(0f)
             }
-            activeFx = null
             if (showBanner) {
                 delay(if (instant) 650L else (1600f / speedDiv).toLong().coerceAtLeast(420L))
                 showBanner = false
@@ -944,14 +952,17 @@ private fun LiveBattleArena(
     val selectingUnit = state.unitAt(selectingSlot)
     val oppSideId = if (selectingSlot.side == BattleSideId.SIDE_A) BattleSideId.SIDE_B else BattleSideId.SIDE_A
     val oppSlots = BattleSlotId.forSide(oppSideId, state.format)
-    val targetUnit = state.unitAt(selectedTarget)?.takeIf { !it.isFainted }
-        ?: oppSlots.firstNotNullOfOrNull { state.unitAt(it)?.takeIf { u -> !u.isFainted } }
-    val targetSide = state.sideOf(if (selectedTarget.side == oppSideId) selectedTarget else oppSlots.first())
+    val effectiveTargetSlot = selectedTarget.takeIf { it.side == oppSideId && state.unitAt(it)?.isFainted == false }
+        ?: oppSlots.firstOrNull { state.unitAt(it)?.isFainted == false }
+        ?: oppSlots.first()
+    val targetUnit = state.unitAt(effectiveTargetSlot)?.takeIf { !it.isFainted }
+    val targetSide = state.sideOf(effectiveTargetSlot)
 
-    if (gmSlot != null) {
+    val curGmSlot = gmSlot
+    if (curGmSlot != null) {
         GameMasterDialog(
             state = state,
-            slot = gmSlot!!,
+            slot = curGmSlot,
             onApply = { next ->
                 if (!muted) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onApplyGameMaster(next)
@@ -1005,9 +1016,14 @@ private fun LiveBattleArena(
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Subtle flat translucent readability scrim (no vertical gradient)
+                        // Theme-aware flat translucent readability scrim (no vertical gradient)
+                        val scrimColor = if (com.example.ui.theme.LocalDexColors.current.isDark) {
+                            Color.Black.copy(alpha = 0.34f)
+                        } else {
+                            Color.White.copy(alpha = 0.16f)
+                        }
                         Box(
-                            modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.16f))
+                            modifier = Modifier.fillMaxSize().background(scrimColor)
                         )
                         // Weather + Terrain Dynamic Pixel Canvas Overlay (draw-phase deferred)
                         com.example.ui.components.PixelBattleWeatherAndTerrainOverlay(
@@ -1315,7 +1331,7 @@ private fun LiveBattleArena(
                                         if (tu != null && !tu.isFainted) {
                                             TacticalPillButton(
                                                 text = "→ ${tSlot.label} ${tu.name.take(7)}",
-                                                selected = selectedTarget == tSlot,
+                                                selected = effectiveTargetSlot == tSlot,
                                                 onClick = { selectedTarget = tSlot },
                                                 accentColor = if (oppSideId == BattleSideId.SIDE_A) SideABlue else SideBRed
                                             )
@@ -1382,23 +1398,37 @@ private fun LiveBattleArena(
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             pair.forEachIndexed { colIdx, move ->
                                                 val moveIdx = rowIdx * 2 + colIdx
-                                                val blockReason = BattleEngine.isMoveBlockedForUnit(selectingUnit, moveIdx)
+                                                val blockReason = remember(selectingUnit, moveIdx) {
+                                                    BattleEngine.isMoveBlockedForUnit(selectingUnit, moveIdx)
+                                                }
                                                 val isLockedOut = blockReason != null
                                                 val pending = state.pendingActions[selectingSlot]
                                                 val isPicked = pending is BattleAction.UseMove && pending.moveIndex == moveIdx
                                                 val supportLvl = move.supportLevel
-                                                val preview = if (state.showDamagePreview && targetUnit != null && (move.power ?: 0) > 0) {
-                                                    BattleEngine.previewDamage(
-                                                        attacker = selectingUnit,
-                                                        defender = targetUnit,
-                                                        move = move,
-                                                        field = state.field,
-                                                        defenderSide = targetSide,
-                                                        terastallizeNow = wantTera,
-                                                        isDoubles = isDoubles && move.isSpreadMove,
-                                                        attackerSide = selectingSide
-                                                    )
-                                                } else null
+                                                val preview = remember(
+                                                    state.showDamagePreview,
+                                                    selectingUnit,
+                                                    targetUnit,
+                                                    move,
+                                                    state.field,
+                                                    targetSide,
+                                                    wantTera,
+                                                    isDoubles,
+                                                    selectingSide
+                                                ) {
+                                                    if (state.showDamagePreview && targetUnit != null && (move.power ?: 0) > 0) {
+                                                        BattleEngine.previewDamage(
+                                                            attacker = selectingUnit,
+                                                            defender = targetUnit,
+                                                            move = move,
+                                                            field = state.field,
+                                                            defenderSide = targetSide,
+                                                            terastallizeNow = wantTera,
+                                                            isDoubles = isDoubles && move.isSpreadMove,
+                                                            attackerSide = selectingSide
+                                                        )
+                                                    } else null
+                                                }
 
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
@@ -1410,25 +1440,27 @@ private fun LiveBattleArena(
                                                         .clickable(enabled = !isLockedOut) {
                                                             onSelectAction(
                                                                 selectingSlot,
-                                                                BattleAction.UseMove(moveIdx, wantTera, if (isDoubles) selectedTarget else null)
+                                                                BattleAction.UseMove(moveIdx, wantTera, if (isDoubles) effectiveTargetSlot else null)
                                                             )
                                                         }
                                                 ) {
+                                                    val pickedLum = 0.2126f * move.type.color.red + 0.7152f * move.type.color.green + 0.0722f * move.type.color.blue
+                                                    val pickedInk = if (pickedLum > 0.45f) Color(0xFF141310) else Color.White
                                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(move.displayName, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = if (isPicked) Color.White else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                                            Text("${move.currentPp}/${move.maxPp}", fontFamily = JetBrainsMonoFontFamily, fontSize = 9.5.sp, color = if (isPicked) Color.White.copy(alpha = 0.85f) else SlateMuted)
+                                                            Text(move.displayName, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = if (isPicked) pickedInk else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                                            Text("${move.currentPp}/${move.maxPp}", fontFamily = JetBrainsMonoFontFamily, fontSize = 9.5.sp, color = if (isPicked) pickedInk.copy(alpha = 0.85f) else SlateMuted)
                                                         }
                                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                            Text(move.type.shortName, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else move.type.color)
-                                                            if (isDoubles && move.isSpreadMove) Text("¾× ALL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else TacticalViolet)
-                                                            if (move.priority != 0) Text("${if (move.priority > 0) "+" else ""}${move.priority}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) Color.White else TacticalAmber)
+                                                            Text(move.type.shortName, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (isPicked) pickedInk else move.type.color)
+                                                            if (isDoubles && move.isSpreadMove) Text("¾× ALL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) pickedInk else TacticalViolet)
+                                                            if (move.priority != 0) Text("${if (move.priority > 0) "+" else ""}${move.priority}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isPicked) pickedInk else TacticalAmber)
                                                             if (supportLvl != MoveSupportLevel.FULL) {
                                                                 Text(
                                                                     supportLvl.label,
                                                                     fontSize = 8.5.sp,
                                                                     fontWeight = FontWeight.Bold,
-                                                                    color = if (isPicked) Color.White else if (supportLvl == MoveSupportLevel.UNSUPPORTED) SensorCrimson else TacticalAmber
+                                                                    color = if (isPicked) pickedInk else if (supportLvl == MoveSupportLevel.UNSUPPORTED) SensorCrimson else TacticalAmber
                                                                 )
                                                             }
                                                         }
@@ -1603,15 +1635,19 @@ private fun LiveBattleArena(
     if (showBagDrawer) {
         val foeTarget = BattleSlotId.forSide(BattleSideId.SIDE_B, state.format)
             .firstNotNullOfOrNull { slot -> state.unitAt(slot)?.takeIf { !it.isFainted } }
-        val allySlot = BattleSlotId.A1
-        val allyRoster = state.sideA.roster
+        val allySlot = if (selectingSlot.side == BattleSideId.SIDE_A) selectingSlot else BattleSlotId.A1
+        val allyRoster = if (state.sideA.trainers.isNotEmpty()) {
+            state.sideA.trainers[state.sideA.trainerOwnerIndex(allySlot.position)].roster
+        } else {
+            state.sideA.roster
+        }
         com.example.ui.components.BagInventoryDrawer(
             wallet = sessionWallet,
             inBattleTarget = foeTarget,
             inBattleTurn = state.field.turnNumber,
             inBattlePlayerLevel = state.unitAt(allySlot)?.level ?: 50,
             inBattleAllies = allyRoster,
-            canThrowBall = state.winner == null && foeTarget != null,
+            canThrowBall = state.isBattleActive && state.winner == null && foeTarget != null,
             onThrowBall = onThrowBagBall,
             onUseMedicineInBattle = { itemKey, rosterIdx ->
                 onUseBagMedicine(itemKey, allySlot, rosterIdx)
@@ -1675,7 +1711,6 @@ private fun BattleStageUnitPlate(
                                 color = TacticalAmber.copy(alpha = 0.18f),
                                 border = BorderStroke(0.5.dp, TacticalAmber),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
                                     .padding(start = 3.dp)
                                     .clickable(onClick = onOpenGm)
                                     .testTag("gm_open_${slot.label.lowercase()}")

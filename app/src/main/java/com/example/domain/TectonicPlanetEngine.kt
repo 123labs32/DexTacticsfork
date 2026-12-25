@@ -74,12 +74,10 @@ object TectonicPlanetEngine {
     const val DEFAULT_W = 128
     const val DEFAULT_H = 64
 
-    @Volatile private var cachedKey: String = ""
-    @Volatile private var cachedField: TectonicField? = null
+    @Volatile private var cachedEntry: Pair<String, TectonicField>? = null
 
     fun trimCache() {
-        cachedKey = ""
-        cachedField = null
+        cachedEntry = null
     }
 
     private fun hash(n: Int): Int {
@@ -104,10 +102,9 @@ object TectonicPlanetEngine {
     ): TectonicField {
         val clampedPlates = plateCount.coerceIn(10, 18)
         val key = "${seed}_${clampedPlates}_${width}x${height}"
-        cachedField?.let { if (cachedKey == key) return it }
+        cachedEntry?.let { (k, field) -> if (k == key) return field }
         val built = build(seed, clampedPlates, width, height)
-        cachedKey = key
-        cachedField = built
+        cachedEntry = key to built
         return built
     }
 
@@ -191,9 +188,9 @@ object TectonicPlanetEngine {
                 val sy = sinLat
                 val sz = cosLat * cos(lon)
 
-                // Slight harmonic domain warp so plate boundaries look organic, not straight polygons
-                val warp = (sin(lon * 5f + lat * 3f + (sInt and 15)) * 0.045f) +
-                    (cos(lon * 9f - lat * 7f + ((sInt ushr 4) and 15)) * 0.022f)
+                // Slight harmonic domain warp scaled by cosLat to vanish smoothly at the poles
+                val warp = ((sin(lon * 5f + lat * 3f + (sInt and 15)) * 0.045f) +
+                    (cos(lon * 9f - lat * 7f + ((sInt ushr 4) and 15)) * 0.022f)) * cosLat
 
                 var best1 = -1
                 var best2 = -1

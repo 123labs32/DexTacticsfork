@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -106,7 +107,8 @@ import java.util.UUID
 private enum class GmSubTab(val label: String) {
     DICE("DICE"),
     INITIATIVE("INIT"),
-    CARDS("CARDS")
+    CARDS("CARDS"),
+    FUNDS("FUNDS")
 }
 
 @Composable
@@ -131,6 +133,10 @@ fun GmSuiteSection(
     onSaveGmCard: (GmEncounterCard) -> Unit,
     onDeleteGmCard: (String) -> Unit,
     onLaunchGmCard: (GmEncounterCard) -> Unit,
+    wallet: com.example.domain.SessionWalletSnapshot = com.example.domain.SessionWalletSnapshot(),
+    onToggleGmInfiniteMoney: (Boolean) -> Unit = {},
+    onGrantDollars: (Int, String) -> Unit = { _, _ -> },
+    onSetDollars: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSub by remember { mutableStateOf(GmSubTab.DICE) }
@@ -198,6 +204,168 @@ fun GmSuiteSection(
                 onDelete = onDeleteGmCard,
                 onLaunchArena = onLaunchGmCard
             )
+            GmSubTab.FUNDS -> GmFundsPane(
+                wallet = wallet,
+                onToggleInfinite = onToggleGmInfiniteMoney,
+                onGrantDollars = onGrantDollars,
+                onSetDollars = onSetDollars
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GmFundsPane(
+    wallet: com.example.domain.SessionWalletSnapshot,
+    onToggleInfinite: (Boolean) -> Unit,
+    onGrantDollars: (Int, String) -> Unit,
+    onSetDollars: (Int) -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    var amountInput by remember { mutableStateOf("5000") }
+    var recipientInput by remember { mutableStateOf("Party") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            TacticalPanelCard(borderColor = if (wallet.gmInfiniteMoney) TacticalAmber else TacticalBorder) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "GM TREASURY",
+                                fontFamily = SilkscreenFontFamily,
+                                fontSize = 11.sp,
+                                color = TacticalAmber
+                            )
+                            Text(
+                                if (wallet.gmInfiniteMoney) "INFINITE (∞)" else "$${wallet.pokeDollars}",
+                                fontFamily = IbmPlexMonoFontFamily,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = IceWhite
+                            )
+                            Text(
+                                if (wallet.gmInfiniteMoney) {
+                                    "All Poké Mart purchases are free & balance never drops."
+                                } else {
+                                    "Standard funds mode · Max $${com.example.domain.SessionWalletSnapshot.MAX_DOLLARS}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateMuted
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleInfinite(!wallet.gmInfiniteMoney)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (wallet.gmInfiniteMoney) TacticalAmber else TacticalPanel,
+                                contentColor = if (wallet.gmInfiniteMoney) DarkInk else IceWhite
+                            ),
+                            shape = RoundedCornerShape(3.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("gm_infinite_money_toggle")
+                        ) {
+                            Text(
+                                if (wallet.gmInfiniteMoney) "∞ ON" else "∞ OFF",
+                                fontFamily = IbmPlexMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            TacticalPanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "GIVE / GRANT POKÉ DOLLARS",
+                        fontFamily = SilkscreenFontFamily,
+                        fontSize = 10.sp,
+                        color = ScannerCyan
+                    )
+                    OutlinedTextField(
+                        value = recipientInput,
+                        onValueChange = { recipientInput = it.take(40) },
+                        label = { Text("Recipient / Party Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(1000, 5000, 10000, 50000, 100000).forEach { amt ->
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGrantDollars(amt, recipientInput.ifBlank { "Party" })
+                                },
+                                shape = RoundedCornerShape(3.dp),
+                                modifier = Modifier.height(48.dp).testTag("gm_grant_$amt")
+                            ) {
+                                Text(
+                                    "+$${amt / 1000}K",
+                                    fontFamily = IbmPlexMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TacticalEmerald
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = amountInput,
+                            onValueChange = { v -> amountInput = v.filter { it.isDigit() }.take(7) },
+                            label = { Text("Custom Amount") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val amt = amountInput.toIntOrNull() ?: 0
+                                if (amt > 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGrantDollars(amt, recipientInput.ifBlank { "Party" })
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = TacticalEmerald, contentColor = DarkInk),
+                            shape = RoundedCornerShape(3.dp),
+                            modifier = Modifier.height(48.dp).testTag("gm_grant_custom_btn")
+                        ) {
+                            Text("GIVE", fontFamily = IbmPlexMonoFontFamily, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val amt = amountInput.toIntOrNull() ?: 0
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetDollars(amt)
+                            },
+                            shape = RoundedCornerShape(3.dp),
+                            modifier = Modifier.height(48.dp).testTag("gm_set_balance_btn")
+                        ) {
+                            Text("SET", fontFamily = IbmPlexMonoFontFamily, fontWeight = FontWeight.Bold, color = TacticalAmber)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -844,12 +1012,12 @@ private fun GmEncounterCardEditorDialog(
                 ) { Text("ADD UNIT (${slots.size}/4)", fontFamily = IbmPlexMonoFontFamily, fontSize = 10.sp) }
                 if (slots.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(slots) { s ->
+                        itemsIndexed(slots, key = { idx, s -> "${idx}_${s.pokemonId}_${s.level}" }) { idx, s ->
                             Surface(
                                 shape = RoundedCornerShape(2.dp),
                                 color = TacticalPanel,
                                 border = BorderStroke(1.dp, TacticalBorder),
-                                modifier = Modifier.clickable { slots = slots - s }
+                                modifier = Modifier.clickable { slots = slots.filterIndexed { i, _ -> i != idx } }
                             ) {
                                 Text("${s.speciesName} x", fontFamily = IbmPlexMonoFontFamily, fontSize = 9.5.sp, color = IceWhite, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
                             }

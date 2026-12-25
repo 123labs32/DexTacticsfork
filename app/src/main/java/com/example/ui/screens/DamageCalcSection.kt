@@ -266,7 +266,7 @@ fun DamageCalcSection(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
-                                color = Color.White,
+                                color = com.example.ui.theme.DarkInk,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
@@ -471,13 +471,14 @@ fun DamageCalcSection(
         }
     }
 
-    if (pickingSlotA != null) {
+    val slotA = pickingSlotA
+    if (slotA != null) {
         QuickDexPickerDialog(
-            title = if (pickingSlotA == true) "Pick Attacker" else "Pick Defender",
+            title = if (slotA) "Pick Attacker" else "Pick Defender",
             allPokemon = allPokemon,
             shinyMode = shinyMode,
             onDismiss = { pickingSlotA = null },
-            onPick = { id -> onPickUnit(pickingSlotA!!, id); pickingSlotA = null }
+            onPick = { id -> onPickUnit(slotA, id); pickingSlotA = null }
         )
     }
 
